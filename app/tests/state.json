@@ -1,0 +1,66 @@
+{
+  "version": "1.2.3",
+  "service": {
+    "state": "running",
+    "version": "1.2.3",
+    "pid": 42,
+    "uptime_secs": 60,
+    "dev": true
+  },
+  "profiles": [
+    {
+      "id": "head-office",
+      "name": "Head Office",
+      "stack": "cisco",
+      "stack_label": "Cisco Secure Access",
+      "primary": true,
+      "state": "external",
+      "iface": null
+    },
+    {
+      "id": "branch",
+      "name": "Branch & Co",
+      "stack": "openvpn",
+      "stack_label": "OpenVPN",
+      "primary": false,
+      "state": "external",
+      "iface": "utun8"
+    },
+    {
+      "id": "lab",
+      "name": "Lab",
+      "stack": "ipsec",
+      "stack_label": "IPsec",
+      "primary": false,
+      "state": "disconnected",
+      "iface": null
+    }
+  ],
+  "unmatched": [
+    {
+      "stack_label": "FortiGate SSL",
+      "stack": "forti",
+      "conn": null,
+      "iface": null,
+      "pid": null
+    }
+  ],
+  "dirt": [
+    {
+      "kind": "dead_resolver",
+      "iface": "utun9",
+      "blocking": true,
+      "text": "a resolver is bound to utun9, which is gone"
+    },
+    {
+      "kind": "stale_session",
+      "conn": "old",
+      "iface": "utun5",
+      "blocking": false,
+      "text": "session file of old points to utun5, which is gone"
+    }
+  ],
+  "problems": [
+    "something could not be read"
+  ]
+}

@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.88"
+repository = "https://github.com/iagodpassos/TunnelDeck"
+
+[workspace.dependencies]
+tunneldeck-core = { path = "crates/tunneldeck-core" }
+tunneldeck-sys = { path = "crates/tunneldeck-sys" }
+tunneldeck-client = { path = "crates/tunneldeck-client" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

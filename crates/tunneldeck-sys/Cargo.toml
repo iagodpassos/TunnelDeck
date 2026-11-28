@@ -1,0 +1,16 @@
+[package]
+name = "tunneldeck-sys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+libc = "0.2.191"
+thiserror = "2.0.21"
+tunneldeck-core = { version = "0.1.0", path = "../tunneldeck-core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10.1"
+system-configuration = "0.8.0"

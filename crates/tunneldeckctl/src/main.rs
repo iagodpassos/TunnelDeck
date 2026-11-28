@@ -1,0 +1,277 @@
+//! Command line companion of TunnelDeck.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::{fmt, fs, io};
+
+use anyhow::{Context, bail};
+use clap::{Parser, Subcommand};
+use tunneldeck_client::service::{self, Endpoint, Status};
+use tunneldeck_client::{collect, doctor, onepassword, paths, store};
+use tunneldeck_core::overview::{self, State};
+use tunneldeck_core::snapshot::{self, NetworkSnapshot};
+use tunneldeck_core::{import, validate};
+
+/// `println!` panics when the reader goes away, as in `tunneldeckctl | head`.
+macro_rules! outln {
+    ($($arg:tt)*) => { print_line(format_args!($($arg)*)) };
+}
+
+fn print_line(line: fmt::Arguments<'_>) {
+    if writeln!(io::stdout(), "{line}").is_err() {
+        std::process::exit(1);
+    }
+}
+
+#[derive(Parser)]
+#[command(name = "tunneldeckctl", version, about = "Command line companion of TunnelDeck")]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Show the service, the profiles and what is connected
+    Status {
+        /// Socket of a development service (tunneldeckd --dev)
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
+    /// Look for leftovers of dead VPN sessions (fails if there are any)
+    Audit {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Save the network state, or compare it with a saved one
+    #[command(subcommand)]
+    Snapshot(SnapshotCmd),
+    /// Import profiles from a folder of shell wrappers (shows them only,
+    /// unless --write is given)
+    Import {
+        dir: PathBuf,
+        /// vpn-dns.conf whose HOME_DNS must always stay local
+        #[arg(long)]
+        dns_conf: Option<PathBuf>,
+        /// Id of the always-on profile, listed first
+        #[arg(long)]
+        primary: Option<String>,
+        /// Save to profiles.json, which must not have profiles yet
+        #[arg(long)]
+        write: bool,
+    },
+    /// Read a profile's credentials and show which fields are filled
+    /// (never their values); 1Password may ask for approval
+    Fetch { profile: String },
+    /// Check the programs TunnelDeck depends on
+    Doctor,
+}
+
+#[derive(Subcommand)]
+enum SnapshotCmd {
+    Save { name: String },
+    /// Fails if anything changed since the snapshot
+    Diff { name: String },
+}
+
+fn main() -> ExitCode {
+    let result = match Cli::parse().command {
+        Cmd::Status { socket } => status(socket),
+        Cmd::Audit { json } => audit(json),
+        Cmd::Snapshot(SnapshotCmd::Save { name }) => snapshot_save(&name),
+        Cmd::Snapshot(SnapshotCmd::Diff { name }) => snapshot_diff(&name),
+        Cmd::Import { dir, dns_conf, primary, write } => {
+            import_profiles(&dir, dns_conf.as_deref(), primary.as_deref(), write)
+        }
+        Cmd::Fetch { profile } => fetch(&profile),
+        Cmd::Doctor => doctor(),
+    };
+    match result {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("tunneldeckctl: {e:#}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn warn(problems: &[String]) {
+    for p in problems {
+        eprintln!("warning: {p}");
+    }
+}
+
+fn status(socket: Option<PathBuf>) -> anyhow::Result<bool> {
+    let set = store::load(&paths::profiles())?;
+    let endpoint = socket.map_or_else(Endpoint::from_environment, Endpoint::dev);
+    match service::status(&endpoint) {
+        Status::Running { version, pid, uptime_secs, dev } => {
+            let dev = if dev { ", development" } else { "" };
+            outln!("Service: running ({version}, pid {pid}, up {uptime_secs} s{dev})");
+        }
+        Status::NotRunning { reason } => outln!("Service: {reason}"),
+        Status::Outdated { version } => outln!("Service: version {version} speaks another protocol, update it"),
+        Status::Unauthorized { version } => {
+            outln!("Service: running ({version}), but this program is not registered with it")
+        }
+        Status::Failed { reason } => outln!("Service: {reason}"),
+    }
+
+    let (report, problems) = collect::audit(&set.settings);
+    let o = overview::build(&set, report);
+    outln!("\nProfiles:");
+    if o.profiles.is_empty() {
+        outln!("  none (see: tunneldeckctl import --help)");
+    }
+    for p in &o.profiles {
+        let state = match (&p.state, &p.iface) {
+            (State::Disconnected, _) => "-".to_owned(),
+            (State::External, Some(iface)) => format!("connected outside TunnelDeck ({iface})"),
+            (State::External, None) => "connected outside TunnelDeck".to_owned(),
+        };
+        let mark = if p.primary { "*" } else { " " };
+        outln!("{mark} {:<28} {:<20} {state}", p.id, p.stack_label);
+    }
+    for u in &o.unmatched {
+        let what = u.external.conn.as_deref().unwrap_or("unknown connection");
+        outln!("? {what:<28} {:<20} {}", u.stack_label, u.external.iface.as_deref().unwrap_or("-"));
+    }
+    if !o.dirt.is_empty() {
+        outln!("\n{} leftover(s), see: tunneldeckctl audit", o.dirt.len());
+    }
+    warn(&problems);
+    Ok(problems.is_empty())
+}
+
+fn audit(json: bool) -> anyhow::Result<bool> {
+    let set = store::load(&paths::profiles())?;
+    let (report, problems) = collect::audit(&set.settings);
+    if json {
+        outln!("{}", serde_json::to_string_pretty(&report)?);
+    } else if report.dirt.is_empty() && problems.is_empty() {
+        outln!("Clean.");
+    } else {
+        for d in &report.dirt {
+            outln!("{} {}", if d.blocking { "!" } else { "-" }, d.text);
+        }
+    }
+    warn(&problems);
+    Ok(report.dirt.is_empty() && problems.is_empty())
+}
+
+fn snapshot_path(name: &str) -> anyhow::Result<PathBuf> {
+    // it becomes a file name
+    validate::id(name)?;
+    Ok(paths::snapshots().join(format!("{name}.json")))
+}
+
+fn snapshot_save(name: &str) -> anyhow::Result<bool> {
+    let path = snapshot_path(name)?;
+    let snap = collect::snapshot()?;
+    store::write_private(&path, &serde_json::to_vec_pretty(&snap)?)
+        .with_context(|| path.display().to_string())?;
+    outln!("Saved {} routes and {} DNS entries as {name:?}.", snap.routes.len(), snap.dns_keys.len());
+    Ok(true)
+}
+
+fn snapshot_diff(name: &str) -> anyhow::Result<bool> {
+    let path = snapshot_path(name)?;
+    let text = fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+    let before: NetworkSnapshot = serde_json::from_str(&text).with_context(|| path.display().to_string())?;
+    let diff = snapshot::diff(&before, &collect::snapshot()?);
+    for line in &diff.removed {
+        outln!("- {line}");
+    }
+    for line in &diff.added {
+        outln!("+ {line}");
+    }
+    if diff.is_empty() {
+        outln!("No changes.");
+    }
+    Ok(diff.is_empty())
+}
+
+fn import_profiles(
+    dir: &Path,
+    dns_conf: Option<&Path>,
+    primary: Option<&str>,
+    write: bool,
+) -> anyhow::Result<bool> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).with_context(|| dir.display().to_string())? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // what is not text is not a script
+        if entry.file_type()?.is_file()
+            && let Ok(text) = fs::read_to_string(entry.path())
+        {
+            files.push((name, text));
+        }
+    }
+    files.sort();
+    let imported = import::import(files.iter().map(|(n, t)| (n.as_str(), t.as_str())));
+
+    let path = paths::profiles();
+    let mut set = store::load(&path)?;
+    if write && !set.profiles.is_empty() {
+        bail!("{} already has profiles", path.display());
+    }
+    set.profiles = imported.profiles;
+    if let Some(conf) = dns_conf {
+        let text = fs::read_to_string(conf).with_context(|| conf.display().to_string())?;
+        let host = import::home_dns(&text).with_context(|| format!("no HOME_DNS in {}", conf.display()))?;
+        if !set.settings.always_local_hosts.contains(&host) {
+            set.settings.always_local_hosts.push(host);
+        }
+    }
+    if let Some(id) = primary {
+        let found = set.profiles.iter_mut().find(|p| p.id == id);
+        found.with_context(|| format!("no imported profile {id:?}"))?.primary = true;
+    }
+    set.validate()?;
+
+    for p in set.sorted() {
+        outln!("{} {:<28} {:<20} {}", if p.primary { "*" } else { " " }, p.id, p.stack().label(), p.name);
+    }
+    for s in &imported.skipped {
+        eprintln!("skipped {}: {}", s.file, s.reason);
+    }
+    if write {
+        store::save(&path, &set)?;
+        outln!("\nSaved {} profiles to {}.", set.profiles.len(), path.display());
+    } else {
+        outln!("\n{} profiles found; add --write to save them.", set.profiles.len());
+    }
+    Ok(imported.skipped.is_empty())
+}
+
+fn fetch(id: &str) -> anyhow::Result<bool> {
+    let set = store::load(&paths::profiles())?;
+    let profile = set.get(id).with_context(|| format!("no profile {id:?}"))?;
+    let item = onepassword::fetch(&set.settings, &profile.credential)?;
+    outln!("{}: {}", item.title, item.filled_labels().join(", "));
+    Ok(true)
+}
+
+fn doctor() -> anyhow::Result<bool> {
+    let set = store::load(&paths::profiles())?;
+    let mut ok = true;
+    for tool in doctor::tools(&set.settings) {
+        // only what some profile uses has to be there
+        let needed = tool.stack.map_or(!set.profiles.is_empty(), |s| set.profiles.iter().any(|p| p.stack() == s));
+        match &tool.path {
+            Some(path) => {
+                let version = tool.version.as_deref().unwrap_or("unknown version");
+                outln!("ok       {:<13} {version} ({})", tool.name, path.display());
+            }
+            None if needed => {
+                ok = false;
+                outln!("MISSING  {}", tool.name);
+            }
+            None => outln!("absent   {:<13} (no profile needs it)", tool.name),
+        }
+    }
+    Ok(ok)
+}

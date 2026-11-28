@@ -1,0 +1,12 @@
+//! Everything that runs as the user, shared by the app and by
+//! `tunneldeckctl`: profiles, credentials, the audit and the connection to
+//! the root service.
+
+pub mod collect;
+pub mod doctor;
+pub mod ffi;
+pub mod onepassword;
+pub mod paths;
+pub mod run;
+pub mod service;
+pub mod store;

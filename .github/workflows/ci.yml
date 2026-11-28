@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          version="$(awk '$1 == "rust" { print $2 }' .tool-versions)"
+          rustup toolchain install "$version" --profile minimal --component clippy
+          rustup default "$version"
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.12.0"
+          # an aqtinstall that knows Qt 6.12's repository
+          aqtversion: "==3.3.*"
+      - run: brew install ninja
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+      - name: Package
+        run: QT_PREFIX="$QT_ROOT_DIR" packaging/macos/make_app.sh
+
+  linux:
+    name: Linux
+    # its Qt (6.4) is the oldest supported
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          version="$(awk '$1 == "rust" { print $2 }' .tool-versions)"
+          rustup toolchain install "$version" --profile minimal --component clippy
+          rustup default "$version"
+      - name: Install Qt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build qt6-base-dev libgl1-mesa-dev
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure

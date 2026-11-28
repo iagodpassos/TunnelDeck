@@ -1,0 +1,160 @@
+//! The protocol between the clients and the root service.
+//!
+//! A frame is a 4-byte big-endian length followed by that much JSON. See
+//! `docs/ipc.md` for the messages.
+
+use std::io::{self, Read, Write};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+pub const PROTOCOL_VERSION: u32 = 1;
+pub const MAX_FRAME: usize = 1 << 20;
+
+/// Where the installed service listens. Its directory belongs to root.
+#[cfg(target_os = "macos")]
+pub const SOCKET: &str = "/var/run/tunneldeck/tunneldeckd.sock";
+#[cfg(not(target_os = "macos"))]
+pub const SOCKET: &str = "/run/tunneldeck/tunneldeckd.sock";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    /// The only request answered before the client is authenticated, so that
+    /// an app newer than the installed service can say so.
+    Hello { protocol: u32, client: String },
+    Status {},
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestFrame {
+    pub id: u64,
+    pub request: Request,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum Response {
+    Hello {
+        protocol: u32,
+        version: String,
+        /// Whether this client may send anything besides `hello`.
+        authorized: bool,
+    },
+    Status {
+        version: String,
+        pid: u32,
+        uptime_secs: u64,
+        /// Running unprivileged, for development.
+        dev: bool,
+    },
+    Error { code: ErrorCode, message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResponseFrame {
+    pub id: u64,
+    pub response: Response,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    BadRequest,
+    ProtocolMismatch,
+    Unauthorized,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum FrameError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("frame of {0} bytes (the limit is {MAX_FRAME})")]
+    Size(usize),
+    // without serde_json's message, which can quote the input
+    #[error("malformed message")]
+    Json,
+}
+
+pub fn encode<T: Serialize>(msg: &T) -> Result<Vec<u8>, FrameError> {
+    let mut buf = vec![0; 4];
+    serde_json::to_writer(&mut buf, msg).map_err(|_| FrameError::Json)?;
+    let len = buf.len() - 4;
+    if len > MAX_FRAME {
+        return Err(FrameError::Size(len));
+    }
+    buf[..4].copy_from_slice(&(len as u32).to_be_bytes());
+    Ok(buf)
+}
+
+/// Checks a frame's length before anything is allocated for it.
+pub fn frame_len(header: [u8; 4]) -> Result<usize, FrameError> {
+    match u32::from_be_bytes(header) as usize {
+        len @ 1..=MAX_FRAME => Ok(len),
+        len => Err(FrameError::Size(len)),
+    }
+}
+
+pub fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, FrameError> {
+    serde_json::from_slice(body).map_err(|_| FrameError::Json)
+}
+
+pub fn write_frame<T: Serialize>(w: &mut impl Write, msg: &T) -> Result<(), FrameError> {
+    w.write_all(&encode(msg)?)?;
+    Ok(w.flush()?)
+}
+
+pub fn read_frame<T: DeserializeOwned>(r: &mut impl Read) -> Result<T, FrameError> {
+    let mut header = [0; 4];
+    r.read_exact(&mut header)?;
+    let mut body = vec![0; frame_len(header)?];
+    r.read_exact(&mut body)?;
+    decode(&body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip() {
+        let msg = RequestFrame {
+            id: 7,
+            request: Request::Hello { protocol: PROTOCOL_VERSION, client: "test".into() },
+        };
+        let mut buf = Vec::new();
+        write_frame(&mut buf, &msg).unwrap();
+        assert_eq!(&buf[..4], &((buf.len() - 4) as u32).to_be_bytes());
+        assert_eq!(read_frame::<RequestFrame>(&mut buf.as_slice()).unwrap(), msg);
+    }
+
+    #[test]
+    fn wire_format() {
+        let req: RequestFrame = decode(br#"{"id":1,"request":{"op":"status"}}"#).unwrap();
+        assert_eq!(req.request, Request::Status {});
+        let resp = ResponseFrame {
+            id: 1,
+            response: Response::Error { code: ErrorCode::Unauthorized, message: "no".into() },
+        };
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"id":1,"response":{"result":"error","code":"unauthorized","message":"no"}}"#
+        );
+    }
+
+    #[test]
+    fn refuses_bad_frames() {
+        assert!(matches!(frame_len([0; 4]), Err(FrameError::Size(0))));
+        assert!(matches!(frame_len([0xff; 4]), Err(FrameError::Size(_))));
+        assert!(matches!(encode(&"x".repeat(MAX_FRAME)), Err(FrameError::Size(_))));
+        assert!(matches!(read_frame::<RequestFrame>(&mut [0, 0, 0, 9, b'{'].as_slice()), Err(FrameError::Io(_))));
+        for bad in [
+            &br#"{"id":1,"request":{"op":"shutdown"}}"#[..],
+            br#"{"id":1,"request":{"op":"status","extra":1}}"#,
+            br#"{"id":1,"request":{"op":"hello","protocol":1}}"#,
+            b"not json",
+        ] {
+            assert!(matches!(decode::<RequestFrame>(bad), Err(FrameError::Json)), "{}", String::from_utf8_lossy(bad));
+        }
+    }
+}
