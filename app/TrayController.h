@@ -35,6 +35,8 @@ signals:
     void panelRequested();
     void quitRequested();
     void signInRequested(const QString &profileId);
+    void connectRequested(const QString &profileId);
+    void disconnectRequested(const QString &profileId);
 
 private:
     // nullopt: the state could not be read

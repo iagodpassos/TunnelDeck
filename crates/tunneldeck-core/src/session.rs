@@ -20,6 +20,10 @@ pub struct SessionInfo {
     pub since: u64,
     #[serde(default)]
     pub iface: Option<String>,
+    /// The tunnel's process, once started: the audit does not count it as
+    /// a VPN started elsewhere.
+    #[serde(default)]
+    pub pid: Option<u32>,
     /// Through the tunnel, as installed.
     #[serde(default)]
     pub routes: Vec<Ipv4Cidr>,
@@ -76,6 +80,7 @@ impl SessionInfo {
             state: SessionState::Starting,
             since: now(),
             iface: None,
+            pid: None,
             routes: Vec::new(),
             dns_domains: Vec::new(),
             discovery: false,

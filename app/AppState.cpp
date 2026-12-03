@@ -50,6 +50,16 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
         row.iface = o["iface"_L1].toString();
         row.primary = o["primary"_L1].toBool();
         row.external = o["state"_L1].toString() == "external"_L1;
+        row.managed = o["state"_L1].toString() == "managed"_L1;
+        if (row.managed) {
+            const QJsonObject session = o["session"_L1].toObject();
+            row.session = session["state"_L1].toString();
+            row.detail = session[row.session == "connecting"_L1 ? "step"_L1 : "reason"_L1].toString();
+            row.routes = int(session["routes"_L1].toArray().size());
+            row.discovery = session["discovery"_L1].toBool();
+            for (const QJsonValue w : o["warnings"_L1].toArray())
+                row.warnings.append(w.toString());
+        }
         s.profiles.append(row);
     }
     for (const QJsonValue v : root["unmatched"_L1].toArray()) {
@@ -71,22 +81,35 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
     return s;
 }
 
+void AppState::markPending(const QSet<QString> &ids)
+{
+    for (ConnectionRow &r : profiles)
+        r.pending = ids.contains(r.id);
+}
+
 bool AppState::primaryConnected() const
 {
     return std::any_of(profiles.begin(), profiles.end(),
-                       [](const ConnectionRow &r) { return r.primary && r.external; });
+                       [](const ConnectionRow &r) { return r.primary && r.connected(); });
 }
 
 int AppState::othersConnected() const
 {
     const auto count = std::count_if(profiles.begin(), profiles.end(), [](const ConnectionRow &r) {
-        return !r.primary && r.external;
+        return !r.primary && r.connected();
     });
     return int(count + unmatched.size());
+}
+
+bool AppState::anyBusy() const
+{
+    return std::any_of(profiles.begin(), profiles.end(),
+                       [](const ConnectionRow &r) { return r.busy() || r.pending; });
 }
 
 bool AppState::needsAttention() const
 {
     return !problems.isEmpty()
-        || std::any_of(leftovers.begin(), leftovers.end(), [](const Leftover &l) { return l.blocking; });
+        || std::any_of(leftovers.begin(), leftovers.end(), [](const Leftover &l) { return l.blocking; })
+        || std::any_of(profiles.begin(), profiles.end(), [](const ConnectionRow &r) { return r.failed(); });
 }

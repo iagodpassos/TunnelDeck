@@ -172,6 +172,31 @@ pub enum Warning {
     NotApplied { action: Action, reason: String },
 }
 
+impl std::fmt::Display for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Action::AddRoute { dest, iface } => write!(f, "route {dest} through {iface}"),
+            Action::DeleteRoute { dest, iface } => write!(f, "removing the route {dest} through {iface}"),
+            Action::AddPin { dest, gateway } => write!(f, "keeping {dest} local through {gateway}"),
+            Action::DeletePin { dest, gateway } => write!(f, "removing the local route {dest} through {gateway}"),
+            Action::SetDns(dns) => write!(f, "DNS for {}", dns.domains.join(", ")),
+            Action::RemoveDns { .. } => f.write_str("removing the DNS entry"),
+            Action::FlushDnsCache => f.write_str("flushing the DNS cache"),
+        }
+    }
+}
+
+impl std::fmt::Display for Warning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Warning::Taken { dest, owner } => write!(f, "{dest} already goes through {owner}, and stays there"),
+            Warning::NoGateway { dest } => write!(f, "{dest} could not be kept local: no gateway"),
+            Warning::NoDnsServers => f.write_str("no DNS server for the tunnel's domains: their names will not resolve"),
+            Warning::NotApplied { action, reason } => write!(f, "{action}: {reason}"),
+        }
+    }
+}
+
 pub fn dns_key(id: &str) -> String {
     format!("{DNS_KEY_PREFIX}{id}")
 }

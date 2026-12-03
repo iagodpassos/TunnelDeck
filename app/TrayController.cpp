@@ -138,15 +138,27 @@ void TrayController::addSignIns()
 void TrayController::addConnection(const ConnectionRow &row)
 {
     QString text = PanelWindow::displayName(row);
-    if (!row.iface.isEmpty())
+    if ((row.managed && !row.connected()) || row.pending) {
+        // where it stands, when it is not simply up
+        // the reason is in the window: too long for a menu
+        const QString state = row.failed() && !row.pending ? tr("Failed") : PanelWindow::statusText(row);
+        text = tr("%1 · %2", "connection · state").arg(text, state);
+    } else if (!row.iface.isEmpty()) {
         text = tr("%1 (%2)", "connection (interface)").arg(text, row.iface);
+    }
     // a single & would underline the next letter
     text.replace(u'&', QStringLiteral("&&"));
 
-    // connecting comes with the OpenVPN driver; until then this only shows
-    // what is up
     QAction *action = m_menu.addAction(text);
     action->setCheckable(true);
-    action->setChecked(row.external);
-    action->setEnabled(false);
+    action->setChecked(row.connected());
+    // what others connected is only shown; a failed connection is tried again
+    const bool disconnects = row.managed && !row.failed();
+    action->setEnabled(!row.pending && (disconnects || row.connectable()));
+    connect(action, &QAction::triggered, this, [this, id = row.id, disconnects] {
+        if (disconnects)
+            emit disconnectRequested(id);
+        else
+            emit connectRequested(id);
+    });
 }

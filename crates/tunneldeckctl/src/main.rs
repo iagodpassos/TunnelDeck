@@ -8,10 +8,11 @@ use std::{fmt, fs, io};
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use tunneldeck_client::service::{self, Endpoint, Status};
-use tunneldeck_client::{collect, doctor, onepassword, paths, saml, store};
+use tunneldeck_client::{collect, connect, doctor, onepassword, paths, saml, store};
 use tunneldeck_core::cisco;
 use tunneldeck_core::overview::{self, State};
 use tunneldeck_core::profile::StackParams;
+use tunneldeck_core::session::{SessionInfo, SessionState};
 use tunneldeck_core::snapshot::{self, NetworkSnapshot};
 use tunneldeck_core::{import, validate};
 
@@ -68,6 +69,28 @@ enum Cmd {
     Fetch { profile: String },
     /// Ask the gateway of a SAML profile how it logs in, without logging in
     SamlCheck { profile: String },
+    /// Connect a profile through the service; 1Password may ask for approval
+    Connect {
+        profile: String,
+        /// Return once the service has accepted, without waiting
+        #[arg(long)]
+        no_wait: bool,
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
+    /// Disconnect a profile, or dismiss its failed connection
+    Disconnect {
+        profile: String,
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
+    /// Show the service's connections in detail
+    Sessions {
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
     /// Check the programs TunnelDeck depends on
     Doctor,
 }
@@ -90,6 +113,9 @@ fn main() -> ExitCode {
         }
         Cmd::Fetch { profile } => fetch(&profile),
         Cmd::SamlCheck { profile } => saml_check(&profile),
+        Cmd::Connect { profile, no_wait, socket } => connect_profile(&profile, !no_wait, &endpoint(socket)),
+        Cmd::Disconnect { profile, socket } => disconnect_profile(&profile, &endpoint(socket)),
+        Cmd::Sessions { json, socket } => sessions(json, &endpoint(socket)),
         Cmd::Doctor => doctor(),
     };
     match result {
@@ -108,10 +134,35 @@ fn warn(problems: &[String]) {
     }
 }
 
+fn endpoint(socket: Option<PathBuf>) -> Endpoint {
+    socket.map_or_else(Endpoint::from_environment, Endpoint::dev)
+}
+
+fn describe(s: &SessionInfo) -> String {
+    let state = match &s.state {
+        SessionState::Starting => "starting".to_owned(),
+        SessionState::Connecting { step } => format!("connecting ({})", step.to_lowercase().replace('_', " ")),
+        SessionState::Connected if s.discovery => "connected, discovery (nothing applied)".to_owned(),
+        SessionState::Connected => format!("connected, {} route(s)", s.routes.len()),
+        SessionState::Reconnecting { reason } => format!("reconnecting ({reason})"),
+        SessionState::Disconnecting => "disconnecting".to_owned(),
+        SessionState::Failed { reason } => format!("failed: {reason}"),
+    };
+    match &s.iface {
+        Some(iface) if !s.state.is_over() => format!("{state} ({iface})"),
+        _ => state,
+    }
+}
+
 fn status(socket: Option<PathBuf>) -> anyhow::Result<bool> {
     let set = store::load(&paths::profiles())?;
-    let endpoint = socket.map_or_else(Endpoint::from_environment, Endpoint::dev);
-    match service::status(&endpoint) {
+    let endpoint = endpoint(socket);
+    let status = service::status(&endpoint);
+    let sessions = match status {
+        Status::Running { .. } => service::sessions(&endpoint)?,
+        _ => Vec::new(),
+    };
+    match status {
         Status::Running { version, pid, uptime_secs, dev } => {
             let dev = if dev { ", development" } else { "" };
             outln!("Service: running ({version}, pid {pid}, up {uptime_secs} s{dev})");
@@ -124,8 +175,9 @@ fn status(socket: Option<PathBuf>) -> anyhow::Result<bool> {
         Status::Failed { reason } => outln!("Service: {reason}"),
     }
 
-    let (report, problems) = collect::audit(&set.settings);
-    let o = overview::build(&set, report);
+    let own: Vec<u32> = sessions.iter().filter_map(|s| s.pid).collect();
+    let (report, problems) = collect::audit(&set.settings, &own);
+    let o = overview::build(&set, report, &sessions);
     outln!("\nProfiles:");
     if o.profiles.is_empty() {
         outln!("  none (see: tunneldeckctl import --help)");
@@ -135,6 +187,7 @@ fn status(socket: Option<PathBuf>) -> anyhow::Result<bool> {
             (State::Disconnected, _) => "-".to_owned(),
             (State::External, Some(iface)) => format!("connected outside TunnelDeck ({iface})"),
             (State::External, None) => "connected outside TunnelDeck".to_owned(),
+            (State::Managed, _) => p.session.as_ref().map(describe).unwrap_or_default(),
         };
         let mark = if p.primary { "*" } else { " " };
         outln!("{mark} {:<28} {:<20} {state}", p.id, p.stack_label);
@@ -152,7 +205,13 @@ fn status(socket: Option<PathBuf>) -> anyhow::Result<bool> {
 
 fn audit(json: bool) -> anyhow::Result<bool> {
     let set = store::load(&paths::profiles())?;
-    let (report, problems) = collect::audit(&set.settings);
+    let endpoint = Endpoint::from_environment();
+    // without the service, every tunnel would count as started elsewhere
+    let own: Vec<u32> = match service::status(&endpoint) {
+        Status::Running { .. } => service::sessions(&endpoint)?.iter().filter_map(|s| s.pid).collect(),
+        _ => Vec::new(),
+    };
+    let (report, problems) = collect::audit(&set.settings, &own);
     if json {
         outln!("{}", serde_json::to_string_pretty(&report)?);
     } else if report.dirt.is_empty() && problems.is_empty() {
@@ -257,6 +316,78 @@ fn fetch(id: &str) -> anyhow::Result<bool> {
     let profile = set.get(id).with_context(|| format!("no profile {id:?}"))?;
     let item = onepassword::fetch(&set.settings, &profile.credential)?;
     outln!("{}: {}", item.title, item.filled_labels().join(", "));
+    Ok(true)
+}
+
+fn connect_profile(id: &str, wait: bool, endpoint: &Endpoint) -> anyhow::Result<bool> {
+    let set = store::load(&paths::profiles())?;
+    connect::connect(endpoint, &set, id)?;
+    if !wait {
+        outln!("{id}: accepted");
+        return Ok(true);
+    }
+    let mut last = String::new();
+    // the service gives up by itself, or keeps trying when openvpn does
+    loop {
+        let sessions = service::sessions(endpoint)?;
+        let Some(s) = sessions.iter().find(|s| s.id == id) else { bail!("the connection is gone") };
+        let now = describe(s);
+        if now != last {
+            outln!("{id}: {now}");
+            last = now;
+        }
+        match s.state {
+            SessionState::Connected => {
+                for w in &s.warnings {
+                    eprintln!("warning: {w}");
+                }
+                return Ok(true);
+            }
+            SessionState::Failed { .. } => return Ok(false),
+            _ => std::thread::sleep(std::time::Duration::from_millis(500)),
+        }
+    }
+}
+
+fn disconnect_profile(id: &str, endpoint: &Endpoint) -> anyhow::Result<bool> {
+    connect::disconnect(endpoint, id)?;
+    outln!("{id}: disconnecting");
+    Ok(true)
+}
+
+fn sessions(json: bool, endpoint: &Endpoint) -> anyhow::Result<bool> {
+    let sessions = service::sessions(endpoint)?;
+    if json {
+        outln!("{}", serde_json::to_string_pretty(&sessions)?);
+        return Ok(true);
+    }
+    if sessions.is_empty() {
+        outln!("No connections.");
+    }
+    for s in &sessions {
+        outln!("{} ({}): {}", s.name, s.id, describe(s));
+        for r in &s.routes {
+            outln!("  route   {r}");
+        }
+        if !s.dns_domains.is_empty() {
+            outln!("  dns     {}", s.dns_domains.join(", "));
+        }
+        if let Some(p) = &s.pushed {
+            let routes: Vec<String> = p.routes.iter().map(ToString::to_string).collect();
+            let dns: Vec<String> = p.dns.iter().map(ToString::to_string).collect();
+            outln!("  offered routes {}", if routes.is_empty() { "-".into() } else { routes.join(" ") });
+            outln!("  offered dns    {} {}", dns.join(" "), p.domains.join(" "));
+            if p.redirect_gateway {
+                outln!("  offered all traffic (ignored)");
+            }
+        }
+        for w in &s.warnings {
+            outln!("  warning {w}");
+        }
+        for d in &s.dropped {
+            outln!("  left out line {}: {} ({:?})", d.line, d.directive, d.reason);
+        }
+    }
     Ok(true)
 }
 

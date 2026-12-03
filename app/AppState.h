@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -31,6 +32,32 @@ struct ConnectionRow
     bool primary = false;
     // connected by something other than TunnelDeck
     bool external = false;
+
+    // a connection of TunnelDeck's service, in any state
+    bool managed = false;
+    // its state: "starting", "connecting", "connected", "reconnecting",
+    // "disconnecting" or "failed"
+    QString session;
+    // the step while connecting; the reason while reconnecting or once failed
+    QString detail;
+    // installed through the tunnel
+    int routes = 0;
+    // up only to see what the server offers: nothing applied
+    bool discovery = false;
+    // what could not be put in place, for people
+    QStringList warnings;
+    // its credentials are being read, before the service has it
+    bool pending = false;
+
+    bool connected() const { return external || session == u"connected"; }
+    bool failed() const { return session == u"failed"; }
+    // on its way up or down
+    bool busy() const { return managed && !connected() && !failed(); }
+    // TunnelDeck can connect it (OpenVPN, for now)
+    bool connectable() const
+    {
+        return !id.isEmpty() && kind == u"openvpn" && !external && !pending && (!managed || failed());
+    }
 };
 
 struct Leftover
@@ -54,7 +81,12 @@ struct AppState
 
     static std::optional<AppState> fromJson(const QByteArray &json);
 
+    // marks the connections whose credentials are being read
+    void markPending(const QSet<QString> &ids);
+
     bool primaryConnected() const;
+    // a connection on its way up or down
+    bool anyBusy() const;
     // connections besides the primary
     int othersConnected() const;
     // whether something needs the user's attention

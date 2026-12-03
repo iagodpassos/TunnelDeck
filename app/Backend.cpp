@@ -2,9 +2,16 @@
 
 #include "tunneldeck.h"
 
+#include <QCoreApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPointer>
+
 #include <chrono>
+#include <thread>
 
 using namespace std::chrono_literals;
+using namespace Qt::StringLiterals;
 
 Backend::Backend(QObject *parent)
     : QObject(parent)
@@ -42,8 +49,69 @@ void Backend::refresh()
 void Backend::finish(const QByteArray &json)
 {
     m_busy = false;
-    if (const auto state = AppState::fromJson(json))
-        emit stateChanged(*state);
-    else
+    m_last = AppState::fromJson(json);
+    if (!m_last) {
         emit failed();
+        return;
+    }
+    publish();
+}
+
+void Backend::publish()
+{
+    if (!m_last)
+        return;
+    AppState state = *m_last;
+    state.markPending(m_pending);
+    // a connection on its way is followed closely
+    m_timer.setInterval(state.anyBusy() ? 1s : 10s);
+    emit stateChanged(state);
+}
+
+void Backend::connectProfile(const QString &id)
+{
+    act(id, true);
+}
+
+void Backend::disconnectProfile(const QString &id)
+{
+    act(id, false);
+}
+
+void Backend::act(const QString &id, bool connecting)
+{
+    if (id.isEmpty() || m_pending.contains(id))
+        return;
+    m_pending.insert(id);
+    publish();
+    // Waiting for 1Password may take minutes: not on the pool that reads the
+    // state, and not something quitting has to wait for.
+    const QByteArray raw = id.toUtf8();
+    std::thread([guard = QPointer(this), id, raw, connecting] {
+        char *result = connecting ? td_connect(raw.constData()) : td_disconnect(raw.constData());
+        const QByteArray json(result);
+        td_string_free(result);
+        // checked on the main thread, where the backend lives and dies
+        QMetaObject::invokeMethod(
+            qApp, [guard, id, json] { if (guard) guard->actionDone(id, json); }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void Backend::actionDone(const QString &id, const QByteArray &json)
+{
+    m_pending.remove(id);
+    const QJsonObject result = QJsonDocument::fromJson(json).object();
+    if (!result["ok"_L1].toBool()) {
+        QString name = id;
+        if (m_last) {
+            for (const ConnectionRow &r : std::as_const(m_last->profiles)) {
+                if (r.id == id)
+                    name = r.name;
+            }
+        }
+        const QString error = result["error"_L1].toString();
+        emit actionFailed(name, error.isEmpty() ? tr("Unknown error") : error);
+    }
+    publish();
+    refresh();
 }

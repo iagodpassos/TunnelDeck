@@ -27,6 +27,42 @@
       "iface": "utun8"
     },
     {
+      "id": "depot",
+      "name": "Depot",
+      "stack": "openvpn",
+      "stack_label": "OpenVPN",
+      "primary": false,
+      "state": "managed",
+      "iface": "utun9",
+      "session": {
+        "id": "depot",
+        "name": "Depot",
+        "stack": "openvpn",
+        "state": "connected",
+        "since": 1764700000,
+        "iface": "utun9",
+        "pid": 4242,
+        "routes": [
+          "10.50.0.0/16",
+          "10.60.0.53/32"
+        ],
+        "dns_domains": [
+          "corp.example"
+        ],
+        "discovery": false,
+        "pushed": null,
+        "warnings": [
+          {
+            "kind": "no_dns_servers"
+          }
+        ],
+        "dropped": []
+      },
+      "warnings": [
+        "no DNS server for the tunnel's domains: their names will not resolve"
+      ]
+    },
+    {
       "id": "lab",
       "name": "Lab",
       "stack": "ipsec",
@@ -34,6 +70,31 @@
       "primary": false,
       "state": "disconnected",
       "iface": null
+    },
+    {
+      "id": "store",
+      "name": "Store",
+      "stack": "openvpn",
+      "stack_label": "OpenVPN",
+      "primary": false,
+      "state": "managed",
+      "iface": null,
+      "session": {
+        "id": "store",
+        "name": "Store",
+        "stack": "openvpn",
+        "state": "failed",
+        "reason": "the server refused the username or password",
+        "since": 1764700000,
+        "iface": null,
+        "pid": null,
+        "routes": [],
+        "dns_domains": [],
+        "discovery": false,
+        "pushed": null,
+        "warnings": [],
+        "dropped": []
+      }
     }
   ],
   "unmatched": [

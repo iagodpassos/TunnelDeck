@@ -3,6 +3,7 @@
 //! the root service.
 
 pub mod collect;
+pub mod connect;
 pub mod doctor;
 pub mod ffi;
 pub mod onepassword;

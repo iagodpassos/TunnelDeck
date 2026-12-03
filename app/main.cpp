@@ -43,7 +43,22 @@ void showSignIn(const SamlResult &r)
         box->addButton(QMessageBox::Ok);
     }
     Platform::activate();
-    box->open();
+    // not open(): without a parent window there is nothing to be modal to
+    box->show();
+}
+
+void showActionFailure(const QString &name, const QString &error)
+{
+    auto *box = new QMessageBox;
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setWindowTitle(QStringLiteral("TunnelDeck"));
+    box->setTextFormat(Qt::PlainText);
+    box->setIcon(QMessageBox::Warning);
+    box->setText(QApplication::translate("main", "%1 could not be connected or disconnected.").arg(name));
+    box->setInformativeText(error);
+    box->addButton(QMessageBox::Ok);
+    Platform::activate();
+    box->show();
 }
 
 } // namespace
@@ -86,6 +101,11 @@ int main(int argc, char **argv)
     QObject::connect(&panel, &PanelWindow::refreshRequested, &backend, &Backend::refresh);
     QObject::connect(&tray, &TrayController::panelRequested, &panel, &PanelWindow::present);
     QObject::connect(&tray, &TrayController::quitRequested, &app, &QApplication::quit);
+    QObject::connect(&tray, &TrayController::connectRequested, &backend, &Backend::connectProfile);
+    QObject::connect(&tray, &TrayController::disconnectRequested, &backend, &Backend::disconnectProfile);
+    QObject::connect(&panel, &PanelWindow::connectRequested, &backend, &Backend::connectProfile);
+    QObject::connect(&panel, &PanelWindow::disconnectRequested, &backend, &Backend::disconnectProfile);
+    QObject::connect(&backend, &Backend::actionFailed, &app, &showActionFailure);
 
     // GNOME has no tray without an extension: the window is the app there
     const bool hasTray = QSystemTrayIcon::isSystemTrayAvailable();

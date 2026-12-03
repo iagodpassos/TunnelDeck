@@ -352,6 +352,7 @@ impl Session {
                 let launched = self.mgr.launcher.launch(&spec).map_err(|e| format!("cannot start openvpn: {e}"))?;
                 self.entry.pid = Some(launched.pid);
                 self.entry.started = Some(launched.started);
+                self.info.send_modify(|i| i.pid = Some(launched.pid));
                 if let Err(e) = self.save() {
                     eprintln!("{id}: journal: {e}");
                 }
@@ -361,6 +362,7 @@ impl Session {
                 let (Some(pid), Some(started)) = (self.entry.pid, self.entry.started) else {
                     return Err("nothing to take back".into());
                 };
+                self.info.send_modify(|i| i.pid = Some(pid));
                 Ok(launch::watch(self.mgr.clone(), pid, started))
             }
         }

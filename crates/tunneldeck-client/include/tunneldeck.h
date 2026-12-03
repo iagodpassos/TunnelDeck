@@ -11,6 +11,17 @@ extern "C" {
  * on failure; release the result with td_string_free. */
 char *td_state_json(void);
 
+/* Connects a profile: reads its credentials (1Password may ask for
+ * approval) and hands the connection to the service. Blocks, for minutes if
+ * 1Password asks: call it off the main thread. Returns {"ok": true} or
+ * {"ok": false, "error": "..."}, released with td_string_free; how the
+ * connection goes then shows in td_state_json. */
+char *td_connect(const char *profile_id);
+
+/* Disconnects a profile, or dismisses its failed connection. Returns as
+ * td_connect does. */
+char *td_disconnect(const char *profile_id);
+
 /* A SAML login in progress. */
 typedef struct TdSamlLogin TdSamlLogin;
 

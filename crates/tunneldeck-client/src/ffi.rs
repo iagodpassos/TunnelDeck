@@ -17,7 +17,7 @@ use zeroize::Zeroize;
 
 use crate::saml::{self, Login};
 use crate::service::{self, Endpoint, Status};
-use crate::{collect, onepassword, paths, store};
+use crate::{collect, connect, onepassword, paths, store};
 
 #[derive(Serialize)]
 struct State {
@@ -35,14 +35,62 @@ fn state() -> State {
         problems.push(e.to_string());
         Default::default()
     });
-    let (report, failed) = collect::audit(&set.settings);
+    let endpoint = Endpoint::from_environment();
+    let service = service::status(&endpoint);
+    let sessions = match service {
+        Status::Running { .. } => service::sessions(&endpoint).unwrap_or_else(|e| {
+            problems.push(e.to_string());
+            Vec::new()
+        }),
+        _ => Vec::new(),
+    };
+    let own: Vec<u32> = sessions.iter().filter_map(|s| s.pid).collect();
+    let (report, failed) = collect::audit(&set.settings, &own);
     problems.extend(failed);
-    State {
-        version: env!("CARGO_PKG_VERSION"),
-        service: service::status(&Endpoint::from_environment()),
-        overview: overview::build(&set, report),
-        problems,
-    }
+    State { version: env!("CARGO_PKG_VERSION"), service, overview: overview::build(&set, report, &sessions), problems }
+}
+
+fn done(result: Result<(), String>) -> *mut c_char {
+    into_c(match result {
+        Ok(()) => json!({"ok": true}).to_string(),
+        Err(e) => failure(e),
+    })
+}
+
+/// Connects a profile: reads its credentials (1Password may ask for
+/// approval) and hands the connection to the service. Blocks, for minutes
+/// if 1Password asks: call it off the main thread. How the connection goes
+/// shows in [`td_state_json`].
+///
+/// Returns `{"ok": true}` or `{"ok": false, "error": "..."}`, to be released
+/// with [`td_string_free`].
+///
+/// # Safety
+///
+/// `profile_id` must be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_connect(profile_id: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let Some(id) = (unsafe { borrow(profile_id) }) else { return into_c(failure("no profile given")) };
+    let result = catch_unwind(|| {
+        let set = store::load(&paths::profiles()).map_err(|e| e.to_string())?;
+        connect::connect(&Endpoint::from_environment(), &set, id).map_err(|e| e.to_string())
+    });
+    done(result.unwrap_or_else(|_| Err("internal error".into())))
+}
+
+/// Disconnects a profile, or dismisses its failed connection. Returns as
+/// [`td_connect`] does.
+///
+/// # Safety
+///
+/// `profile_id` must be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_disconnect(profile_id: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let Some(id) = (unsafe { borrow(profile_id) }) else { return into_c(failure("no profile given")) };
+    let result = catch_unwind(|| connect::disconnect(&Endpoint::from_environment(), id).map_err(|e| e.to_string()));
+    done(result.unwrap_or_else(|_| Err("internal error".into())))
 }
 
 /// Everything the main window and the tray menu show. Takes a moment (it
@@ -271,6 +319,24 @@ mod tests {
 
     use super::*;
 
+    fn sessions() -> Vec<tunneldeck_core::session::SessionInfo> {
+        use tunneldeck_core::apply::Warning;
+        use tunneldeck_core::session::{SessionInfo, SessionState};
+        let mut depot = SessionInfo::new("depot", "Depot", Stack::OpenVpn);
+        depot.set_state(SessionState::Connected);
+        depot.iface = Some("utun9".into());
+        depot.pid = Some(4242);
+        depot.routes = vec!["10.50.0.0/16".parse().unwrap(), "10.60.0.53/32".parse().unwrap()];
+        depot.dns_domains = vec!["corp.example".into()];
+        depot.warnings = vec![Warning::NoDnsServers];
+        let mut store = SessionInfo::new("store", "Store", Stack::OpenVpn);
+        store.set_state(SessionState::Failed { reason: "the server refused the username or password".into() });
+        for s in [&mut depot, &mut store] {
+            s.since = 1_764_700_000;
+        }
+        vec![depot, store]
+    }
+
     /// The app's tests read this same file, so neither side can change the
     /// format alone. Regenerate it with `UPDATE_FIXTURES=1 cargo test`.
     #[test]
@@ -287,6 +353,8 @@ mod tests {
             profile("head-office", "Head Office",
                 r#""stack": "cisco", "server": "vpn.example.com", "usergroup": "STAFF", "primary": true"#),
             profile("lab", "Lab", r#""stack": "ipsec", "ike": "aes256-sha256-modp2048", "esp": "aes256-sha256""#),
+            profile("depot", "Depot", r#""stack": "openvpn""#),
+            profile("store", "Store", r#""stack": "openvpn""#),
         ];
         let set = serde_json::from_str(&format!(r#"{{"version": 1, "profiles": [{}]}}"#, profiles.join(","))).unwrap();
         let external = |stack, conn: Option<&str>, iface: Option<&str>| External {
@@ -309,7 +377,7 @@ mod tests {
         let state = State {
             version: "1.2.3",
             service: Status::Running { version: "1.2.3".into(), pid: 42, uptime_secs: 60, dev: true },
-            overview: overview::build(&set, report),
+            overview: overview::build(&set, report, &sessions()),
             problems: vec!["something could not be read".into()],
         };
         let json = serde_json::to_string_pretty(&state).unwrap() + "\n";

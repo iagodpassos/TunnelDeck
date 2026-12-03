@@ -15,8 +15,9 @@ use tunneldeck_core::snapshot::NetworkSnapshot;
 use crate::paths;
 
 /// The audit, and what could not be collected for it: a partial answer
-/// must not pass for a clean one.
-pub fn audit(settings: &Settings) -> (Report, Vec<String>) {
+/// must not pass for a clean one. `own_pids` are the tunnels of the
+/// service's sessions.
+pub fn audit(settings: &Settings, own_pids: &[u32]) -> (Report, Vec<String>) {
     let mut problems = Vec::new();
     let input = Input {
         interfaces: collected(tunneldeck_sys::interfaces(), &mut problems),
@@ -28,7 +29,7 @@ pub fn audit(settings: &Settings) -> (Report, Vec<String>) {
         leaked_configs: leaked_configs(&std::env::temp_dir()),
         sessions: sessions(&paths::script_sessions()),
         always_local: settings.always_local_hosts.clone(),
-        service_pid: None,
+        own_pids: own_pids.to_vec(),
     };
     (audit::audit(&input), problems)
 }

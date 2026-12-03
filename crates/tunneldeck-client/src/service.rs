@@ -9,6 +9,7 @@ use serde::Serialize;
 use tunneldeck_core::ipc::{
     self, ErrorCode, FrameError, PROTOCOL_VERSION, Request, RequestFrame, Response, ResponseFrame,
 };
+use tunneldeck_core::session::SessionInfo;
 use tunneldeck_sys::Peer;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -58,6 +59,10 @@ pub enum ServiceError {
     Refused { code: ErrorCode, message: String },
     #[error("unexpected answer from the service")]
     Unexpected,
+    #[error("the installed service ({version}) is another version: update it")]
+    Outdated { version: String },
+    #[error("this copy of TunnelDeck is not registered with the service: update it")]
+    NotRegistered,
 }
 
 #[derive(Debug)]
@@ -105,6 +110,26 @@ impl Client {
             Response::Error { code, message } => Err(ServiceError::Refused { code, message }),
             response => Ok(response),
         }
+    }
+}
+
+/// A connection that may make requests.
+pub fn ready(endpoint: &Endpoint) -> Result<Client, ServiceError> {
+    let client = Client::connect(endpoint)?;
+    if client.protocol != PROTOCOL_VERSION {
+        return Err(ServiceError::Outdated { version: client.version });
+    }
+    if !client.authorized {
+        return Err(ServiceError::NotRegistered);
+    }
+    Ok(client)
+}
+
+/// The service's connections.
+pub fn sessions(endpoint: &Endpoint) -> Result<Vec<SessionInfo>, ServiceError> {
+    match ready(endpoint)?.request(Request::Sessions {})? {
+        Response::Sessions { sessions } => Ok(sessions),
+        _ => Err(ServiceError::Unexpected),
     }
 }
 

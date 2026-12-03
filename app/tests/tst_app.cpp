@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPainter>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTreeWidget>
@@ -46,13 +47,21 @@ private slots:
         QCOMPARE(m_state.service.kind, ServiceState::Kind::Running);
         QCOMPARE(m_state.service.version, u"1.2.3"_s);
         QVERIFY(m_state.service.dev);
-        QCOMPARE(m_state.profiles.size(), 3);
+        QCOMPARE(m_state.profiles.size(), 5);
         QCOMPARE(m_state.profiles[0].name, u"Head Office"_s);
         QCOMPARE(m_state.profiles[0].id, u"head-office"_s);
         QCOMPARE(m_state.profiles[0].kind, u"cisco"_s);
         QVERIFY(m_state.profiles[0].primary && m_state.profiles[0].external);
         QCOMPARE(m_state.profiles[1].iface, u"utun8"_s);
-        QVERIFY(!m_state.profiles[2].external);
+        const ConnectionRow &depot = m_state.profiles[2];
+        QVERIFY(depot.managed && depot.connected() && !depot.busy());
+        QCOMPARE(depot.iface, u"utun9"_s);
+        QCOMPARE(depot.routes, 2);
+        QCOMPARE(depot.warnings.size(), 1);
+        QVERIFY(!m_state.profiles[3].external && !m_state.profiles[3].managed);
+        const ConnectionRow &store = m_state.profiles[4];
+        QVERIFY(store.failed() && store.connectable());
+        QCOMPARE(store.detail, u"the server refused the username or password"_s);
         QCOMPARE(m_state.unmatched.size(), 1);
         QCOMPARE(m_state.unmatched[0].stack, u"FortiGate SSL"_s);
         QCOMPARE(m_state.unmatched[0].kind, u"forti"_s);
@@ -64,13 +73,18 @@ private slots:
     void summarizesTheState()
     {
         QVERIFY(m_state.primaryConnected());
-        QCOMPARE(m_state.othersConnected(), 2);
+        QCOMPARE(m_state.othersConnected(), 3);
         QVERIFY(m_state.needsAttention());
+        QVERIFY(!m_state.anyBusy());
         AppState s = m_state;
         s.problems.clear();
         QVERIFY(s.needsAttention());
         s.leftovers.removeFirst(); // only the minor one is left
+        QVERIFY(s.needsAttention());
+        s.profiles.removeLast(); // the failed connection
         QVERIFY(!s.needsAttention());
+        s.markPending({u"depot"_s});
+        QVERIFY(s.anyBusy() && s.profiles[2].pending);
     }
 
     void rejectsWhatIsNotAState()
@@ -90,13 +104,17 @@ private slots:
         auto *warnings = panel.findChild<QListWidget *>();
         panel.setState(m_state);
         panel.show();
-        QCOMPARE(tree->topLevelItemCount(), 4);
+        QCOMPARE(tree->topLevelItemCount(), 6);
         QCOMPARE(tree->topLevelItem(0)->text(0), u"Head Office"_s);
         QVERIFY(tree->topLevelItem(0)->font(0).bold());
         QVERIFY(tree->topLevelItem(1)->text(2).contains(u"utun8"_s));
-        QCOMPARE(tree->topLevelItem(2)->text(2), u"Disconnected"_s);
-        QCOMPARE(tree->topLevelItem(3)->text(0), u"Other FortiGate SSL"_s);
-        QCOMPARE(warnings->count(), 3);
+        QCOMPARE(tree->topLevelItem(2)->text(2), u"Connected (utun9), 2 route(s)"_s);
+        QCOMPARE(tree->topLevelItem(3)->text(2), u"Disconnected"_s);
+        QCOMPARE(tree->topLevelItem(4)->text(2), u"Failed: the server refused the username or password"_s);
+        QCOMPARE(tree->topLevelItem(5)->text(0), u"Other FortiGate SSL"_s);
+        // the connection's own warning comes with the rest
+        QCOMPARE(warnings->count(), 4);
+        QVERIFY(warnings->item(3)->text().startsWith(u"Depot: "_s));
         QVERIFY(warnings->isVisible());
         shot(panel.grab(), u"panel"_s);
 
@@ -104,6 +122,55 @@ private slots:
         panel.setFailed();
         QCOMPARE(tree->topLevelItemCount(), 0);
         QVERIFY(!warnings->isVisible());
+    }
+
+    void panelConnectsAndDisconnects()
+    {
+        PanelWindow panel;
+        auto *tree = panel.findChild<QTreeWidget *>();
+        QPushButton *connectButton = nullptr;
+        QPushButton *disconnectButton = nullptr;
+        for (auto *b : panel.findChildren<QPushButton *>()) {
+            if (b->text() == u"Connect"_s)
+                connectButton = b;
+            else if (b->text() == u"Disconnect"_s)
+                disconnectButton = b;
+        }
+        QVERIFY(connectButton && disconnectButton);
+        panel.setState(m_state);
+        QSignalSpy connects(&panel, &PanelWindow::connectRequested);
+        QSignalSpy disconnects(&panel, &PanelWindow::disconnectRequested);
+        QVERIFY(!connectButton->isEnabled() && !disconnectButton->isEnabled());
+
+        tree->topLevelItem(2)->setSelected(true); // connected
+        QVERIFY(!connectButton->isEnabled() && disconnectButton->isEnabled());
+        disconnectButton->click();
+        QCOMPARE(disconnects.size(), 1);
+        QCOMPARE(disconnects[0][0].toString(), u"depot"_s);
+
+        // kept across a refresh
+        panel.setState(m_state);
+        QCOMPARE(tree->selectedItems().size(), 1);
+        QCOMPARE(tree->selectedItems().first()->text(0), u"Depot"_s);
+
+        tree->clearSelection();
+        tree->topLevelItem(4)->setSelected(true); // failed
+        QVERIFY(connectButton->isEnabled() && disconnectButton->isEnabled());
+        QCOMPARE(disconnectButton->text(), u"Dismiss"_s);
+        connectButton->click();
+        QCOMPARE(connects.size(), 1);
+        QCOMPARE(connects[0][0].toString(), u"store"_s);
+
+        for (int i : {1, 3, 5}) { // outside TunnelDeck, IPsec, unknown
+            tree->clearSelection();
+            tree->topLevelItem(i)->setSelected(true);
+            QVERIFY2(!connectButton->isEnabled() && !disconnectButton->isEnabled(), qPrintable(QString::number(i)));
+        }
+
+        AppState pending = m_state;
+        pending.markPending({u"store"_s});
+        panel.setState(pending);
+        QCOMPARE(tree->topLevelItem(4)->text(2), u"Reading the credentials…"_s);
     }
 
     void trayMenu()
@@ -125,11 +192,29 @@ private slots:
         QVERIFY(tray.menu().actions().at(1)->isSeparator());
         QAction *branch = find(u"Branch && Co (utun8)"_s);
         QVERIFY(branch && branch->isChecked() && !branch->isEnabled());
-        QVERIFY(find(u"Lab"_s) && !find(u"Lab"_s)->isChecked());
+        QVERIFY(find(u"Lab"_s) && !find(u"Lab"_s)->isChecked() && !find(u"Lab"_s)->isEnabled());
+        QAction *depot = find(u"Depot (utun9)"_s);
+        QVERIFY(depot && depot->isChecked() && depot->isEnabled());
+        QAction *store = find(u"Store · Failed"_s);
+        QVERIFY(store && !store->isChecked() && store->isEnabled());
+        QSignalSpy connects(&tray, &TrayController::connectRequested);
+        QSignalSpy disconnects(&tray, &TrayController::disconnectRequested);
+        depot->trigger();
+        store->trigger();
+        QCOMPARE(disconnects.size(), 1);
+        QCOMPARE(disconnects[0][0].toString(), u"depot"_s);
+        QCOMPARE(connects.size(), 1);
+        QCOMPARE(connects[0][0].toString(), u"store"_s);
         QVERIFY(find(u"Other FortiGate SSL"_s));
         QVERIFY(find(u"Warnings: 3"_s));
 
         QVERIFY(!find(u"Sign In"_s));
+
+        AppState pending = m_state;
+        pending.markPending({u"store"_s});
+        tray.setState(pending);
+        QAction *waiting = find(u"Store · Reading the credentials"_s);
+        QVERIFY(waiting && !waiting->isEnabled());
 
         tray.setFailed();
         QVERIFY(find(u"The state could not be read"_s));

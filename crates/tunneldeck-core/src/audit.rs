@@ -30,8 +30,8 @@ pub struct Input {
     pub sessions: Vec<SessionFile>,
     /// Hosts that legitimately stay local even when a catch-all covers them.
     pub always_local: Vec<Ipv4Addr>,
-    /// TunnelDeck's own service; its children are not external.
-    pub service_pid: Option<u32>,
+    /// The tunnels TunnelDeck's service runs, which are not external.
+    pub own_pids: Vec<u32>,
 }
 
 /// A VPN running outside TunnelDeck.
@@ -147,7 +147,7 @@ fn external(input: &Input) -> Vec<External> {
             .processes
             .iter()
             .filter(|p| stack_of(&p.name) == Some(stack))
-            .filter(|p| input.service_pid.is_none_or(|d| p.ppid != d))
+            .filter(|p| !input.own_pids.contains(&p.pid))
             .collect();
         let known = out.iter().filter(|e| e.stack == stack).count();
         for p in running.iter().skip(known) {
@@ -310,10 +310,11 @@ mod tests {
     #[test]
     fn own_children_are_not_external() {
         let mut i = input(&[]);
-        i.processes = vec![Process { pid: 30, ppid: 7, name: "openvpn".into() }];
-        i.service_pid = Some(7);
+        // taken back after a restart of the service, so not its child
+        i.processes = vec![Process { pid: 30, ppid: 1, name: "openvpn".into() }];
+        i.own_pids = vec![30];
         assert!(audit(&i).external.is_empty());
-        i.service_pid = None;
+        i.own_pids.clear();
         assert_eq!(audit(&i).external.len(), 1);
     }
 

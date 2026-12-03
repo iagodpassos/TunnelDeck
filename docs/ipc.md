@@ -76,13 +76,22 @@ a complete example: it is checked by the tests of both sides, and
 
 - `service.state`: `running`, `not_running`, `outdated`, `unauthorized` or
   `failed`; the last two, and `not_running`, may carry a `reason` or `version`.
-- `profiles`: the primary first, then by name. `state` is `disconnected` or
-  `external` (connected by something other than TunnelDeck).
+- `profiles`: the primary first, then by name. `state` is `disconnected`,
+  `external` (connected by something other than TunnelDeck) or `managed` (a
+  connection of the service, in any state: `session` has it as `sessions`
+  returns it, and `warnings` its warnings written for people).
 - `unmatched`: running VPNs that no profile accounts for.
 - `dirt`: leftovers of dead sessions. Connecting on top of the `blocking`
   ones is likely to misbehave.
 - `problems`: what could not be read. The rest is valid, but a list that is
   empty may only be so because of them.
+
+`td_connect(id)` reads the profile's credential (one call to 1Password,
+which may ask for approval) and the `.ovpn` it names, and hands them to the
+service; `td_disconnect(id)` ends a connection or dismisses a failed one.
+Both block, `td_connect` for minutes if 1Password waits for the user, and
+answer `{"ok": true}` or `{"ok": false, "error": "..."}`. How the connection
+goes then shows in `td_state_json()`.
 
 ### The SAML login
 

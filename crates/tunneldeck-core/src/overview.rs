@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::audit::{Dirt, External, Report};
 use crate::profile::{ProfileSet, Stack};
+use crate::session::SessionInfo;
 use crate::session_file::is_connection_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -12,6 +13,8 @@ pub enum State {
     Disconnected,
     /// Connected by something other than TunnelDeck.
     External,
+    /// A session of TunnelDeck's service, in any state: see `session`.
+    Managed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -23,6 +26,11 @@ pub struct Row {
     pub primary: bool,
     pub state: State,
     pub iface: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionInfo>,
+    /// The session's warnings, for people.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// A running VPN that no profile accounts for.
@@ -47,7 +55,9 @@ pub struct Overview {
     pub dirt: Vec<Dirt>,
 }
 
-pub fn build(set: &ProfileSet, report: Report) -> Overview {
+/// `sessions` are the service's; one whose profile is gone is listed with
+/// the VPNs no profile accounts for.
+pub fn build(set: &ProfileSet, report: Report, sessions: &[SessionInfo]) -> Overview {
     let profiles = set.sorted();
     let mut running: Vec<Option<&External>> = vec![None; profiles.len()];
     let mut unmatched = Vec::new();
@@ -70,17 +80,33 @@ pub fn build(set: &ProfileSet, report: Report) -> Overview {
         }
     }
 
+    for s in sessions.iter().filter(|s| set.get(&s.id).is_none()) {
+        let external = External { stack: s.stack, conn: Some(s.name.clone()), iface: s.iface.clone(), pid: s.pid };
+        unmatched.push((&external).into());
+    }
     let profiles = profiles
         .into_iter()
         .zip(running)
-        .map(|(p, ext)| Row {
-            id: p.id.clone(),
-            name: p.name.clone(),
-            stack: p.stack(),
-            stack_label: p.stack().label(),
-            primary: p.primary,
-            state: if ext.is_some() { State::External } else { State::Disconnected },
-            iface: ext.and_then(|e| e.iface.clone()),
+        .map(|(p, ext)| {
+            let session = sessions.iter().find(|s| s.id == p.id).cloned();
+            let state = match (&session, ext) {
+                (Some(_), _) => State::Managed,
+                (None, Some(_)) => State::External,
+                (None, None) => State::Disconnected,
+            };
+            let iface = session.as_ref().and_then(|s| s.iface.clone()).or_else(|| ext.and_then(|e| e.iface.clone()));
+            let warnings = session.iter().flat_map(|s| &s.warnings).map(ToString::to_string).collect();
+            Row {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                stack: p.stack(),
+                stack_label: p.stack().label(),
+                primary: p.primary,
+                state,
+                iface,
+                session,
+                warnings,
+            }
         })
         .collect();
     Overview { profiles, unmatched, dirt: report.dirt }
@@ -119,7 +145,7 @@ mod tests {
     #[test]
     fn matches_by_name_and_by_a_unique_stack() {
         let external = vec![ext(Stack::Cisco, None, None), ext(Stack::OpenVpn, Some("vpn-beta"), Some("utun7"))];
-        let o = build(&set(), Report { external, dirt: vec![] });
+        let o = build(&set(), Report { external, dirt: vec![] }, &[]);
         assert_eq!(states(&o),
             [("hq", State::External), ("alpha", State::Disconnected), ("beta", State::External)]);
         assert_eq!(o.profiles[2].iface.as_deref(), Some("utun7"));
@@ -135,9 +161,21 @@ mod tests {
             ext(Stack::Cisco, None, None),
             ext(Stack::Cisco, None, None),
         ];
-        let o = build(&set(), Report { external, dirt: vec![] });
+        let o = build(&set(), Report { external, dirt: vec![] }, &[]);
         assert_eq!(states(&o),
             [("hq", State::External), ("alpha", State::Disconnected), ("beta", State::Disconnected)]);
         assert_eq!(o.unmatched.len(), 4);
+    }
+
+    #[test]
+    fn shows_the_services_sessions() {
+        let mut alpha = SessionInfo::new("alpha", "alpha", Stack::OpenVpn);
+        alpha.iface = Some("utun9".into());
+        let gone = SessionInfo::new("deleted", "Deleted", Stack::OpenVpn);
+        let o = build(&set(), Report::default(), &[alpha, gone]);
+        assert_eq!(states(&o),
+            [("hq", State::Disconnected), ("alpha", State::Managed), ("beta", State::Disconnected)]);
+        assert_eq!(o.profiles[1].iface.as_deref(), Some("utun9"));
+        assert_eq!(o.unmatched[0].external.conn.as_deref(), Some("Deleted"));
     }
 }
