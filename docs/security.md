@@ -105,7 +105,9 @@ openfortivpn gets the same treatment, with differences of its own:
   and copies into the user's log: the service never parses a file the user
   can write. A file, not a pipe, so that the tunnel outlives a restart of the
   service.
-- It is stopped by a signal to its process group, which takes pppd along.
+- It is stopped by a signal to its process group; it logs out and ends pppd
+  itself, and pppd also hangs up if openfortivpn is killed, when the terminal
+  between them closes. An orphan pppd would show in the audit.
 
 **The installation itself** runs a script from the app, which the user can
 write to, with an administrator's password. A malicious program could change

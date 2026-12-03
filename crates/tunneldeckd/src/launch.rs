@@ -142,8 +142,10 @@ impl Launcher {
         }
     }
 
-    /// Asks it to stop. The signal goes to its whole group, which it leads:
-    /// openfortivpn's pppd is in it.
+    /// Asks it to stop. The signal goes to its whole group, which it leads.
+    /// openfortivpn's pppd is not in it (it has a terminal, and a session, of
+    /// its own): openfortivpn ends it when asked to stop, and it hangs up
+    /// when openfortivpn dies and its terminal closes.
     pub fn terminate(&self, pid: u32, started: u64) {
         self.signal(pid, started, libc::SIGTERM);
     }

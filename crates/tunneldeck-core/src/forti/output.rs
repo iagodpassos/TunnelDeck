@@ -3,7 +3,9 @@
 //! Its log goes to standard output with a level prefix (`INFO:   `,
 //! `ERROR:  `...), flushed line by line. Its prompts come there too, with no
 //! line break until they are answered: [`prompt`] recognizes the unfinished
-//! line.
+//! line. pppd writes its own log to the same place, each line after a date
+//! (`Thu Dec  3 19:56:08 2026 : `), and sometimes leaves that date in front
+//! of openfortivpn's next line.
 
 use std::net::Ipv4Addr;
 
@@ -54,8 +56,29 @@ pub fn prompt(partial: &str) -> Option<Prompt> {
     }
 }
 
+/// `Thu Dec  3 19:56:08 2026`, as `ctime` writes it.
+fn is_date(s: &[u8]) -> bool {
+    let shape = b"Aaa Aaa 99 99:99:99 9999";
+    s.len() == shape.len()
+        && s.iter().zip(shape).enumerate().all(|(i, (&c, &f))| match f {
+            b'A' | b'a' => c.is_ascii_alphabetic(),
+            // the day may be padded with a space
+            b'9' if i == 8 => c == b' ' || c.is_ascii_digit(),
+            b'9' => c.is_ascii_digit(),
+            _ => c == f,
+        })
+}
+
+/// What is left of a line after pppd's dates.
+fn without_dates(mut line: &str) -> &str {
+    while line.len() > 27 && line.as_bytes()[24..27] == *b" : " && is_date(&line.as_bytes()[..24]) {
+        line = &line[27..];
+    }
+    line
+}
+
 pub fn parse(line: &str) -> Line {
-    let line = line.trim_end_matches(['\r', '\n']);
+    let line = without_dates(line.trim_end_matches(['\r', '\n']));
     let (level, text) = LEVELS
         .iter()
         .find_map(|l| line.strip_prefix(l).map(|rest| (l.trim(), rest)))
@@ -184,6 +207,12 @@ INFO:   Tunnel is up and running.";
         );
         assert_eq!(lines[7], Line::InterfaceUp("ppp0".into()));
         assert_eq!(lines[8], Line::Up);
+        // after one of pppd's lines
+        assert_eq!(parse("Thu Dec  3 19:56:08 2026 : INFO:   Interface ppp1 is UP."), Line::InterfaceUp("ppp1".into()));
+        assert_eq!(parse("Mon Nov 30 09:05:00 2026 : Using interface ppp0"), Line::Other);
+        assert_eq!(parse("Thu Dec  3 19:56:08 2026 : Thu Dec  3 19:56:08 2026 : INFO:   Authenticated."), Line::Authenticated);
+        // not a date
+        assert_eq!(parse("Thu Dec  3 19:56:08 20x6 : INFO:   Authenticated."), Line::Other);
 
         let mut offer = Offer::default();
         for line in &lines[..5] {
