@@ -4,20 +4,27 @@ qt_add_library(app_core STATIC
   Backend.cpp Backend.h
   PanelWindow.cpp PanelWindow.h
   Platform.h
+  SamlBrowser.cpp SamlBrowser.h
+  SamlLogin.cpp SamlLogin.h
   ServiceInstaller.cpp ServiceInstaller.h
   TrayController.cpp TrayController.h
   TrayIcon.cpp TrayIcon.h
 )
+qt_add_resources(app_core saml
+  PREFIX /saml
+  BASE saml
+  FILES saml/autofill.js)
 if(APPLE)
-  target_sources(app_core PRIVATE mac/Platform.mm)
-  set_source_files_properties(mac/Platform.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-  # besides AppKit, what the Rust crates use: a static library does not
-  # carry its own dependencies, and Corrosion only knows those of std
+  target_sources(app_core PRIVATE mac/Platform.mm mac/SamlBrowserMac.mm)
+  set_source_files_properties(mac/Platform.mm mac/SamlBrowserMac.mm
+    PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  # besides AppKit and WebKit, what the Rust crates use: a static library
+  # does not carry its own dependencies, and Corrosion only knows those of std
   target_link_libraries(app_core PRIVATE
-    "-framework AppKit" "-framework CoreFoundation"
+    "-framework AppKit" "-framework WebKit" "-framework CoreFoundation"
     "-framework Security" "-framework SystemConfiguration")
 else()
-  target_sources(app_core PRIVATE linux/Platform.cpp)
+  target_sources(app_core PRIVATE linux/Platform.cpp linux/SamlBrowser.cpp)
 endif()
 target_include_directories(app_core
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}

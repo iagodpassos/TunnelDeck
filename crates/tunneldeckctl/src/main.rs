@@ -8,8 +8,10 @@ use std::{fmt, fs, io};
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use tunneldeck_client::service::{self, Endpoint, Status};
-use tunneldeck_client::{collect, doctor, onepassword, paths, store};
+use tunneldeck_client::{collect, doctor, onepassword, paths, saml, store};
+use tunneldeck_core::cisco;
 use tunneldeck_core::overview::{self, State};
+use tunneldeck_core::profile::StackParams;
 use tunneldeck_core::snapshot::{self, NetworkSnapshot};
 use tunneldeck_core::{import, validate};
 
@@ -64,6 +66,8 @@ enum Cmd {
     /// Read a profile's credentials and show which fields are filled
     /// (never their values); 1Password may ask for approval
     Fetch { profile: String },
+    /// Ask the gateway of a SAML profile how it logs in, without logging in
+    SamlCheck { profile: String },
     /// Check the programs TunnelDeck depends on
     Doctor,
 }
@@ -85,6 +89,7 @@ fn main() -> ExitCode {
             import_profiles(&dir, dns_conf.as_deref(), primary.as_deref(), write)
         }
         Cmd::Fetch { profile } => fetch(&profile),
+        Cmd::SamlCheck { profile } => saml_check(&profile),
         Cmd::Doctor => doctor(),
     };
     match result {
@@ -252,6 +257,27 @@ fn fetch(id: &str) -> anyhow::Result<bool> {
     let profile = set.get(id).with_context(|| format!("no profile {id:?}"))?;
     let item = onepassword::fetch(&set.settings, &profile.credential)?;
     outln!("{}: {}", item.title, item.filled_labels().join(", "));
+    Ok(true)
+}
+
+fn saml_check(id: &str) -> anyhow::Result<bool> {
+    let set = store::load(&paths::profiles())?;
+    let profile = set.get(id).with_context(|| format!("no profile {id:?}"))?;
+    let StackParams::Cisco { server, usergroup, idp_hosts, web_user_agent, .. } = &profile.params else {
+        bail!("{} does not log in with SAML", profile.name);
+    };
+    let login = saml::Login::begin(server, usergroup)?;
+    let s = login.saml();
+    outln!("Login page:      {}", s.login_url);
+    outln!("Final page:      {}", s.final_url);
+    outln!("Token cookie:    {}", s.token_cookie);
+    outln!("Error cookie:    {}", s.error_cookie.as_deref().unwrap_or("-"));
+    outln!("Filled in on:    {}", cisco::idp_hosts(idp_hosts).join(", "));
+    let ua = cisco::web_user_agent(web_user_agent.as_deref());
+    outln!("Browser agent:   {}", ua.as_deref().unwrap_or("the browser's own"));
+    if !s.message.is_empty() {
+        outln!("Gateway says:    {}", s.message);
+    }
     Ok(true)
 }
 

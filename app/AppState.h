@@ -19,7 +19,12 @@ struct ServiceState
 
 struct ConnectionRow
 {
+    // the profile's, empty for a VPN no profile accounts for
+    QString id;
     QString name;
+    // "openvpn", "forti", "ipsec" or "cisco"
+    QString kind;
+    // for people
     QString stack;
     // the tunnel's interface, when known
     QString iface;

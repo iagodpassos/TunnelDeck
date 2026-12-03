@@ -44,3 +44,26 @@ a complete example: it is checked by the tests of both sides, and
   ones is likely to misbehave.
 - `problems`: what could not be read. The rest is valid, but a list that is
   empty may only be so because of them.
+
+### The SAML login
+
+A Cisco profile logs in in four calls:
+
+1. `td_saml_begin(profile_id, &login)` reads the credentials from 1Password
+   and asks the gateway how to log in. It answers
+   `{"ok": true, "id", "name", "login_url", "final_url", "token_cookie",
+   "error_cookie", "idp_hosts", "user_agent", "username", "has_password",
+   "credentials_problem"}` or `{"ok": false, "error"}`. Without credentials
+   the login still goes on; `credentials_problem` says why the page will not
+   be filled in.
+2. `td_saml_password(login)` returns the password, to be released with
+   `td_secret_free`, which wipes it. It never travels inside the JSON.
+3. The browser loads `login_url` until the gateway sets `token_cookie` (or
+   `error_cookie`) for the host of `final_url`.
+4. `td_saml_finish(login, token)` trades the token for the session and saves
+   it for `openconnect --cookie-on-stdin`. It answers `{"ok": true, "host",
+   "fingerprint", "user_agent", "version", "message", "file"}` or
+   `{"ok": false, "error"}`. The file holds the same fields as
+   `openconnect-saml --authenticate json` (`host`, `cookie`, `fingerprint`),
+   plus `useragent` and `version`. `td_saml_cancel(login)` abandons a login
+   instead.

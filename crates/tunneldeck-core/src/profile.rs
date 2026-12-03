@@ -75,6 +75,14 @@ pub enum StackParams {
         usergroup: String,
         #[serde(default)]
         saml_engine: SamlEngine,
+        /// Where the login page may be filled in for the user; empty means
+        /// [`crate::cisco::DEFAULT_IDP_HOSTS`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        idp_hosts: Vec<String>,
+        /// The login page's User-Agent; unset means
+        /// [`crate::cisco::DEFAULT_WEB_USER_AGENT`] and empty, the browser's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        web_user_agent: Option<String>,
     },
 }
 
@@ -133,11 +141,22 @@ impl Profile {
                 validate::proposals(ike)?;
                 validate::proposals(esp)
             }
-            StackParams::Cisco { server, usergroup, .. } => {
+            StackParams::Cisco { server, usergroup, idp_hosts, web_user_agent, .. } => {
                 validate::host(server)?;
                 let ok = !usergroup.is_empty()
                     && usergroup.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
-                if ok { Ok(()) } else { Err(Invalid { what: "usergroup", reason: format!("{usergroup:?}") }) }
+                if !ok {
+                    return Err(Invalid { what: "usergroup", reason: format!("{usergroup:?}") });
+                }
+                for h in idp_hosts {
+                    validate::domain(h).map_err(|e| Invalid { what: "identity provider host", reason: e.reason })?;
+                }
+                match web_user_agent {
+                    Some(ua) if ua.len() > 512 || !ua.bytes().all(|b| (b' '..=b'~').contains(&b)) => {
+                        Err(Invalid { what: "web user agent", reason: "printable ASCII only, up to 512 characters".into() })
+                    }
+                    _ => Ok(()),
+                }
             }
         }
     }
@@ -208,6 +227,24 @@ mod tests {
         CredentialRef::OnePassword { vault: "Work".into(), item: item.into(), account: None }
     }
 
+    fn cisco_params(server: &str, usergroup: &str) -> StackParams {
+        StackParams::Cisco {
+            server: server.into(),
+            usergroup: usergroup.into(),
+            saml_engine: SamlEngine::Native,
+            idp_hosts: Vec::new(),
+            web_user_agent: None,
+        }
+    }
+
+    fn cisco_with(change: impl FnOnce(&mut Vec<String>, &mut Option<String>)) -> StackParams {
+        let mut params = cisco_params("vpn.example.com", "G");
+        if let StackParams::Cisco { idp_hosts, web_user_agent, .. } = &mut params {
+            change(idp_hosts, web_user_agent);
+        }
+        params
+    }
+
     fn profile(id: &str, params: StackParams) -> Profile {
         Profile { id: id.into(), name: id.into(), primary: false, credential: op("VPN"), aliases: BTreeMap::new(), params }
     }
@@ -244,10 +281,10 @@ mod tests {
         let bad = [
             profile("Bad Id", StackParams::Forti {}),
             profile("x", StackParams::Ipsec { ike: "aes\nx".into(), esp: "aes256".into() }),
-            profile("x", StackParams::Cisco {
-                server: "vpn.example.com/x".into(), usergroup: "G".into(), saml_engine: SamlEngine::Native }),
-            profile("x", StackParams::Cisco {
-                server: "vpn.example.com".into(), usergroup: "a/../b".into(), saml_engine: SamlEngine::Native }),
+            profile("x", cisco_params("vpn.example.com/x", "G")),
+            profile("x", cisco_params("vpn.example.com", "a/../b")),
+            profile("x", cisco_with(|hosts, _| hosts.push("login example.com".into()))),
+            profile("x", cisco_with(|_, ua| *ua = Some("a\nb".into()))),
             Profile { credential: op("--help"), ..profile("x", StackParams::Forti {}) },
         ];
         for p in bad {

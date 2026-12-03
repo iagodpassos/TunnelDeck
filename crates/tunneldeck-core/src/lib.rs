@@ -3,6 +3,7 @@
 
 pub mod audit;
 pub mod cidr;
+pub mod cisco;
 pub mod import;
 pub mod ipc;
 pub mod onepassword;

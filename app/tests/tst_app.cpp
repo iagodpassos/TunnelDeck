@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPainter>
+#include <QSignalSpy>
 #include <QTest>
 #include <QTreeWidget>
 
@@ -47,11 +48,14 @@ private slots:
         QVERIFY(m_state.service.dev);
         QCOMPARE(m_state.profiles.size(), 3);
         QCOMPARE(m_state.profiles[0].name, u"Head Office"_s);
+        QCOMPARE(m_state.profiles[0].id, u"head-office"_s);
+        QCOMPARE(m_state.profiles[0].kind, u"cisco"_s);
         QVERIFY(m_state.profiles[0].primary && m_state.profiles[0].external);
         QCOMPARE(m_state.profiles[1].iface, u"utun8"_s);
         QVERIFY(!m_state.profiles[2].external);
         QCOMPARE(m_state.unmatched.size(), 1);
         QCOMPARE(m_state.unmatched[0].stack, u"FortiGate SSL"_s);
+        QCOMPARE(m_state.unmatched[0].kind, u"forti"_s);
         QCOMPARE(m_state.leftovers.size(), 2);
         QVERIFY(m_state.leftovers[0].blocking && !m_state.leftovers[1].blocking);
         QCOMPARE(m_state.problems.size(), 1);
@@ -125,9 +129,37 @@ private slots:
         QVERIFY(find(u"Other FortiGate SSL"_s));
         QVERIFY(find(u"Warnings: 3"_s));
 
+        QVERIFY(!find(u"Sign In"_s));
+
         tray.setFailed();
         QVERIFY(find(u"The state could not be read"_s));
         QVERIFY(!find(u"Lab"_s));
+    }
+
+    void trayOffersTheSignIn()
+    {
+        TrayController tray;
+        tray.setSignInAvailable(true);
+        tray.setState(m_state);
+        QAction *signIn = nullptr;
+        for (QAction *a : tray.menu().actions()) {
+            if (a->text().startsWith(u"Sign In"_s)) {
+                QVERIFY2(!signIn, "only the Cisco profile can sign in");
+                signIn = a;
+            }
+        }
+        QVERIFY(signIn);
+        QCOMPARE(signIn->text(), u"Sign In to Head Office and Save the Session…"_s);
+        QSignalSpy requested(&tray, &TrayController::signInRequested);
+        signIn->trigger();
+        QCOMPARE(requested.size(), 1);
+        QCOMPARE(requested[0][0].toString(), u"head-office"_s);
+
+        tray.setSignInBusy(true);
+        for (QAction *a : tray.menu().actions()) {
+            if (a->text().startsWith(u"Sign In"_s))
+                QVERIFY(!a->isEnabled());
+        }
     }
 
     void icons()

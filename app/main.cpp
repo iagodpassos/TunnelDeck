@@ -1,12 +1,52 @@
 #include "Backend.h"
 #include "PanelWindow.h"
 #include "Platform.h"
+#include "SamlLogin.h"
 #include "TrayController.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QDir>
 #include <QLockFile>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QStandardPaths>
+
+namespace {
+
+void showSignIn(const SamlResult &r)
+{
+    auto *box = new QMessageBox;
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setWindowTitle(QStringLiteral("TunnelDeck"));
+    box->setTextFormat(Qt::PlainText);
+    if (r.ok) {
+        box->setIcon(QMessageBox::Information);
+        box->setText(SamlLogin::tr("Signed in to %1.").arg(r.name));
+        QString details = SamlLogin::tr("The session was saved for openconnect in:\n%1\n\n"
+                                        "Gateway: %2\nCertificate: %3\n\n"
+                                        "The file is deleted in %4 minutes, or when TunnelDeck quits.")
+                              .arg(r.file, r.host, r.fingerprint)
+                              .arg(SamlLogin::KeepMinutes);
+        if (!r.message.isEmpty())
+            details += QStringLiteral("\n\n") + r.message;
+        box->setInformativeText(details);
+        QPushButton *copy = box->addButton(SamlLogin::tr("Copy Path"), QMessageBox::ActionRole);
+        QObject::connect(copy, &QPushButton::clicked, box,
+                         [file = r.file] { QGuiApplication::clipboard()->setText(file); });
+        box->addButton(QMessageBox::Ok);
+    } else {
+        box->setIcon(QMessageBox::Warning);
+        box->setText(r.name.isEmpty() ? SamlLogin::tr("The sign-in failed.")
+                                      : SamlLogin::tr("Signing in to %1 failed.").arg(r.name));
+        box->setInformativeText(r.error);
+        box->addButton(QMessageBox::Ok);
+    }
+    Platform::activate();
+    box->open();
+}
+
+} // namespace
 
 int main(int argc, char **argv)
 {
@@ -28,6 +68,16 @@ int main(int argc, char **argv)
     Backend backend;
     PanelWindow panel;
     TrayController tray;
+    SamlLogin signIn;
+    tray.setSignInAvailable(SamlLogin::isAvailable());
+    QObject::connect(&tray, &TrayController::signInRequested, &signIn, [&](const QString &id) {
+        signIn.start(id);
+        tray.setSignInBusy(signIn.isBusy());
+    });
+    QObject::connect(&signIn, &SamlLogin::finished, &tray, [&](const SamlResult &result) {
+        tray.setSignInBusy(false);
+        showSignIn(result);
+    });
     QObject::connect(&backend, &Backend::stateChanged, &tray, &TrayController::setState);
     QObject::connect(&backend, &Backend::stateChanged, &panel, &PanelWindow::setState);
     QObject::connect(&backend, &Backend::failed, &tray, &TrayController::setFailed);

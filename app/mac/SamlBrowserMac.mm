@@ -1,0 +1,490 @@
+#include "SamlBrowser.h"
+
+#include "Platform.h"
+
+#import <AppKit/AppKit.h>
+#import <CommonCrypto/CommonDigest.h>
+#import <WebKit/WebKit.h>
+
+class SamlBrowserMac;
+
+// Runs one login: the window, the page, the cookies and the filling in.
+@interface TDSamlController : NSObject <WKNavigationDelegate, WKUIDelegate, WKHTTPCookieStoreObserver, NSWindowDelegate>
+- (instancetype)initWithOwner:(SamlBrowserMac *)owner;
+- (void)startWith:(const SamlRequest &)request title:(NSString *)title script:(NSString *)script;
+- (void)setStatus:(NSString *)text;
+- (void)present;
+// Ends the login without reporting anything.
+- (void)close;
+@end
+
+class SamlBrowserMac final : public SamlBrowser
+{
+public:
+    explicit SamlBrowserMac(QObject *parent)
+        : SamlBrowser(parent)
+    {
+    }
+
+    ~SamlBrowserMac() override { cancel(); }
+
+    void start(SamlRequest request) override
+    {
+        cancel();
+        m_controller = [[TDSamlController alloc] initWithOwner:this];
+        [m_controller startWith:request
+                          title:tr("Sign in to %1").arg(request.name).toNSString()
+                         script:autofillScript().toNSString()];
+        // the controller holds its own copy now
+        request.password.fill(QChar(0));
+        request.password.clear();
+    }
+
+    void cancel() override
+    {
+        [m_controller close];
+        m_controller = nil;
+    }
+
+    // From the controller.
+
+    void reportStage(Stage stage, const QString &detail)
+    {
+        [m_controller setStatus:statusText(stage, detail).toNSString()];
+        if (stage == Stage::Stopped)
+            [m_controller present];
+        emit stageChanged(stage, detail);
+    }
+
+    // Both are delivered later: the controller is still running, and
+    // whoever listens may delete this object.
+    void reportSuccess(QByteArray token)
+    {
+        QMetaObject::invokeMethod(this, [this, token]() mutable {
+            cancel();
+            emit succeeded(token);
+            token.fill('\0');
+        }, Qt::QueuedConnection);
+    }
+
+    void reportFailure(const QString &reason)
+    {
+        QMetaObject::invokeMethod(this, [this, reason] {
+            cancel();
+            emit failed(reason);
+        }, Qt::QueuedConnection);
+    }
+
+    static QString statusText(Stage stage, const QString &detail)
+    {
+        switch (stage) {
+        case Stage::Loading:
+            return tr("Loading %1…").arg(detail);
+        case Stage::SigningIn:
+            return tr("Signing in…");
+        case Stage::Approve:
+            return detail.isEmpty() ? tr("Approve the sign-in on your phone.")
+                                    : tr("Approve the sign-in on your phone: %1").arg(detail);
+        case Stage::Stopped:
+            return tr("The page shows an error, so it is no longer filled in for you. "
+                      "Check it and finish signing in yourself.");
+        }
+        return {};
+    }
+
+private:
+    TDSamlController *m_controller = nil;
+};
+
+SamlBrowser *SamlBrowser::create(QObject *parent)
+{
+    return new SamlBrowserMac(parent);
+}
+
+bool SamlBrowser::isSupported()
+{
+    return true;
+}
+
+namespace {
+
+// The same identifier for a profile every time, so that its cookies are
+// found again by the next login.
+NSUUID *storeIdentifier(const QString &id)
+{
+    const QByteArray key = "io.github.iagodpassos.tunneldeck.saml:" + id.toUtf8();
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(key.constData(), CC_LONG(key.size()), digest);
+    // a name-based UUID
+    digest[6] = (digest[6] & 0x0f) | 0x50;
+    digest[8] = (digest[8] & 0x3f) | 0x80;
+    return [[NSUUID alloc] initWithUUIDBytes:digest];
+}
+
+// Whether a cookie would be sent to `host`.
+bool sentTo(NSHTTPCookie *cookie, NSString *host)
+{
+    NSString *domain = cookie.domain.lowercaseString;
+    if ([domain hasPrefix:@"."])
+        domain = [domain substringFromIndex:1];
+    return [host isEqualToString:domain] || [host hasSuffix:[@"." stringByAppendingString:domain]];
+}
+
+bool samePage(NSURL *a, NSURL *b)
+{
+    return a && b && [a.scheme.lowercaseString isEqualToString:b.scheme.lowercaseString]
+        && [a.host.lowercaseString isEqualToString:b.host.lowercaseString]
+        && [(a.path ?: @"") isEqualToString:(b.path ?: @"")];
+}
+
+// Long enough to approve on the phone, short enough not to leave a window
+// waiting forever.
+constexpr NSTimeInterval Deadline = 300;
+// A step submitted again too soon would be sent twice.
+constexpr CFAbsoluteTime SubmitPause = 4;
+constexpr int MaxSubmits = 12;
+
+} // namespace
+
+@implementation TDSamlController {
+    SamlBrowserMac *_owner;
+    NSWindow *_window;
+    NSTextField *_status;
+    WKWebView *_webView;
+    WKContentWorld *_world;
+    NSTimer *_timer;
+    NSTimer *_deadline;
+    NSString *_script;
+    NSURL *_loginUrl;
+    NSURL *_finalUrl;
+    NSString *_finalHost;
+    NSString *_tokenCookie;
+    NSString *_errorCookie;
+    NSArray<NSString *> *_hosts;
+    NSString *_username;
+    NSString *_password;
+    NSString *_testHtml;
+    BOOL _done;
+    BOOL _observing;
+    BOOL _ticking;
+    BOOL _fillStopped;
+    BOOL _scriptFailed;
+    CFAbsoluteTime _lastSubmit;
+    int _submits;
+}
+
+- (instancetype)initWithOwner:(SamlBrowserMac *)owner
+{
+    if ((self = [super init]))
+        _owner = owner;
+    return self;
+}
+
+- (void)startWith:(const SamlRequest &)request title:(NSString *)title script:(NSString *)script
+{
+    _script = script;
+    _loginUrl = request.loginUrl.toNSURL();
+    _finalUrl = request.finalUrl.toNSURL();
+    _finalHost = request.finalUrl.host().toLower().toNSString();
+    _tokenCookie = request.tokenCookie.toNSString();
+    _errorCookie = request.errorCookie.isEmpty() ? nil : request.errorCookie.toNSString();
+    NSMutableArray<NSString *> *hosts = [NSMutableArray array];
+    for (const QString &host : request.idpHosts)
+        [hosts addObject:host.toLower().toNSString()];
+    _hosts = hosts;
+    _username = request.username.toNSString();
+    _password = request.password.toNSString();
+    _testHtml = request.testHtml.isEmpty() ? nil : request.testHtml.toNSString();
+
+    WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
+    config.websiteDataStore = request.storeId.isEmpty()
+        ? [WKWebsiteDataStore nonPersistentDataStore]
+        : [WKWebsiteDataStore dataStoreForIdentifier:storeIdentifier(request.storeId)];
+    _world = [WKContentWorld worldWithName:@"TunnelDeck"];
+    _webView = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
+    _webView.navigationDelegate = self;
+    _webView.UIDelegate = self;
+    if (!request.userAgent.isEmpty())
+        _webView.customUserAgent = request.userAgent.toNSString();
+
+    _window = [[NSWindow alloc]
+        initWithContentRect:NSMakeRect(0, 0, 520, 700)
+                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                            | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                    backing:NSBackingStoreBuffered
+                      defer:NO];
+    _window.releasedWhenClosed = NO;
+    _window.title = title;
+    _window.delegate = self;
+    _status = [NSTextField wrappingLabelWithString:@""];
+    _status.translatesAutoresizingMaskIntoConstraints = NO;
+    _webView.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *content = _window.contentView;
+    [content addSubview:_status];
+    [content addSubview:_webView];
+    [NSLayoutConstraint activateConstraints:@[
+        [_status.topAnchor constraintEqualToAnchor:content.topAnchor constant:8],
+        [_status.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:12],
+        [_status.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-12],
+        [_webView.topAnchor constraintEqualToAnchor:_status.bottomAnchor constant:8],
+        [_webView.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [_webView.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [_webView.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+    ]];
+    [_window center];
+    [self present];
+
+    // a token left by an earlier login would be taken for this one's
+    WKHTTPCookieStore *store = config.websiteDataStore.httpCookieStore;
+    [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+        dispatch_group_t group = dispatch_group_create();
+        for (NSHTTPCookie *cookie in cookies) {
+            if ([cookie.name isEqualToString:self->_tokenCookie]
+                || (self->_errorCookie && [cookie.name isEqualToString:self->_errorCookie])) {
+                dispatch_group_enter(group);
+                [store deleteCookie:cookie completionHandler:^{ dispatch_group_leave(group); }];
+            }
+        }
+        dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+            if (self->_done)
+                return;
+            [store addObserver:self];
+            self->_observing = YES;
+            if (self->_testHtml)
+                [self->_webView loadHTMLString:self->_testHtml baseURL:self->_loginUrl];
+            else
+                [self->_webView loadRequest:[NSURLRequest requestWithURL:self->_loginUrl]];
+        });
+    }];
+
+    _timer = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+    _deadline = [NSTimer scheduledTimerWithTimeInterval:Deadline
+                                                 target:self
+                                               selector:@selector(timedOut)
+                                               userInfo:nil
+                                                repeats:NO];
+}
+
+- (void)setStatus:(NSString *)text
+{
+    _status.stringValue = text;
+}
+
+- (void)present
+{
+    // a test must not take the keyboard from whoever is typing
+    if (_testHtml) {
+        [_window orderFront:nil];
+        return;
+    }
+    Platform::activate();
+    [_window makeKeyAndOrderFront:nil];
+}
+
+- (void)close
+{
+    _done = YES;
+    _owner = nullptr;
+    [_timer invalidate];
+    [_deadline invalidate];
+    _timer = nil;
+    _deadline = nil;
+    if (_observing)
+        [_webView.configuration.websiteDataStore.httpCookieStore removeObserver:self];
+    _observing = NO;
+    [_webView stopLoading];
+    _webView.navigationDelegate = nil;
+    _webView.UIDelegate = nil;
+    _window.delegate = nil;
+    [_window close];
+    // what can be let go of; NSString offers no way to wipe it
+    _password = nil;
+    _username = nil;
+}
+
+// Reports once, and only while someone listens.
+- (void)succeed:(NSString *)token
+{
+    if (_done)
+        return;
+    _done = YES;
+    if (_owner)
+        _owner->reportSuccess(QByteArray::fromNSData([token dataUsingEncoding:NSUTF8StringEncoding]));
+}
+
+- (void)fail:(const QString &)reason
+{
+    if (_done)
+        return;
+    _done = YES;
+    if (_owner)
+        _owner->reportFailure(reason);
+}
+
+- (void)stage:(SamlBrowser::Stage)stage detail:(const QString &)detail
+{
+    if (!_done && _owner)
+        _owner->reportStage(stage, detail);
+}
+
+- (void)timedOut
+{
+    [self fail:SamlBrowser::tr("The sign-in did not finish in %1 minutes.").arg(int(Deadline / 60))];
+}
+
+- (void)checkCookies
+{
+    if (_done)
+        return;
+    [_webView.configuration.websiteDataStore.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+        for (NSHTTPCookie *cookie in cookies) {
+            if (self->_done || !sentTo(cookie, self->_finalHost) || cookie.value.length == 0)
+                continue;
+            if ([cookie.name isEqualToString:self->_tokenCookie]) {
+                [self succeed:cookie.value];
+            } else if (self->_errorCookie && [cookie.name isEqualToString:self->_errorCookie]) {
+                NSString *said = [cookie.value stringByReplacingOccurrencesOfString:@"+" withString:@" "];
+                said = said.stringByRemovingPercentEncoding ?: said;
+                [self fail:SamlBrowser::tr("The gateway refused the sign-in: %1")
+                               .arg(QString::fromNSString(said).left(200))];
+            }
+        }
+    }];
+}
+
+- (void)cookiesDidChangeInCookieStore:(WKHTTPCookieStore *)cookieStore
+{
+    [self checkCookies];
+}
+
+// One step of filling in, when the page belongs to the identity provider.
+- (void)tick
+{
+    if (_done || _fillStopped || _ticking || _webView.URL == nil)
+        return;
+    NSURL *url = _webView.URL;
+    if (![url.scheme.lowercaseString isEqualToString:@"https"] || ![_hosts containsObject:url.host.lowercaseString])
+        return;
+    const BOOL submit = _submits < MaxSubmits && CFAbsoluteTimeGetCurrent() - _lastSubmit >= SubmitPause;
+    NSDictionary *args = @{
+        @"args": @{
+            @"hosts": _hosts,
+            @"username": _username ?: @"",
+            @"password": _password ?: @"",
+            @"submit": @(submit),
+        },
+    };
+    _ticking = YES;
+    [_webView callAsyncJavaScript:_script
+                        arguments:args
+                          inFrame:nil
+                   inContentWorld:_world
+                completionHandler:^(id result, NSError *error) {
+                    self->_ticking = NO;
+                    if (self->_done)
+                        return;
+                    if (error) {
+                        // once is enough: it would be the same every second
+                        if (!self->_scriptFailed)
+                            qWarning("TunnelDeck: filling in the page failed: %s",
+                                     error.localizedDescription.UTF8String);
+                        self->_scriptFailed = YES;
+                        return;
+                    }
+                    if ([result isKindOfClass:NSDictionary.class])
+                        [self handle:result];
+                }];
+}
+
+- (void)handle:(NSDictionary *)result
+{
+    NSString *state = [result[@"state"] isKindOfClass:NSString.class] ? result[@"state"] : @"";
+    NSString *detail = [result[@"detail"] isKindOfClass:NSString.class] ? result[@"detail"] : @"";
+    if ([state isEqualToString:@"error"]) {
+        _fillStopped = YES;
+        [self stage:SamlBrowser::Stage::Stopped detail:QString::fromNSString(detail)];
+    } else if ([state isEqualToString:@"submitted"]) {
+        _lastSubmit = CFAbsoluteTimeGetCurrent();
+        ++_submits;
+        [self stage:SamlBrowser::Stage::SigningIn detail:QString()];
+    } else if ([state isEqualToString:@"approve"]) {
+        [self stage:SamlBrowser::Stage::Approve detail:QString::fromNSString(detail)];
+    }
+}
+
+// Navigation
+
+- (void)webView:(WKWebView *)webView
+    decidePolicyForNavigationAction:(WKNavigationAction *)action
+                    decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler
+{
+    // the login never leaves https; frames may load about:blank and the like
+    NSString *scheme = action.request.URL.scheme.lowercaseString;
+    const bool mainFrame = action.targetFrame == nil || action.targetFrame.isMainFrame;
+    const bool allowed = [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"about"];
+    decisionHandler(allowed || !mainFrame ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+- (WKWebView *)webView:(WKWebView *)webView
+    createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
+               forNavigationAction:(WKNavigationAction *)action
+                    windowFeatures:(WKWindowFeatures *)windowFeatures
+{
+    // a link meant for a new window opens here
+    if ([action.request.URL.scheme.lowercaseString isEqualToString:@"https"])
+        [webView loadRequest:action.request];
+    return nil;
+}
+
+- (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation
+{
+    [self stage:SamlBrowser::Stage::Loading detail:QString::fromNSString(webView.URL.host ?: @"")];
+}
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation
+{
+    if (!_done && !_fillStopped)
+        [self setStatus:@""];
+    if (samePage(webView.URL, _finalUrl))
+        [self checkCookies];
+    [self tick];
+}
+
+- (void)showLoadError:(NSError *)error
+{
+    if (_done || error.code == NSURLErrorCancelled)
+        return;
+    // WebKit's own "interrupted by a policy change", from a cancelled navigation
+    if ([error.domain isEqualToString:@"WebKitErrorDomain"] && error.code == 102)
+        return;
+    [self setStatus:QString(SamlBrowser::tr("The page could not be loaded: %1"))
+                        .arg(QString::fromNSString(error.localizedDescription))
+                        .toNSString()];
+}
+
+- (void)webView:(WKWebView *)webView
+    didFailProvisionalNavigation:(WKNavigation *)navigation
+                       withError:(NSError *)error
+{
+    [self showLoadError:error];
+}
+
+- (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error
+{
+    [self showLoadError:error];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView
+{
+    if (!_done)
+        [webView reload];
+}
+
+// Window
+
+- (void)windowWillClose:(NSNotification *)notification
+{
+    [self fail:SamlBrowser::tr("The sign-in window was closed.")];
+}
+
+@end

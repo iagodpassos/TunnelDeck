@@ -118,7 +118,13 @@ fn saml_profile(lines: &[String]) -> Result<Option<Profile>, String> {
         ("username".to_owned(), "email".to_owned()),
         ("routes".to_owned(), "subnet".to_owned()),
     ]);
-    let params = StackParams::Cisco { server, usergroup: group, saml_engine: SamlEngine::Native };
+    let params = StackParams::Cisco {
+        server,
+        usergroup: group,
+        saml_engine: SamlEngine::Native,
+        idp_hosts: Vec::new(),
+        web_user_agent: None,
+    };
     Ok(Some(profile(vault, item, aliases, params)))
 }
 
@@ -255,7 +261,12 @@ exec "$OC_SAML" \
             esp: "aes128-sha1-ecp384".into(),
         });
         assert_eq!(p[3].params, StackParams::Cisco {
-            server: "vpn.example.com".into(), usergroup: "STAFF_VPN".into(), saml_engine: SamlEngine::Native });
+            server: "vpn.example.com".into(),
+            usergroup: "STAFF_VPN".into(),
+            saml_engine: SamlEngine::Native,
+            idp_hosts: Vec::new(),
+            web_user_agent: None,
+        });
         assert_eq!(p[3].id, "head-office");
         assert_eq!(p[3].aliases["routes"], "subnet");
     }

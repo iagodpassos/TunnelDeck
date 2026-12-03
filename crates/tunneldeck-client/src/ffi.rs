@@ -3,14 +3,21 @@
 //! It is JSON in and JSON out, so the ABI stays at a couple of functions
 //! while the messages evolve.
 
-use std::ffi::{CString, c_char};
-use std::panic::catch_unwind;
+use std::ffi::{CStr, CString, c_char};
+use std::fmt::Display;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::Serialize;
+use serde_json::json;
+use tunneldeck_core::cisco;
 use tunneldeck_core::overview::{self, Overview};
+use tunneldeck_core::profile::StackParams;
+use tunneldeck_core::secret::Secret;
+use zeroize::Zeroize;
 
+use crate::saml::{self, Login};
 use crate::service::{self, Endpoint, Status};
-use crate::{collect, paths, store};
+use crate::{collect, onepassword, paths, store};
 
 #[derive(Serialize)]
 struct State {
@@ -50,6 +57,195 @@ pub extern "C" fn td_state_json() -> *mut c_char {
         .ok()
         .flatten()
         .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+fn into_c(json: String) -> *mut c_char {
+    CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+fn failure(e: impl Display) -> String {
+    json!({"ok": false, "error": e.to_string()}).to_string()
+}
+
+/// # Safety
+///
+/// `s` must be null or a valid C string that outlives the result.
+unsafe fn borrow<'a>(s: *const c_char) -> Option<&'a str> {
+    // SAFETY: per the contract above.
+    (!s.is_null()).then(|| unsafe { CStr::from_ptr(s) }.to_str().ok()).flatten()
+}
+
+/// A SAML login between [`td_saml_begin`] and [`td_saml_finish`] or
+/// [`td_saml_cancel`].
+pub struct TdSamlLogin {
+    profile_id: String,
+    login: Login,
+    password: Option<Secret>,
+}
+
+#[derive(Serialize)]
+struct Begun<'a> {
+    ok: bool,
+    id: &'a str,
+    name: &'a str,
+    login_url: &'a str,
+    final_url: &'a str,
+    token_cookie: &'a str,
+    error_cookie: Option<&'a str>,
+    idp_hosts: Vec<String>,
+    user_agent: Option<String>,
+    username: Option<String>,
+    has_password: bool,
+    /// Why the page cannot be filled in for the user.
+    credentials_problem: Option<String>,
+}
+
+fn saml_begin(profile_id: &str) -> Result<(String, TdSamlLogin), String> {
+    let set = store::load(&paths::profiles()).map_err(|e| e.to_string())?;
+    let profile = set.get(profile_id).ok_or_else(|| format!("there is no profile {profile_id:?}"))?;
+    let StackParams::Cisco { server, usergroup, idp_hosts, web_user_agent, .. } = &profile.params else {
+        return Err(format!("{} does not log in with SAML", profile.name));
+    };
+    // before the gateway hands out a login: approving this may take a while
+    let (username, password, problem) = match onepassword::fetch(&set.settings, &profile.credential) {
+        Ok(item) => {
+            let username = item.resolve("username", &profile.aliases).map(|u| u.expose().to_owned());
+            (username, item.resolve("password", &profile.aliases).cloned(), None)
+        }
+        Err(e) => (None, None, Some(e.to_string())),
+    };
+    let login = Login::begin(server, usergroup).map_err(|e| e.to_string())?;
+    let saml = login.saml();
+    let begun = Begun {
+        ok: true,
+        id: &profile.id,
+        name: &profile.name,
+        login_url: &saml.login_url,
+        final_url: &saml.final_url,
+        token_cookie: &saml.token_cookie,
+        error_cookie: saml.error_cookie.as_deref(),
+        idp_hosts: cisco::idp_hosts(idp_hosts),
+        user_agent: cisco::web_user_agent(web_user_agent.as_deref()),
+        has_password: password.is_some(),
+        username,
+        credentials_problem: problem,
+    };
+    let json = serde_json::to_string(&begun).map_err(|e| e.to_string())?;
+    Ok((json, TdSamlLogin { profile_id: profile.id.clone(), login, password }))
+}
+
+/// Starts the SAML login of a profile: reads its credentials from 1Password
+/// and asks the gateway how to log in. Blocks, for minutes if 1Password asks
+/// for approval: call it off the main thread.
+///
+/// Returns a JSON object. When it holds `"ok": true`, `*login` receives the
+/// login, to be given to [`td_saml_finish`] or [`td_saml_cancel`].
+///
+/// # Safety
+///
+/// `profile_id` must be a valid C string and `login` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_saml_begin(profile_id: *const c_char, login: *mut *mut TdSamlLogin) -> *mut c_char {
+    if login.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: per the contract above.
+    unsafe { *login = std::ptr::null_mut() };
+    // SAFETY: per the contract above.
+    let Some(profile_id) = (unsafe { borrow(profile_id) }) else { return into_c(failure("no profile given")) };
+    let result = catch_unwind(AssertUnwindSafe(|| saml_begin(profile_id))).unwrap_or_else(|_| Err("internal error".into()));
+    match result {
+        Ok((json, started)) => {
+            // SAFETY: per the contract above.
+            unsafe { *login = Box::into_raw(Box::new(started)) };
+            into_c(json)
+        }
+        Err(e) => into_c(failure(e)),
+    }
+}
+
+/// The password to fill in the login page with, or null. Release it with
+/// [`td_secret_free`].
+///
+/// # Safety
+///
+/// `login` must come from [`td_saml_begin`] and not be finished or cancelled.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_saml_password(login: *const TdSamlLogin) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let Some(login) = (unsafe { login.as_ref() }) else { return std::ptr::null_mut() };
+    login
+        .password
+        .as_ref()
+        .and_then(|p| CString::new(p.expose()).ok())
+        .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+fn saml_finish(started: TdSamlLogin, token: &Secret) -> Result<String, String> {
+    let session = started.login.finish(token).map_err(|e| e.to_string())?;
+    let file = saml::export(&started.profile_id, &session).map_err(|e| format!("saving the session: {e}"))?;
+    Ok(json!({
+        "ok": true,
+        "host": session.host,
+        "fingerprint": session.fingerprint,
+        "user_agent": session.user_agent,
+        "version": session.version,
+        "message": session.message,
+        "file": file.display().to_string(),
+    })
+    .to_string())
+}
+
+/// Trades the token the browser got for the session and saves it for
+/// `openconnect --cookie-on-stdin`. Blocks: call it off the main thread.
+/// Takes `login` whatever the outcome. Returns a JSON object.
+///
+/// # Safety
+///
+/// `login` must come from [`td_saml_begin`] and not be finished or
+/// cancelled; `token` must be a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_saml_finish(login: *mut TdSamlLogin, token: *const c_char) -> *mut c_char {
+    if login.is_null() {
+        return into_c(failure("no login given"));
+    }
+    // SAFETY: per the contract above, it came from Box::into_raw.
+    let started = unsafe { Box::from_raw(login) };
+    // SAFETY: per the contract above.
+    let Some(token) = (unsafe { borrow(token) }).filter(|t| !t.is_empty()).map(Secret::new) else {
+        return into_c(failure("the browser returned no token"));
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| saml_finish(*started, &token))).unwrap_or_else(|_| Err("internal error".into()));
+    into_c(result.unwrap_or_else(failure))
+}
+
+/// Abandons a login. Null is ignored.
+///
+/// # Safety
+///
+/// `login` must be null or come from [`td_saml_begin`] and not be finished
+/// or cancelled.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_saml_cancel(login: *mut TdSamlLogin) {
+    if !login.is_null() {
+        // SAFETY: per the contract above, it came from Box::into_raw.
+        drop(unsafe { Box::from_raw(login) });
+    }
+}
+
+/// Wipes and releases a secret returned by this library. Null is ignored.
+///
+/// # Safety
+///
+/// `s` must be null or a pointer obtained from this library and not yet
+/// released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_secret_free(s: *mut c_char) {
+    if !s.is_null() {
+        // SAFETY: per the contract above, it came from CString::into_raw.
+        let mut bytes = unsafe { CString::from_raw(s) }.into_bytes_with_nul();
+        bytes.zeroize();
+    }
 }
 
 /// Releases a string returned by this library. Null is ignored.
@@ -121,6 +317,29 @@ mod tests {
             std::fs::write(path, &json).unwrap();
         }
         assert_eq!(std::fs::read_to_string(path).unwrap(), json);
+    }
+
+    #[test]
+    fn saml_calls_fail_cleanly() {
+        let mut login: *mut TdSamlLogin = std::ptr::dangling_mut();
+        // SAFETY: valid arguments; each result is released once.
+        unsafe {
+            let json = td_saml_begin(c"no-such-profile".as_ptr(), &mut login);
+            assert!(login.is_null());
+            let v: serde_json::Value = serde_json::from_str(CStr::from_ptr(json).to_str().unwrap()).unwrap();
+            assert_eq!(v["ok"], false);
+            assert!(v["error"].is_string());
+            td_string_free(json);
+
+            let json = td_saml_finish(std::ptr::null_mut(), c"t".as_ptr());
+            assert!(CStr::from_ptr(json).to_str().unwrap().contains(r#""ok":false"#));
+            td_string_free(json);
+            assert!(td_saml_password(std::ptr::null()).is_null());
+            assert!(td_saml_begin(c"x".as_ptr(), std::ptr::null_mut()).is_null());
+            td_saml_cancel(std::ptr::null_mut());
+            td_secret_free(std::ptr::null_mut());
+            td_secret_free(CString::new("secret").unwrap().into_raw());
+        }
     }
 
     #[test]

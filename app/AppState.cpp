@@ -43,7 +43,9 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
     for (const QJsonValue v : root["profiles"_L1].toArray()) {
         const QJsonObject o = v.toObject();
         ConnectionRow row;
+        row.id = o["id"_L1].toString();
         row.name = o["name"_L1].toString();
+        row.kind = o["stack"_L1].toString();
         row.stack = o["stack_label"_L1].toString();
         row.iface = o["iface"_L1].toString();
         row.primary = o["primary"_L1].toBool();
@@ -54,6 +56,7 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
         const QJsonObject o = v.toObject();
         ConnectionRow row;
         row.name = o["conn"_L1].toString();
+        row.kind = o["stack"_L1].toString();
         row.stack = o["stack_label"_L1].toString();
         row.iface = o["iface"_L1].toString();
         row.external = true;

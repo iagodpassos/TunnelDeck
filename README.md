@@ -20,7 +20,9 @@ It is meant for people who need several VPNs, often at the same time:
 
 Early development: **it does not connect anything yet**. So far it imports
 profiles, shows the VPNs started by other means, looks for leftovers, and
-installs and talks to its service. Coming next, in this order: OpenVPN,
+installs and talks to its service. On macOS it can also sign in to a Cisco
+Secure Access profile in its own window and save the session for
+`openconnect --cookie-on-stdin`. Coming next, in this order: OpenVPN,
 FortiGate SSL VPN, IPsec (IKEv1 with XAuth) and Cisco Secure Access (SAML).
 macOS comes first. Linux will follow: CI builds and tests the code there, but
 most of what depends on the operating system is still missing.

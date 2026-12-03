@@ -71,6 +71,28 @@ close it. Until the service runs any of them, this does not apply.
 write to, with an administrator's password. A malicious program could change
 the script just before that.
 
+## The SAML login
+
+Cisco Secure Access logs in through the identity provider's web page, in a
+window of the app (WebKit on macOS). It runs as the user, outside the
+service, and handles the account's password:
+
+- The password comes from 1Password and is only given to the page through
+  a JavaScript world of the app's own, which the page's scripts cannot
+  read. The script ([app/saml/autofill.js](../app/saml/autofill.js)) checks
+  that the page is https and on one of the profile's identity provider
+  hosts before filling anything in. It fills in only empty fields, and stops
+  for good when the page shows an error, so a wrong password is sent once.
+- The window only navigates to https pages. The token is only taken from a
+  cookie the gateway itself set, after removing any left by an earlier login.
+- The page's cookies are kept per profile in WebKit's data store, so that
+  "stay signed in" works. Whoever can read the user's files can read them,
+  as with any browser.
+- The session the gateway returns is written to a directory of the user's
+  temporary folder that only the user can enter, readable by its owner only,
+  and deleted after ten minutes or when the app quits. It is the only way to
+  hand it to `openconnect` until the service connects by itself (*planned*).
+
 ## Reporting a problem
 
 Please do not open a public issue for a vulnerability: use GitHub's private

@@ -1,0 +1,176 @@
+// The browser of the SAML login, against a page that goes through the
+// steps of a Microsoft Entra login: account, password, push approval and
+// "stay signed in?". It records what was done to it in the token cookie it
+// sets at the end, the way the gateway would.
+//
+// It needs a real window system: WebKit does not run offscreen.
+
+#include "Platform.h"
+#include "SamlBrowser.h"
+
+#include <QSignalSpy>
+#include <QTest>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+const auto Page = uR"html(<!doctype html>
+<html><body>
+<div id="account">
+  <input type="email" name="loginfmt">
+  <input type="submit" value="Next" onclick="next()">
+</div>
+<div id="password" style="display:none">
+  <div id="passwordError" style="display:none"></div>
+  <input type="password" name="passwd">
+  <a id="signInAnotherWay" href="#" onclick="other = true">Sign in another way</a>
+  <input type="submit" value="Sign in" onclick="signIn()">
+</div>
+<div id="approve" style="display:none">
+  <div>Approve sign in request</div>
+  <div id="idRichContext_DisplaySign">42</div>
+  <input type="checkbox" id="idChkBx_SAOTCAS_TD">
+</div>
+<div id="stay" style="display:none">
+  <div>Stay signed in?</div>
+  <input type="checkbox" id="KmsiCheckboxField">
+  <input type="submit" id="idSIButton9" value="Yes" onclick="stay()">
+</div>
+<script>
+let other = false, signIns = 0, remember = false;
+const $ = (s) => document.querySelector(s);
+const show = (id) => document.querySelectorAll('body > div').forEach((d) => d.style.display = d.id === id ? '' : 'none');
+function next() {
+  if ($('input[name=loginfmt]').value === 'user@example.com') show('password');
+}
+function signIn() {
+  ++signIns;
+  if (signIns > 1) document.cookie = 'acSamlv2Error=sent%20twice; path=/';
+  if ($('input[name=passwd]').value === 'correct horse') {
+    show('approve');
+    setTimeout(() => { remember = $('#idChkBx_SAOTCAS_TD').checked; show('stay'); }, 2500);
+  } else {
+    $('input[name=passwd]').value = '';
+    $('#passwordError').textContent = 'Your account or password is incorrect.';
+    $('#passwordError').style.display = '';
+  }
+}
+function stay() {
+  const flag = (b) => b ? 1 : 0;
+  document.cookie = 'acSamlv2Token=kmsi' + flag($('#KmsiCheckboxField').checked) + '-remember' + flag(remember)
+    + '-other' + flag(other) + '-signins' + signIns + '; path=/';
+}
+EXTRA
+</script>
+</body></html>
+)html"_s;
+
+SamlRequest request(const QString &extra = {})
+{
+    SamlRequest r;
+    r.name = u"Example"_s;
+    r.loginUrl = QUrl(u"https://login.example.test/start"_s);
+    r.finalUrl = QUrl(u"https://login.example.test/final"_s);
+    r.tokenCookie = u"acSamlv2Token"_s;
+    r.errorCookie = u"acSamlv2Error"_s;
+    r.idpHosts = {u"login.example.test"_s};
+    r.username = u"user@example.com"_s;
+    r.password = u"correct horse"_s;
+    r.testHtml = QString(Page).replace(u"EXTRA"_s, extra);
+    return r;
+}
+
+} // namespace
+
+class TestSaml : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase()
+    {
+        // no Dock icon, as in the app
+        Platform::becomeTrayApp();
+        QVERIFY(SamlBrowser::isSupported());
+        QVERIFY(SamlBrowser::autofillScript().contains(u"args.hosts"_s));
+    }
+
+    void signsInStepByStep()
+    {
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        QSignalSpy stages(browser.get(), &SamlBrowser::stageChanged);
+        browser->start(request());
+        QVERIFY2(ok.wait(40'000), qPrintable(failed.isEmpty() ? u"no answer"_s : failed[0][0].toString()));
+        // both "don't ask again" boxes ticked, one password, never "another way"
+        QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1");
+        QVERIFY(failed.isEmpty());
+        const auto approve = std::find_if(stages.begin(), stages.end(), [](const QList<QVariant> &s) {
+            return s[0].value<SamlBrowser::Stage>() == SamlBrowser::Stage::Approve;
+        });
+        QVERIFY(approve != stages.end());
+        QCOMPARE((*approve)[1].toString(), u"42"_s);
+    }
+
+    void neverSendsAWrongPasswordTwice()
+    {
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        QSignalSpy stages(browser.get(), &SamlBrowser::stageChanged);
+        SamlRequest r = request();
+        r.password = u"wrong"_s;
+        browser->start(r);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            std::any_of(stages.begin(), stages.end(), [](const QList<QVariant> &s) {
+                return s[0].value<SamlBrowser::Stage>() == SamlBrowser::Stage::Stopped;
+            }),
+            30'000);
+        // the page would set the error cookie on a second attempt
+        QTest::qWait(6'000);
+        QVERIFY(failed.isEmpty());
+        QVERIFY(ok.isEmpty());
+        browser->cancel();
+    }
+
+    void touchesNothingOutsideTheIdentityProvider()
+    {
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        SamlRequest r = request(u"$('input[name=loginfmt]').addEventListener('input', () => "
+                                u"document.cookie = 'acSamlv2Error=touched; path=/');"_s);
+        r.idpHosts = {u"other.example.test"_s};
+        browser->start(r);
+        QTest::qWait(4'000);
+        QVERIFY(failed.isEmpty());
+        browser->cancel();
+    }
+
+    void reportsTheGatewaysError()
+    {
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        browser->start(request(u"document.cookie = 'acSamlv2Error=Access+denied%21; path=/';"_s));
+        QVERIFY(failed.wait(20'000));
+        QCOMPARE(failed[0][0].toString(), u"The gateway refused the sign-in: Access denied!"_s);
+    }
+
+    void ignoresCookiesOfOtherHosts()
+    {
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        SamlRequest r = request(u"document.cookie = 'acSamlv2Token=stray; path=/';"_s);
+        r.finalUrl = QUrl(u"https://gateway.example.test/final"_s);
+        browser->start(r);
+        QTest::qWait(3'000);
+        QVERIFY(ok.isEmpty());
+        QVERIFY(failed.isEmpty());
+        browser->cancel();
+    }
+};
+
+QTEST_MAIN(TestSaml)
+#include "tst_saml.moc"

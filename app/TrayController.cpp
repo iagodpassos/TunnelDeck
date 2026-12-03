@@ -3,6 +3,8 @@
 #include "PanelWindow.h"
 #include "TrayIcon.h"
 
+#include <utility>
+
 TrayController::TrayController(QObject *parent)
     : QObject(parent)
 {
@@ -48,7 +50,23 @@ void TrayController::update(std::optional<AppState> state)
             kind = TrayIcon::Kind::Connected;
     }
     m_icon.setIcon(TrayIcon::make(kind, others));
+    changed();
+}
 
+void TrayController::setSignInAvailable(bool available)
+{
+    m_signInAvailable = available;
+    changed();
+}
+
+void TrayController::setSignInBusy(bool busy)
+{
+    m_signInBusy = busy;
+    changed();
+}
+
+void TrayController::changed()
+{
     if (m_menu.isVisible())
         m_stale = true;
     else
@@ -83,6 +101,7 @@ void TrayController::rebuild()
             for (const ConnectionRow &row : std::as_const(m_state->unmatched))
                 addConnection(row);
         }
+        addSignIns();
         if (const auto n = m_state->leftovers.size() + m_state->problems.size(); n > 0) {
             m_menu.addSeparator();
             connect(m_menu.addAction(tr("Warnings: %1").arg(n)), &QAction::triggered, this,
@@ -94,6 +113,26 @@ void TrayController::rebuild()
     connect(m_menu.addAction(tr("Open TunnelDeck")), &QAction::triggered, this,
             &TrayController::panelRequested);
     connect(m_menu.addAction(tr("Quit")), &QAction::triggered, this, &TrayController::quitRequested);
+}
+
+void TrayController::addSignIns()
+{
+    if (!m_signInAvailable)
+        return;
+    bool first = true;
+    for (const ConnectionRow &row : std::as_const(m_state->profiles)) {
+        if (row.kind != u"cisco")
+            continue;
+        if (std::exchange(first, false))
+            m_menu.addSeparator();
+        // until TunnelDeck connects by itself, the login alone can be tried:
+        // the session it saves is for openconnect
+        QString text = tr("Sign In to %1 and Save the Session…").arg(PanelWindow::displayName(row));
+        text.replace(u'&', QStringLiteral("&&"));
+        QAction *action = m_menu.addAction(text);
+        action->setEnabled(!m_signInBusy);
+        connect(action, &QAction::triggered, this, [this, id = row.id] { emit signInRequested(id); });
+    }
 }
 
 void TrayController::addConnection(const ConnectionRow &row)

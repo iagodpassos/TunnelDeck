@@ -22,24 +22,33 @@ public:
     void show();
     const QMenu &menu() const { return m_menu; }
 
+    // Offers to sign in to the Cisco profiles and save the session.
+    void setSignInAvailable(bool available);
+
 public slots:
     void setState(const AppState &state);
     void setFailed();
+    void setSignInBusy(bool busy);
 
 signals:
     void refreshRequested();
     void panelRequested();
     void quitRequested();
+    void signInRequested(const QString &profileId);
 
 private:
     // nullopt: the state could not be read
     void update(std::optional<AppState> state);
+    void changed();
     void rebuild();
     void addConnection(const ConnectionRow &row);
+    void addSignIns();
 
     QMenu m_menu;
     QSystemTrayIcon m_icon;
     std::optional<AppState> m_state;
     bool m_failed = false;
     bool m_stale = false;
+    bool m_signInAvailable = false;
+    bool m_signInBusy = false;
 };

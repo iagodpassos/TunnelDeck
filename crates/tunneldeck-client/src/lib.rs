@@ -8,5 +8,6 @@ pub mod ffi;
 pub mod onepassword;
 pub mod paths;
 pub mod run;
+pub mod saml;
 pub mod service;
 pub mod store;
