@@ -269,9 +269,12 @@ impl Sim {
         Ok(ours)
     }
 
+    /// As the kernel does: the interface goes, and every route through it.
     fn end(&self, pid: u32) {
         if let Some(h) = self.lock().remove(&pid) {
-            self.net.state().interfaces.retain(|i| i.name != h.iface);
+            let mut state = self.net.state();
+            state.interfaces.retain(|i| i.name != h.iface);
+            state.table.routes.retain(|r| r.iface != h.iface);
         }
     }
 

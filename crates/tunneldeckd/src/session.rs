@@ -493,7 +493,8 @@ impl Session {
             self.mgr.journal.remove(&id)
         } else {
             // the next start tries again
-            eprintln!("{id}: some changes could not be undone: {:?}", self.entry.applied);
+            let a = &self.entry.applied;
+            eprintln!("{id}: could not undo {} route(s), {} local route(s), DNS: {}", a.routes.len(), a.pins.len(), a.dns.is_some());
             self.save()
         };
         if let Err(e) = kept {
@@ -665,9 +666,13 @@ impl Session {
         let Ok(table) = self.table().await else { return };
         let actions = apply::reconcile(&self.entry.applied, &table);
         if !actions.is_empty() {
+            // something else changed the table: worth knowing when
+            for a in &actions {
+                eprintln!("{}: putting back: {a}", self.entry.id);
+            }
             let warnings = self.execute(actions).await;
             for w in &warnings {
-                eprintln!("{}: {w:?}", self.entry.id);
+                eprintln!("{}: {w}", self.entry.id);
             }
             self.publish();
         }
@@ -684,9 +689,17 @@ impl Session {
                 return;
             }
         };
+        // gone with the interface, most often, when the tunnel died
+        apply::forget_gone(&mut self.entry.applied, &table);
         let actions = apply::teardown(&self.entry.applied, &table);
         for w in self.execute(actions).await {
-            eprintln!("{}: {w:?}", self.entry.id);
+            eprintln!("{}: {w}", self.entry.id);
+        }
+        // the interface may have gone while a route through it was removed
+        if !self.entry.applied.is_empty()
+            && let Ok(table) = self.table().await
+        {
+            apply::forget_gone(&mut self.entry.applied, &table);
         }
         self.publish();
     }
@@ -879,6 +892,23 @@ pub mod tests {
             sleep(Duration::from_millis(10)).await;
         }
         panic!("the route did not come back");
+    }
+
+    #[tokio::test]
+    async fn a_tunnel_that_dies_takes_its_routes_with_it() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), request("pw")).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        let entry = f.mgr.journal.load_all().remove(0);
+        // kill -9: the interface goes, and the kernel removes its routes
+        f.mgr.launcher.kill(entry.pid.unwrap(), entry.started.unwrap());
+        let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
+        assert!(matches!(s.state, SessionState::Failed { .. }), "{:?}", s.state);
+        assert_eq!(s.routes, []);
+        assert!(f.net.state().dns.is_empty());
+        // nothing left for the next start to retry
+        assert!(f.mgr.journal.load_all().is_empty());
+        assert!(!f.net.state().done.iter().any(|a| matches!(a, Action::DeleteRoute { .. })));
     }
 
     #[tokio::test]

@@ -322,6 +322,17 @@ pub fn reconcile(applied: &Applied, table: &RouteSnapshot) -> Vec<Action> {
 /// The steps that undo everything a session applied, touching only what is
 /// still its own: a route is deleted only from the session's interface, a
 /// pin only through the gateway it was made with.
+/// Forgets the changes the table no longer has: a tunnel that dies takes
+/// its interface's routes with it, and someone else may have removed or
+/// taken one. Nothing of them is left to undo.
+pub fn forget_gone(applied: &mut Applied, table: &RouteSnapshot) {
+    let iface = applied.iface.clone();
+    applied.routes.retain(|dest| iface.as_ref().is_some_and(|i| table.exact(dest).iter().any(|r| &r.iface == i)));
+    applied
+        .pins
+        .retain(|pin| table.exact(&pin.dest).iter().any(|r| !r.via_tunnel() && r.gateway == Gateway::Addr(pin.gateway)));
+}
+
 pub fn teardown(applied: &Applied, table: &RouteSnapshot) -> Vec<Action> {
     let mut actions = Vec::new();
     if let Some(dns) = &applied.dns {
@@ -471,6 +482,29 @@ mod tests {
         assert_eq!(table, before);
         assert_eq!(applied.pins, []);
         assert_eq!(applied.dns, None);
+        // the other route is not ours to undo
+        assert_eq!(applied.routes, [cidr("10.20.0.0/16")]);
+        forget_gone(&mut applied, &table);
+        assert!(applied.is_empty());
+    }
+
+    #[test]
+    fn forgets_what_went_with_the_tunnel() {
+        let mut table = sample();
+        let mut applied = Applied::default();
+        let (actions, _) = connect("acme", &routing(), &[ip("172.31.0.2")], "utun9", &table);
+        run(&mut table, &mut applied, &actions);
+        assert!(!applied.routes.is_empty() && !applied.pins.is_empty());
+        // the interface is gone, its routes with it
+        table.routes.retain(|r| r.iface != "utun9");
+        forget_gone(&mut applied, &table);
+        assert_eq!(applied.routes, []);
+        // what is not the tunnel's stays to be undone
+        assert!(!applied.pins.is_empty() && applied.dns.is_some());
+        let undo = teardown(&applied, &table);
+        run(&mut table, &mut applied, &undo);
+        assert!(applied.is_empty());
+        assert_eq!(table, sample());
     }
 
     #[test]
