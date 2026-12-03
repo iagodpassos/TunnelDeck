@@ -93,6 +93,14 @@ service, and handles the account's password:
   and deleted after ten minutes or when the app quits. It is the only way to
   hand it to `openconnect` until the service connects by itself (*planned*).
 
+## The 1Password CLI
+
+The app starts `op` so that `op` answers for itself to macOS's privacy
+controls (as Terminal does for the programs it starts). Otherwise macOS
+holds TunnelDeck responsible for it and keeps it out of the 1Password app's
+data, and `op` finds no account. This gives `op` no access it would not have
+from a terminal; 1Password still asks the user to approve each use.
+
 ## Reporting a problem
 
 Please do not open a public issue for a vulnerability: use GitHub's private

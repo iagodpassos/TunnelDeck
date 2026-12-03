@@ -8,7 +8,7 @@ use std::time::Duration;
 use tunneldeck_core::onepassword::{Item, ItemError};
 use tunneldeck_core::profile::{CredentialRef, Settings};
 
-use crate::run::run;
+use crate::run::run_on_its_own;
 
 /// Long enough for the user to notice and approve the request.
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -37,7 +37,7 @@ pub fn locate(settings: &Settings) -> Option<PathBuf> {
 /// Reads the whole item in one call: each call may ask for approval.
 pub fn fetch(settings: &Settings, credential: &CredentialRef) -> Result<Item, FetchError> {
     let op = locate(settings).ok_or(FetchError::NotFound)?;
-    let out = run(&mut command(&op, credential), TIMEOUT)?;
+    let out = run_on_its_own(&mut command(&op, credential), TIMEOUT)?;
     if !out.status.success() {
         return Err(FetchError::Failed(out.stderr));
     }

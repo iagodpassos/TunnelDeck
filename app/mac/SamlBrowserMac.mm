@@ -5,6 +5,7 @@
 #import <AppKit/AppKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <WebKit/WebKit.h>
+#import <os/log.h>
 
 class SamlBrowserMac;
 
@@ -121,6 +122,34 @@ NSUUID *storeIdentifier(const QString &id)
     return [[NSUUID alloc] initWithUUIDBytes:digest];
 }
 
+// What the window did, for finding out later why a login went wrong:
+// `log show --predicate 'subsystem == "io.github.iagodpassos.tunneldeck"'`.
+// Hosts and steps only, never what was typed or received.
+os_log_t samlLog()
+{
+    static os_log_t log = os_log_create("io.github.iagodpassos.tunneldeck", "saml");
+    return log;
+}
+
+// The command of an editing key: the app has no Edit menu, which is what
+// turns ⌘V and the like into commands, so without this nothing could be
+// pasted into the page.
+SEL editAction(NSEvent *event)
+{
+    const NSEventModifierFlags mods = event.modifierFlags
+        & (NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl);
+    NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    if (mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift))
+        return [key isEqualToString:@"z"] ? @selector(redo:) : nil;
+    if (mods != NSEventModifierFlagCommand)
+        return nil;
+    NSDictionary<NSString *, NSString *> *actions = @{
+        @"x": @"cut:", @"c": @"copy:", @"v": @"paste:", @"a": @"selectAll:", @"z": @"undo:", @"w": @"performClose:",
+    };
+    NSString *action = actions[key];
+    return action ? NSSelectorFromString(action) : nil;
+}
+
 // Whether a cookie would be sent to `host`.
 bool sentTo(NSHTTPCookie *cookie, NSString *host)
 {
@@ -164,6 +193,9 @@ constexpr int MaxSubmits = 12;
     NSString *_username;
     NSString *_password;
     NSString *_testHtml;
+    NSString *_notice;
+    NSString *_logged;
+    id _keyMonitor;
     BOOL _done;
     BOOL _observing;
     BOOL _ticking;
@@ -195,6 +227,7 @@ constexpr int MaxSubmits = 12;
     _username = request.username.toNSString();
     _password = request.password.toNSString();
     _testHtml = request.testHtml.isEmpty() ? nil : request.testHtml.toNSString();
+    _notice = request.notice.toNSString();
 
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
     config.websiteDataStore = request.storeId.isEmpty()
@@ -232,7 +265,19 @@ constexpr int MaxSubmits = 12;
         [_webView.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
     ]];
     [_window center];
+    // the keyboard goes to the page from the start
+    _window.initialFirstResponder = _webView;
+    [_window makeFirstResponder:_webView];
+    [self setStatus:_notice];
     [self present];
+
+    // before anything else sees the key, the way a menu would
+    __weak TDSamlController *weakSelf = self;
+    _keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                        handler:^NSEvent *(NSEvent *event) {
+                                                            TDSamlController *me = weakSelf;
+                                                            return me && [me performEditKey:event] ? nil : event;
+                                                        }];
 
     // a token left by an earlier login would be taken for this one's
     WKHTTPCookieStore *store = config.websiteDataStore.httpCookieStore;
@@ -265,6 +310,15 @@ constexpr int MaxSubmits = 12;
                                                 repeats:NO];
 }
 
+- (BOOL)performEditKey:(NSEvent *)event
+{
+    if (_done || event.window != _window)
+        return NO;
+    SEL action = editAction(event);
+    NSResponder *responder = _window.firstResponder ?: _window;
+    return action && [responder tryToPerform:action with:nil];
+}
+
 - (void)setStatus:(NSString *)text
 {
     _status.stringValue = text;
@@ -289,6 +343,9 @@ constexpr int MaxSubmits = 12;
     [_deadline invalidate];
     _timer = nil;
     _deadline = nil;
+    if (_keyMonitor)
+        [NSEvent removeMonitor:_keyMonitor];
+    _keyMonitor = nil;
     if (_observing)
         [_webView.configuration.websiteDataStore.httpCookieStore removeObserver:self];
     _observing = NO;
@@ -308,6 +365,7 @@ constexpr int MaxSubmits = 12;
     if (_done)
         return;
     _done = YES;
+    os_log(samlLog(), "token received");
     if (_owner)
         _owner->reportSuccess(QByteArray::fromNSData([token dataUsingEncoding:NSUTF8StringEncoding]));
 }
@@ -317,6 +375,7 @@ constexpr int MaxSubmits = 12;
     if (_done)
         return;
     _done = YES;
+    os_log(samlLog(), "sign-in ended: %{public}s", qPrintable(reason));
     if (_owner)
         _owner->reportFailure(reason);
 }
@@ -392,14 +451,19 @@ constexpr int MaxSubmits = 12;
                         return;
                     }
                     if ([result isKindOfClass:NSDictionary.class])
-                        [self handle:result];
+                        [self handle:result on:url.host.lowercaseString];
                 }];
 }
 
-- (void)handle:(NSDictionary *)result
+- (void)handle:(NSDictionary *)result on:(NSString *)host
 {
     NSString *state = [result[@"state"] isKindOfClass:NSString.class] ? result[@"state"] : @"";
     NSString *detail = [result[@"detail"] isKindOfClass:NSString.class] ? result[@"detail"] : @"";
+    // each change once, not every second
+    NSString *logged = [NSString stringWithFormat:@"%@ %@", host, state];
+    if ([state isEqualToString:@"submitted"] || ![logged isEqualToString:_logged])
+        os_log(samlLog(), "page of %{public}@: %{public}@", host, state);
+    _logged = logged;
     if ([state isEqualToString:@"error"]) {
         _fillStopped = YES;
         [self stage:SamlBrowser::Stage::Stopped detail:QString::fromNSString(detail)];
@@ -438,13 +502,14 @@ constexpr int MaxSubmits = 12;
 
 - (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation
 {
+    os_log(samlLog(), "loading %{public}@", webView.URL.host ?: @"");
     [self stage:SamlBrowser::Stage::Loading detail:QString::fromNSString(webView.URL.host ?: @"")];
 }
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation
 {
     if (!_done && !_fillStopped)
-        [self setStatus:@""];
+        [self setStatus:_notice];
     if (samePage(webView.URL, _finalUrl))
         [self checkCookies];
     [self tick];
@@ -457,6 +522,7 @@ constexpr int MaxSubmits = 12;
     // WebKit's own "interrupted by a policy change", from a cancelled navigation
     if ([error.domain isEqualToString:@"WebKitErrorDomain"] && error.code == 102)
         return;
+    os_log(samlLog(), "load failed: %{public}@ %ld", error.domain, long(error.code));
     [self setStatus:QString(SamlBrowser::tr("The page could not be loaded: %1"))
                         .arg(QString::fromNSString(error.localizedDescription))
                         .toNSString()];

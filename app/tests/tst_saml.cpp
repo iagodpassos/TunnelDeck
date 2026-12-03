@@ -13,6 +13,8 @@
 
 using namespace Qt::StringLiterals;
 
+bool postCommandKey(const QString &windowTitle, const QString &key);
+
 namespace {
 
 const auto Page = uR"html(<!doctype html>
@@ -155,6 +157,28 @@ private slots:
         browser->start(request(u"document.cookie = 'acSamlv2Error=Access+denied%21; path=/';"_s));
         QVERIFY(failed.wait(20'000));
         QCOMPARE(failed[0][0].toString(), u"The gateway refused the sign-in: Access denied!"_s);
+    }
+
+    // ⌘A stands for ⌘V, which would need the user's clipboard: both are
+    // menu commands, and the app has no menu for them
+    void editKeysReachThePage()
+    {
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        // an email field has no selectionStart; the document's selection tells
+        SamlRequest r = request(u"const f = $('input[name=loginfmt]'); f.value = 'typed'; f.focus();"
+                                u"document.addEventListener('selectionchange', () => {"
+                                u"  if (document.activeElement === f && String(getSelection()) === 'typed')"
+                                u"    document.cookie = 'acSamlv2Token=selected; path=/'; });"_s);
+        r.username.clear();
+        r.password.clear();
+        browser->start(r);
+        QTest::qWait(2'000);
+        QVERIFY(ok.isEmpty());
+        QVERIFY(postCommandKey(u"Sign in to Example"_s, u"a"_s));
+        QVERIFY2(ok.wait(5'000), qPrintable(failed.isEmpty() ? u"nothing selected"_s : failed[0][0].toString()));
+        QCOMPARE(ok[0][0].toByteArray(), "selected");
     }
 
     void ignoresCookiesOfOtherHosts()

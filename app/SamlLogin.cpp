@@ -103,8 +103,12 @@ void SamlLogin::begun(const QByteArray &json, TdSamlLogin *login)
     char *password = td_saml_password(m_login);
     request.password = QString::fromUtf8(password);
     td_secret_free(password);
-    if (const QString problem = o["credentials_problem"_L1].toString(); !problem.isEmpty())
+    if (const QString problem = o["credentials_problem"_L1].toString(); !problem.isEmpty()) {
         qWarning("TunnelDeck: the login page will not be filled in: %s", qPrintable(problem));
+        // the first line says it; the rest is advice for a terminal
+        request.notice = tr("The account could not be read, so fill in the page yourself. %1")
+                             .arg(problem.section(u'\n', 0, 0).left(200));
+    }
     m_browser->start(request);
     request.password.fill(QChar(0));
 }

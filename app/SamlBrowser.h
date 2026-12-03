@@ -25,6 +25,8 @@ struct SamlRequest
     QString username;
     // wiped by start()
     QString password;
+    // shown above the page until something more pressing replaces it
+    QString notice;
     // only for tests: loaded in place of loginUrl, with it as the base URL
     QString testHtml;
 };

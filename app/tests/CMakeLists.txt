@@ -8,8 +8,9 @@ set_tests_properties(tst_app PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 if(APPLE)
   # WebKit needs the real window system
-  qt_add_executable(tst_saml tst_saml.cpp)
-  target_link_libraries(tst_saml PRIVATE app_core Qt6::Test)
+  qt_add_executable(tst_saml tst_saml.cpp keys_mac.mm)
+  set_source_files_properties(keys_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_link_libraries(tst_saml PRIVATE app_core Qt6::Test "-framework AppKit")
   add_test(NAME tst_saml COMMAND tst_saml)
   set_tests_properties(tst_saml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=cocoa" TIMEOUT 180)
 endif()
