@@ -9,6 +9,7 @@ use std::io;
 mod linux;
 #[cfg(any(target_os = "macos", test))]
 mod macos;
+pub mod net;
 mod unix;
 
 #[cfg(target_os = "linux")]

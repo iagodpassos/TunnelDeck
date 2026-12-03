@@ -1,0 +1,152 @@
+//! Carrying out the steps `tunneldeck_core::apply` decides on.
+//!
+//! The service holds a `dyn Net`: the system's in production, a fake that
+//! only keeps a table in memory in tests and in development (`--dev`, which
+//! changes nothing on the machine).
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard};
+
+use tunneldeck_core::apply::{Action, DnsSetting};
+use tunneldeck_core::routes::{Gateway, Route, RouteFlags, RouteSnapshot};
+use tunneldeck_core::system::Interface;
+
+use crate::{Error, Result};
+
+pub trait Net: Send + Sync {
+    fn route_table(&self) -> Result<RouteSnapshot>;
+    fn interfaces(&self) -> Result<Vec<Interface>>;
+    /// Deleting something that is already gone succeeds.
+    fn execute(&self, action: &Action) -> Result<()>;
+}
+
+/// The machine's own network configuration.
+pub struct System;
+
+impl Net for System {
+    fn route_table(&self) -> Result<RouteSnapshot> {
+        crate::route_table()
+    }
+
+    fn interfaces(&self) -> Result<Vec<Interface>> {
+        crate::interfaces()
+    }
+
+    fn execute(&self, action: &Action) -> Result<()> {
+        crate::platform::execute(action)
+    }
+}
+
+/// A routing table and DNS entries in memory.
+#[derive(Default)]
+pub struct FakeNet {
+    state: Mutex<FakeState>,
+}
+
+#[derive(Default)]
+pub struct FakeState {
+    pub table: RouteSnapshot,
+    pub interfaces: Vec<Interface>,
+    pub dns: BTreeMap<String, DnsSetting>,
+    /// Every step carried out, in order.
+    pub done: Vec<Action>,
+}
+
+impl FakeNet {
+    pub fn new(table: RouteSnapshot, interfaces: Vec<Interface>) -> Self {
+        Self { state: Mutex::new(FakeState { table, interfaces, ..Default::default() }) }
+    }
+
+    pub fn state(&self) -> MutexGuard<'_, FakeState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Net for FakeNet {
+    fn route_table(&self) -> Result<RouteSnapshot> {
+        Ok(self.state().table.clone())
+    }
+
+    fn interfaces(&self) -> Result<Vec<Interface>> {
+        Ok(self.state().interfaces.clone())
+    }
+
+    fn execute(&self, action: &Action) -> Result<()> {
+        let mut s = self.state();
+        let up = RouteFlags { up: true, ..Default::default() };
+        match action {
+            Action::AddRoute { dest, iface } => {
+                if !s.table.exact(dest).is_empty() {
+                    return Err(Error::Other { what: "route", reason: "File exists".into() });
+                }
+                let route = Route { dest: *dest, gateway: Gateway::Link(iface.clone()), iface: iface.clone(), flags: up };
+                s.table.routes.push(route);
+            }
+            Action::DeleteRoute { dest, iface } => {
+                s.table.routes.retain(|r| !(r.dest == *dest && &r.iface == iface));
+            }
+            Action::AddPin { dest, gateway } => {
+                if !s.table.exact(dest).is_empty() {
+                    return Err(Error::Other { what: "route", reason: "File exists".into() });
+                }
+                let iface = s.table.physical_default().map_or_else(|| "en0".to_owned(), |r| r.iface.clone());
+                let flags = RouteFlags { gateway: true, ..up };
+                s.table.routes.push(Route { dest: *dest, gateway: Gateway::Addr(*gateway), iface, flags });
+            }
+            Action::DeletePin { dest, gateway } => {
+                s.table.routes.retain(|r| !(r.dest == *dest && r.gateway == Gateway::Addr(*gateway)));
+            }
+            Action::SetDns(dns) => {
+                s.dns.insert(dns.key.clone(), dns.clone());
+            }
+            Action::RemoveDns { key } => {
+                s.dns.remove(key);
+            }
+            Action::FlushDnsCache => {}
+        }
+        s.done.push(action.clone());
+        Ok(())
+    }
+}
+
+/// An interface name as the kernel makes them (`utun9`, `en0`), checked
+/// before it goes on a command line.
+// Linux changes nothing yet
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn iface_name(name: &str) -> Result<&str> {
+    let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let ok = !letters.is_empty()
+        && letters.len() < name.len()
+        && name.len() <= 15
+        && letters.bytes().all(|b| b.is_ascii_lowercase());
+    if ok { Ok(name) } else { Err(Error::Other { what: "interface", reason: format!("{name:?}") }) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fake_behaves_like_the_kernel() {
+        let net = FakeNet::default();
+        let dest = "10.1.0.0/16".parse().unwrap();
+        let add = Action::AddRoute { dest, iface: "utun9".into() };
+        net.execute(&add).unwrap();
+        assert!(net.execute(&add).is_err());
+        let delete = Action::DeleteRoute { dest, iface: "utun9".into() };
+        net.execute(&delete).unwrap();
+        net.execute(&delete).unwrap();
+        assert!(net.route_table().unwrap().routes.is_empty());
+        assert_eq!(net.state().done, [add, delete.clone(), delete]);
+    }
+
+    #[test]
+    fn interface_names() {
+        for ok in ["utun9", "en0", "ppp12", "bridge100"] {
+            assert!(iface_name(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "utun", "9", "utun9 ", "utun9;x", "../en0", "Utun1", "abcdefghijklmn12"] {
+            assert!(iface_name(bad).is_err(), "{bad:?}");
+        }
+    }
+}

@@ -11,10 +11,10 @@ use tunneldeck_core::system::{DnsKey, Resolver};
 
 use crate::{Error, Result};
 
-const PREFIX: &str = "State:/Network/Service/";
-const SUFFIX: &str = "/DNS";
+pub(super) const PREFIX: &str = "State:/Network/Service/";
+pub(super) const SUFFIX: &str = "/DNS";
 
-fn store() -> Result<SCDynamicStore> {
+pub(super) fn store() -> Result<SCDynamicStore> {
     SCDynamicStoreBuilder::new("TunnelDeck")
         .build()
         .ok_or_else(|| Error::Other { what: "configd", reason: "no session".into() })
@@ -48,7 +48,7 @@ pub fn dns_keys() -> Result<Vec<DnsKey>> {
 }
 
 /// A string, or an array of them.
-fn strings(dict: &CFDictionary, name: &str) -> Vec<String> {
+pub(super) fn strings(dict: &CFDictionary, name: &str) -> Vec<String> {
     let name = CFString::new(name);
     let Some(value) = dict.find(name.as_CFTypeRef()) else { return Vec::new() };
     // SAFETY: values of a property list are CF objects, kept alive by `dict`.

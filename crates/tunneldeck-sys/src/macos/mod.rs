@@ -3,6 +3,8 @@
 mod rtmsg;
 
 #[cfg(target_os = "macos")]
+mod apply;
+#[cfg(target_os = "macos")]
 mod dns;
 #[cfg(target_os = "macos")]
 mod peer;
@@ -13,6 +15,7 @@ mod routes;
 
 #[cfg(target_os = "macos")]
 pub use {
+    apply::execute,
     dns::{dns_keys, resolv_conf_head, resolvers},
     peer::Peer,
     processes::processes,

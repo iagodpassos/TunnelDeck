@@ -1,12 +1,14 @@
 //! Everything in TunnelDeck that does not touch the operating system:
 //! models, validation, parsers and decisions, all testable anywhere.
 
+pub mod apply;
 pub mod audit;
 pub mod cidr;
 pub mod cisco;
 pub mod import;
 pub mod ipc;
 pub mod onepassword;
+pub mod openvpn;
 pub mod overview;
 pub mod preflight;
 pub mod profile;

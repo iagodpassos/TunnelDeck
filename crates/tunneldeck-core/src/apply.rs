@@ -1,0 +1,503 @@
+//! What a connection changes in the system: the steps that put its routes,
+//! pins and DNS in place, the ones that put them back after the network
+//! changed, and the ones that undo them.
+//!
+//! Every step is decided here against a picture of the routing table; the
+//! service only carries them out. It notes each one in the session's journal
+//! before carrying it out ([`Applied::record`]), so that whatever happens in
+//! between, it knows what there may be to undo.
+
+use std::net::Ipv4Addr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::cidr::Ipv4Cidr;
+use crate::preflight::MIN_PREFIX;
+use crate::routes::{Gateway, RouteSnapshot};
+use crate::validate::{self, Invalid};
+
+/// Scoped DNS entries are `State:/Network/Service/tunneldeck-<id>/DNS`.
+pub const DNS_KEY_PREFIX: &str = "tunneldeck-";
+
+const MAX_ROUTES: usize = 256;
+const MAX_PINS: usize = 64;
+const MAX_DNS_SERVERS: usize = 8;
+const MAX_DOMAINS: usize = 16;
+
+/// What a connection asks of the system, from its credentials and settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Routing {
+    /// Through the tunnel. None is discovery: nothing at all is applied.
+    pub routes: Vec<Ipv4Cidr>,
+    /// Inside `routes`, but kept on the physical gateway.
+    #[serde(default)]
+    pub exclude: Vec<Ipv4Cidr>,
+    /// When empty, the ones the server announces are used.
+    #[serde(default)]
+    pub dns_servers: Vec<Ipv4Addr>,
+    /// The domains the tunnel's DNS answers for; the rest of the DNS stays
+    /// on the physical network.
+    #[serde(default)]
+    pub dns_domains: Vec<String>,
+    /// Hosts that never go through a tunnel (the settings').
+    #[serde(default)]
+    pub always_local: Vec<Ipv4Addr>,
+}
+
+impl Routing {
+    pub fn is_discovery(&self) -> bool {
+        self.routes.is_empty()
+    }
+
+    /// The service checks again everything the client checked.
+    pub fn validate(&self) -> Result<(), Invalid> {
+        let too_many = |what, max| Err(Invalid { what, reason: format!("more than {max}") });
+        if self.routes.len() > MAX_ROUTES {
+            return too_many("routes", MAX_ROUTES);
+        }
+        if self.exclude.len() + self.always_local.len() > MAX_PINS {
+            return too_many("local hosts", MAX_PINS);
+        }
+        if self.dns_servers.len() > MAX_DNS_SERVERS {
+            return too_many("DNS servers", MAX_DNS_SERVERS);
+        }
+        if self.dns_domains.len() > MAX_DOMAINS {
+            return too_many("DNS domains", MAX_DOMAINS);
+        }
+        for cidr in self.routes.iter().chain(&self.exclude) {
+            if cidr.prefix() < MIN_PREFIX {
+                return Err(Invalid { what: "route", reason: format!("{cidr} is broader than /{MIN_PREFIX}") });
+            }
+        }
+        if let Some(both) = self.exclude.iter().find(|c| self.routes.contains(c)) {
+            return Err(Invalid { what: "excluded route", reason: format!("{both} is also a route") });
+        }
+        for domain in &self.dns_domains {
+            validate::domain(domain)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DnsSetting {
+    /// The configd entry, `tunneldeck-<id>`.
+    pub key: String,
+    pub servers: Vec<Ipv4Addr>,
+    pub domains: Vec<String>,
+    /// The tunnel, to tell a live entry from one left behind.
+    pub iface: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Action {
+    AddRoute { dest: Ipv4Cidr, iface: String },
+    DeleteRoute { dest: Ipv4Cidr, iface: String },
+    /// A route through the physical gateway, more specific than the tunnel's.
+    AddPin { dest: Ipv4Cidr, gateway: Ipv4Addr },
+    DeletePin { dest: Ipv4Cidr, gateway: Ipv4Addr },
+    SetDns(DnsSetting),
+    RemoveDns { key: String },
+    FlushDnsCache,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pin {
+    pub dest: Ipv4Cidr,
+    pub gateway: Ipv4Addr,
+}
+
+/// What a session has changed, as its journal keeps it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Applied {
+    pub iface: Option<String>,
+    #[serde(default)]
+    pub routes: Vec<Ipv4Cidr>,
+    #[serde(default)]
+    pub pins: Vec<Pin>,
+    #[serde(default)]
+    pub dns: Option<DnsSetting>,
+}
+
+impl Applied {
+    /// Notes a change before it is made.
+    pub fn record(&mut self, action: &Action) {
+        match action {
+            Action::AddRoute { dest, iface } => {
+                self.iface = Some(iface.clone());
+                if !self.routes.contains(dest) {
+                    self.routes.push(*dest);
+                }
+            }
+            Action::AddPin { dest, gateway } => {
+                let pin = Pin { dest: *dest, gateway: *gateway };
+                if !self.pins.contains(&pin) {
+                    self.pins.push(pin);
+                }
+            }
+            Action::SetDns(dns) => self.dns = Some(dns.clone()),
+            _ => {}
+        }
+    }
+
+    /// Notes that a change is gone: undone, or never made.
+    pub fn forget(&mut self, action: &Action) {
+        match action {
+            Action::AddRoute { dest, .. } | Action::DeleteRoute { dest, .. } => self.routes.retain(|r| r != dest),
+            Action::AddPin { dest, gateway } | Action::DeletePin { dest, gateway } => {
+                self.pins.retain(|p| !(p.dest == *dest && p.gateway == *gateway))
+            }
+            Action::SetDns(_) | Action::RemoveDns { .. } => self.dns = None,
+            Action::FlushDnsCache => {}
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.routes.is_empty() && self.pins.is_empty() && self.dns.is_none()
+    }
+}
+
+/// Something asked for that could not be put in place. The rest still is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Warning {
+    /// Another interface already has this exact network.
+    Taken { dest: Ipv4Cidr, owner: String },
+    /// No physical default route to keep a local host on.
+    NoGateway { dest: Ipv4Cidr },
+    /// DNS domains without any server to ask.
+    NoDnsServers,
+}
+
+pub fn dns_key(id: &str) -> String {
+    format!("{DNS_KEY_PREFIX}{id}")
+}
+
+fn physical_gateway(table: &RouteSnapshot) -> Option<Ipv4Addr> {
+    match table.physical_default()?.gateway {
+        Gateway::Addr(gw) => Some(gw),
+        _ => None,
+    }
+}
+
+/// The steps that apply a connection's routing once its tunnel is up on
+/// `iface`. `dns_servers` are the profile's, or else the server's.
+pub fn connect(
+    id: &str,
+    routing: &Routing,
+    dns_servers: &[Ipv4Addr],
+    iface: &str,
+    table: &RouteSnapshot,
+) -> (Vec<Action>, Vec<Warning>) {
+    let (mut actions, mut warnings) = (Vec::new(), Vec::new());
+    if routing.is_discovery() {
+        return (actions, warnings);
+    }
+    let mut tunneled: Vec<Ipv4Cidr> = Vec::new();
+    let mut add = |dest: Ipv4Cidr, actions: &mut Vec<Action>, warnings: &mut Vec<Warning>| {
+        if tunneled.contains(&dest) {
+            return;
+        }
+        tunneled.push(dest);
+        let exact = table.exact(&dest);
+        if exact.iter().any(|r| r.iface == iface) {
+            return;
+        }
+        match exact.first() {
+            Some(other) => warnings.push(Warning::Taken { dest, owner: other.iface.clone() }),
+            None => actions.push(Action::AddRoute { dest, iface: iface.into() }),
+        }
+    };
+    for dest in &routing.routes {
+        add(*dest, &mut actions, &mut warnings);
+    }
+    // Each server gets a route of its own, or a broader VPN's catch-all
+    // (all of RFC1918, say) would take its queries.
+    for server in dns_servers {
+        if !routing.routes.iter().any(|r| r.contains_addr(*server)) {
+            add(Ipv4Cidr::host(*server), &mut actions, &mut warnings);
+        }
+    }
+
+    let local_hosts = routing
+        .always_local
+        .iter()
+        .filter(|host| routing.routes.iter().any(|r| r.contains_addr(**host)))
+        .map(|host| Ipv4Cidr::host(*host));
+    let gateway = physical_gateway(table);
+    for dest in routing.exclude.iter().copied().chain(local_hosts) {
+        let exact = table.exact(&dest);
+        if exact.iter().any(|r| !r.via_tunnel()) {
+            continue;
+        }
+        match (exact.first(), gateway) {
+            (Some(other), _) => warnings.push(Warning::Taken { dest, owner: other.iface.clone() }),
+            (None, Some(gateway)) => {
+                let pin = Action::AddPin { dest, gateway };
+                if !actions.contains(&pin) {
+                    actions.push(pin);
+                }
+            }
+            (None, None) => warnings.push(Warning::NoGateway { dest }),
+        }
+    }
+
+    if !routing.dns_domains.is_empty() {
+        if dns_servers.is_empty() {
+            warnings.push(Warning::NoDnsServers);
+        } else {
+            actions.push(Action::SetDns(DnsSetting {
+                key: dns_key(id),
+                servers: dns_servers.to_vec(),
+                domains: routing.dns_domains.clone(),
+                iface: iface.into(),
+            }));
+            actions.push(Action::FlushDnsCache);
+        }
+    }
+    (actions, warnings)
+}
+
+/// The steps that put back what the network took away: routes gone from the
+/// tunnel, pins lost or left on a gateway that is no longer the one.
+///
+/// Deleting a route that is already gone counts as done, so a pin that went
+/// away with the old network is deleted (and forgotten) like any other.
+pub fn reconcile(applied: &Applied, table: &RouteSnapshot) -> Vec<Action> {
+    let mut actions = Vec::new();
+    let Some(iface) = &applied.iface else { return actions };
+    for dest in &applied.routes {
+        let exact = table.exact(dest);
+        if exact.is_empty() {
+            actions.push(Action::AddRoute { dest: *dest, iface: iface.clone() });
+        }
+    }
+    let Some(now) = physical_gateway(table) else { return actions };
+    for pin in &applied.pins {
+        let present = table
+            .exact(&pin.dest)
+            .iter()
+            .any(|r| !r.via_tunnel() && r.gateway == Gateway::Addr(pin.gateway));
+        if present && pin.gateway == now {
+            continue;
+        }
+        if present || pin.gateway != now {
+            actions.push(Action::DeletePin { dest: pin.dest, gateway: pin.gateway });
+        }
+        if table.exact(&pin.dest).iter().all(|r| !r.via_tunnel()) {
+            actions.push(Action::AddPin { dest: pin.dest, gateway: now });
+        }
+    }
+    actions
+}
+
+/// The steps that undo everything a session applied, touching only what is
+/// still its own: a route is deleted only from the session's interface, a
+/// pin only through the gateway it was made with.
+pub fn teardown(applied: &Applied, table: &RouteSnapshot) -> Vec<Action> {
+    let mut actions = Vec::new();
+    if let Some(dns) = &applied.dns {
+        actions.push(Action::RemoveDns { key: dns.key.clone() });
+    }
+    if let Some(iface) = &applied.iface {
+        for dest in &applied.routes {
+            if table.exact(dest).iter().any(|r| &r.iface == iface) {
+                actions.push(Action::DeleteRoute { dest: *dest, iface: iface.clone() });
+            }
+        }
+    }
+    for pin in &applied.pins {
+        if table.exact(&pin.dest).iter().any(|r| !r.via_tunnel() && r.gateway == Gateway::Addr(pin.gateway)) {
+            actions.push(Action::DeletePin { dest: pin.dest, gateway: pin.gateway });
+        }
+    }
+    if applied.dns.is_some() {
+        actions.push(Action::FlushDnsCache);
+    }
+    actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routes::test_util::{route, sample, via};
+
+    fn cidr(s: &str) -> Ipv4Cidr {
+        s.parse().unwrap()
+    }
+
+    fn ip(s: &str) -> Ipv4Addr {
+        s.parse().unwrap()
+    }
+
+    fn routing() -> Routing {
+        Routing {
+            routes: vec![cidr("192.168.0.0/24"), cidr("10.20.0.0/16")],
+            exclude: vec![cidr("10.20.5.5/32")],
+            dns_servers: vec![],
+            dns_domains: vec!["corp.example".into()],
+            always_local: vec![ip("192.168.0.9"), ip("203.0.113.7")],
+        }
+    }
+
+    /// Carries the steps out on a table, the way the system would.
+    fn run(table: &mut RouteSnapshot, applied: &mut Applied, actions: &[Action]) {
+        for a in actions {
+            applied.record(a);
+            match a {
+                Action::AddRoute { dest, iface } => table.routes.push(route(&dest.to_string(), iface)),
+                Action::DeleteRoute { dest, iface } => table.routes.retain(|r| !(r.dest == *dest && &r.iface == iface)),
+                Action::AddPin { dest, gateway } => {
+                    table.routes.push(via(&dest.to_string(), &gateway.to_string(), "en0"))
+                }
+                Action::DeletePin { dest, gateway } => {
+                    table.routes.retain(|r| !(r.dest == *dest && r.gateway == Gateway::Addr(*gateway)))
+                }
+                _ => {}
+            }
+            if matches!(a, Action::DeleteRoute { .. } | Action::DeletePin { .. } | Action::RemoveDns { .. }) {
+                applied.forget(a);
+            }
+        }
+    }
+
+    #[test]
+    fn applies_routes_pins_and_dns() {
+        let table = sample();
+        let (actions, warnings) = connect("acme", &routing(), &[ip("10.20.0.10"), ip("172.31.0.2")], "utun9", &table);
+        assert_eq!(warnings, []);
+        let gw = ip("192.168.50.1");
+        assert_eq!(
+            actions,
+            [
+                // under the catch-all's 192.168.0.0/16: the exact comparison
+                // does not take one for the other
+                Action::AddRoute { dest: cidr("192.168.0.0/24"), iface: "utun9".into() },
+                Action::AddRoute { dest: cidr("10.20.0.0/16"), iface: "utun9".into() },
+                // 10.20.0.10 is inside a route already; 172.31.0.2 is not
+                Action::AddRoute { dest: cidr("172.31.0.2/32"), iface: "utun9".into() },
+                Action::AddPin { dest: cidr("10.20.5.5/32"), gateway: gw },
+                Action::AddPin { dest: cidr("192.168.0.9/32"), gateway: gw },
+                Action::SetDns(DnsSetting {
+                    key: "tunneldeck-acme".into(),
+                    servers: vec![ip("10.20.0.10"), ip("172.31.0.2")],
+                    domains: vec!["corp.example".into()],
+                    iface: "utun9".into(),
+                }),
+                Action::FlushDnsCache,
+            ]
+        );
+    }
+
+    #[test]
+    fn never_takes_another_interfaces_network() {
+        let r = Routing { routes: vec![cidr("10.99.1.0/24"), cidr("192.168.77.5/32")], ..Default::default() };
+        let (actions, warnings) = connect("acme", &r, &[], "utun9", &sample());
+        assert_eq!(actions, []);
+        assert_eq!(
+            warnings,
+            [
+                Warning::Taken { dest: cidr("10.99.1.0/24"), owner: "utun6".into() },
+                Warning::Taken { dest: cidr("192.168.77.5/32"), owner: "en0".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn discovery_changes_nothing() {
+        let r = Routing { dns_domains: vec!["corp.example".into()], ..Default::default() };
+        assert_eq!(connect("acme", &r, &[ip("10.0.0.1")], "utun9", &sample()), (vec![], vec![]));
+    }
+
+    #[test]
+    fn warns_when_it_cannot_do_everything() {
+        let mut table = sample();
+        table.routes.retain(|r| !r.dest.is_default());
+        let (_, warnings) = connect("acme", &routing(), &[], "utun9", &table);
+        assert_eq!(
+            warnings,
+            [
+                Warning::NoGateway { dest: cidr("10.20.5.5/32") },
+                Warning::NoGateway { dest: cidr("192.168.0.9/32") },
+                Warning::NoDnsServers,
+            ]
+        );
+    }
+
+    #[test]
+    fn undoes_only_its_own() {
+        let mut table = sample();
+        let mut applied = Applied::default();
+        let (actions, _) = connect("acme", &routing(), &[ip("172.31.0.2")], "utun9", &table);
+        run(&mut table, &mut applied, &actions);
+        let before = sample();
+        // someone else took one of the networks meanwhile
+        table.routes.retain(|r| r.dest != cidr("10.20.0.0/16"));
+        table.routes.push(route("10.20.0.0/16", "utun7"));
+
+        let undo = teardown(&applied, &table);
+        assert_eq!(undo.first(), Some(&Action::RemoveDns { key: "tunneldeck-acme".into() }));
+        assert!(!undo.contains(&Action::DeleteRoute { dest: cidr("10.20.0.0/16"), iface: "utun9".into() }));
+        run(&mut table, &mut applied, &undo);
+        table.routes.retain(|r| r.iface != "utun7");
+        assert_eq!(table, before);
+        assert_eq!(applied.pins, []);
+        assert_eq!(applied.dns, None);
+    }
+
+    #[test]
+    fn puts_back_what_the_network_took() {
+        let mut table = sample();
+        let mut applied = Applied::default();
+        let (actions, _) = connect("acme", &routing(), &[], "utun9", &table);
+        run(&mut table, &mut applied, &actions);
+        assert_eq!(reconcile(&applied, &table), []);
+
+        // a new network: another gateway, the pins and a route gone
+        table.routes.retain(|r| r.iface != "en0" && r.dest != cidr("10.20.0.0/16"));
+        table.routes.push(via("0.0.0.0/0", "10.1.1.1", "en0"));
+        let steps = reconcile(&applied, &table);
+        let gw = ip("10.1.1.1");
+        assert_eq!(
+            steps,
+            [
+                Action::AddRoute { dest: cidr("10.20.0.0/16"), iface: "utun9".into() },
+                Action::DeletePin { dest: cidr("10.20.5.5/32"), gateway: ip("192.168.50.1") },
+                Action::AddPin { dest: cidr("10.20.5.5/32"), gateway: gw },
+                Action::DeletePin { dest: cidr("192.168.0.9/32"), gateway: ip("192.168.50.1") },
+                Action::AddPin { dest: cidr("192.168.0.9/32"), gateway: gw },
+            ]
+        );
+        // deleting what went with the old network is a no-op, then forgotten
+        run(&mut table, &mut applied, &steps);
+        assert_eq!(reconcile(&applied, &table), []);
+        assert!(applied.pins.iter().all(|p| p.gateway == gw));
+    }
+
+    #[test]
+    fn validates() {
+        assert!(routing().validate().is_ok());
+        let bad = [
+            Routing { routes: vec![cidr("10.0.0.0/7")], ..Default::default() },
+            Routing { routes: vec![cidr("10.0.0.0/8")], exclude: vec![cidr("10.0.0.0/8")], ..Default::default() },
+            Routing { dns_domains: vec!["bad..name".into()], ..Default::default() },
+            Routing { routes: vec![cidr("10.0.0.0/24"); MAX_ROUTES + 1], ..Default::default() },
+        ];
+        for r in bad {
+            assert!(r.validate().is_err(), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn the_journal_round_trips() {
+        let mut applied = Applied::default();
+        let (actions, _) = connect("acme", &routing(), &[ip("10.20.0.10")], "utun9", &sample());
+        for a in &actions {
+            applied.record(a);
+        }
+        let json = serde_json::to_string(&applied).unwrap();
+        assert_eq!(serde_json::from_str::<Applied>(&json).unwrap(), applied);
+        assert!(json.contains(r#""iface":"utun9""#));
+    }
+}

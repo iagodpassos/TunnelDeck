@@ -7,6 +7,11 @@ use tunneldeck_core::system::{DnsKey, Process, Resolver};
 
 use crate::{Error, Result};
 
+/// Comes with the Linux service (netlink and systemd-resolved).
+pub fn execute(_action: &tunneldeck_core::apply::Action) -> Result<()> {
+    Err(Error::Unsupported("changing routes and DNS"))
+}
+
 pub fn route_table() -> Result<RouteSnapshot> {
     Err(Error::Unsupported("reading the routing table"))
 }
