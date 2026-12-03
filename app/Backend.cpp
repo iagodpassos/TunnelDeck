@@ -84,11 +84,25 @@ void Backend::act(const QString &id, bool connecting)
         return;
     m_pending.insert(id);
     publish();
+    const QByteArray raw = id.toUtf8();
+    run(id, [raw, connecting] { return connecting ? td_connect(raw.constData()) : td_disconnect(raw.constData()); });
+}
+
+void Backend::answer(const QString &id, const QString &code)
+{
+    if (id.isEmpty())
+        return;
+    const QByteArray raw = id.toUtf8();
+    const QByteArray rawCode = code.toUtf8();
+    run(id, [raw, rawCode] { return td_answer(raw.constData(), rawCode.constData()); });
+}
+
+void Backend::run(const QString &id, std::function<char *()> call)
+{
     // Waiting for 1Password may take minutes: not on the pool that reads the
     // state, and not something quitting has to wait for.
-    const QByteArray raw = id.toUtf8();
-    std::thread([guard = QPointer(this), id, raw, connecting] {
-        char *result = connecting ? td_connect(raw.constData()) : td_disconnect(raw.constData());
+    std::thread([guard = QPointer(this), id, call = std::move(call)] {
+        char *result = call();
         const QByteArray json(result);
         td_string_free(result);
         // checked on the main thread, where the backend lives and dies

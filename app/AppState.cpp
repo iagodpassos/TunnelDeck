@@ -55,6 +55,7 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
             const QJsonObject session = o["session"_L1].toObject();
             row.session = session["state"_L1].toString();
             row.detail = session[row.session == "connecting"_L1 ? "step"_L1 : "reason"_L1].toString();
+            row.codeUntil = session["until"_L1].toInteger();
             row.routes = int(session["routes"_L1].toArray().size());
             row.discovery = session["discovery"_L1].toBool();
             for (const QJsonValue w : o["warnings"_L1].toArray())
@@ -111,5 +112,6 @@ bool AppState::needsAttention() const
 {
     return !problems.isEmpty()
         || std::any_of(leftovers.begin(), leftovers.end(), [](const Leftover &l) { return l.blocking; })
-        || std::any_of(profiles.begin(), profiles.end(), [](const ConnectionRow &r) { return r.failed(); });
+        || std::any_of(profiles.begin(), profiles.end(),
+                       [](const ConnectionRow &r) { return r.failed() || r.needsCode(); });
 }

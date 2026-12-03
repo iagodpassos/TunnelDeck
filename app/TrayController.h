@@ -37,6 +37,8 @@ signals:
     void signInRequested(const QString &profileId);
     void connectRequested(const QString &profileId);
     void disconnectRequested(const QString &profileId);
+    // to bring the code's window back
+    void codeRequested(const QString &profileId);
 
 private:
     // nullopt: the state could not be read

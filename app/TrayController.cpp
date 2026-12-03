@@ -155,8 +155,11 @@ void TrayController::addConnection(const ConnectionRow &row)
     // what others connected is only shown; a failed connection is tried again
     const bool disconnects = row.managed && !row.failed();
     action->setEnabled(!row.pending && (disconnects || row.connectable()));
-    connect(action, &QAction::triggered, this, [this, id = row.id, disconnects] {
-        if (disconnects)
+    connect(action, &QAction::triggered, this, [this, id = row.id, disconnects, code = row.needsCode()] {
+        // the check mark must keep telling the truth
+        if (code)
+            emit codeRequested(id);
+        else if (disconnects)
             emit disconnectRequested(id);
         else
             emit connectRequested(id);

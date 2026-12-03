@@ -93,6 +93,22 @@ pub unsafe extern "C" fn td_disconnect(profile_id: *const c_char) -> *mut c_char
     done(result.unwrap_or_else(|_| Err("internal error".into())))
 }
 
+/// Gives a connection the one-time code it waits for. Returns as
+/// [`td_connect`] does.
+///
+/// # Safety
+///
+/// Both must be null or valid C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_answer(profile_id: *const c_char, code: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let (Some(id), Some(code)) = (unsafe { borrow(profile_id) }, unsafe { borrow(code) }) else {
+        return into_c(failure("no profile or code given"));
+    };
+    let result = catch_unwind(|| connect::answer(&Endpoint::from_environment(), id, code).map_err(|e| e.to_string()));
+    done(result.unwrap_or_else(|_| Err("internal error".into())))
+}
+
 /// Everything the main window and the tray menu show. Takes a moment (it
 /// runs `scutil` and may wait for the service): call it off the main thread.
 ///
@@ -331,10 +347,12 @@ mod tests {
         depot.warnings = vec![Warning::NoDnsServers];
         let mut store = SessionInfo::new("store", "Store", Stack::OpenVpn);
         store.set_state(SessionState::Failed { reason: "the server refused the username or password".into() });
-        for s in [&mut depot, &mut store] {
+        let mut yard = SessionInfo::new("yard", "Yard", Stack::Forti);
+        yard.set_state(SessionState::NeedsCode { until: 1_764_700_120 });
+        for s in [&mut depot, &mut store, &mut yard] {
             s.since = 1_764_700_000;
         }
-        vec![depot, store]
+        vec![depot, store, yard]
     }
 
     /// The app's tests read this same file, so neither side can change the
@@ -355,6 +373,7 @@ mod tests {
             profile("lab", "Lab", r#""stack": "ipsec", "ike": "aes256-sha256-modp2048", "esp": "aes256-sha256""#),
             profile("depot", "Depot", r#""stack": "openvpn""#),
             profile("store", "Store", r#""stack": "openvpn""#),
+            profile("yard", "Yard", r#""stack": "forti""#),
         ];
         let set = serde_json::from_str(&format!(r#"{{"version": 1, "profiles": [{}]}}"#, profiles.join(","))).unwrap();
         let external = |stack, conn: Option<&str>, iface: Option<&str>| External {

@@ -1,6 +1,6 @@
 //! Command line companion of TunnelDeck.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{fmt, fs, io};
@@ -78,6 +78,13 @@ enum Cmd {
         #[arg(long)]
         socket: Option<PathBuf>,
     },
+    /// Give a connection the one-time code it waits for, read from the
+    /// standard input
+    Answer {
+        profile: String,
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
     /// Disconnect a profile, or dismiss its failed connection
     Disconnect {
         profile: String,
@@ -114,6 +121,7 @@ fn main() -> ExitCode {
         Cmd::Fetch { profile } => fetch(&profile),
         Cmd::SamlCheck { profile } => saml_check(&profile),
         Cmd::Connect { profile, no_wait, socket } => connect_profile(&profile, !no_wait, &endpoint(socket)),
+        Cmd::Answer { profile, socket } => answer(&profile, &endpoint(socket)),
         Cmd::Disconnect { profile, socket } => disconnect_profile(&profile, &endpoint(socket)),
         Cmd::Sessions { json, socket } => sessions(json, &endpoint(socket)),
         Cmd::Doctor => doctor(),
@@ -331,6 +339,7 @@ fn connect_profile(id: &str, wait: bool, endpoint: &Endpoint) -> anyhow::Result<
         return Ok(true);
     }
     let mut last = String::new();
+    let mut asked = None;
     // the service gives up by itself, or keeps trying when openvpn does
     loop {
         let sessions = service::sessions(endpoint)?;
@@ -348,9 +357,41 @@ fn connect_profile(id: &str, wait: bool, endpoint: &Endpoint) -> anyhow::Result<
                 return Ok(true);
             }
             SessionState::Failed { .. } => return Ok(false),
+            // once per request of the gateway
+            SessionState::NeedsCode { until } if asked != Some(until) => {
+                asked = Some(until);
+                if io::stdin().is_terminal() {
+                    let code = read_code()?;
+                    if let Err(e) = connect::answer(endpoint, id, &code) {
+                        eprintln!("error: {e}");
+                    }
+                } else {
+                    outln!("{id}: give it with `tunneldeckctl answer {id}`");
+                }
+            }
             _ => std::thread::sleep(std::time::Duration::from_millis(500)),
         }
     }
+}
+
+fn read_code() -> anyhow::Result<String> {
+    eprint!("One-time code: ");
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(line.trim().to_owned())
+}
+
+fn answer(id: &str, endpoint: &Endpoint) -> anyhow::Result<bool> {
+    let code = if io::stdin().is_terminal() {
+        read_code()?
+    } else {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        line.trim().to_owned()
+    };
+    connect::answer(endpoint, id, &code)?;
+    outln!("{id}: code given");
+    Ok(true)
 }
 
 fn disconnect_profile(id: &str, endpoint: &Endpoint) -> anyhow::Result<bool> {

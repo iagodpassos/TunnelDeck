@@ -22,6 +22,10 @@ char *td_connect(const char *profile_id);
  * td_connect does. */
 char *td_disconnect(const char *profile_id);
 
+/* Gives a connection the one-time code it waits for (state needs_code).
+ * Returns as td_connect does. */
+char *td_answer(const char *profile_id, const char *code);
+
 /* A SAML login in progress. */
 typedef struct TdSamlLogin TdSamlLogin;
 

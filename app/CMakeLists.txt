@@ -1,6 +1,7 @@
 # Everything but main(), shared with the tests.
 qt_add_library(app_core STATIC
   AppState.cpp AppState.h
+  CodeDialog.cpp CodeDialog.h
   Backend.cpp Backend.h
   PanelWindow.cpp PanelWindow.h
   Platform.h

@@ -7,6 +7,7 @@
 #include <QThreadPool>
 #include <QTimer>
 
+#include <functional>
 #include <optional>
 
 // Reads the state with the Rust library, off the main thread, and connects
@@ -28,6 +29,7 @@ public slots:
     // meanwhile.
     void connectProfile(const QString &id);
     void disconnectProfile(const QString &id);
+    void answer(const QString &id, const QString &code);
 
 signals:
     void stateChanged(const AppState &state);
@@ -38,6 +40,8 @@ signals:
 private:
     void finish(const QByteArray &json);
     void act(const QString &id, bool connecting);
+    // runs `call` off the main thread, then reports how it went
+    void run(const QString &id, std::function<char *()> call);
     void actionDone(const QString &id, const QByteArray &json);
     // the last state read, with what is pending
     void publish();

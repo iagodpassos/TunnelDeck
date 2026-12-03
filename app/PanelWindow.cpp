@@ -142,6 +142,8 @@ QString PanelWindow::statusText(const ConnectionRow &row)
     }
     if (row.session == u"reconnecting")
         return tr("Reconnecting (%1)…").arg(row.detail);
+    if (row.needsCode())
+        return tr("Waiting for the one-time code…");
     if (row.session == u"disconnecting")
         return tr("Disconnecting…");
     if (row.failed())

@@ -95,6 +95,31 @@
         "warnings": [],
         "dropped": []
       }
+    },
+    {
+      "id": "yard",
+      "name": "Yard",
+      "stack": "forti",
+      "stack_label": "FortiGate SSL",
+      "primary": false,
+      "state": "managed",
+      "iface": null,
+      "session": {
+        "id": "yard",
+        "name": "Yard",
+        "stack": "forti",
+        "state": "needs_code",
+        "until": 1764700120,
+        "since": 1764700000,
+        "iface": null,
+        "pid": null,
+        "routes": [],
+        "dns_domains": [],
+        "discovery": false,
+        "pushed": null,
+        "warnings": [],
+        "dropped": []
+      }
     }
   ],
   "unmatched": [

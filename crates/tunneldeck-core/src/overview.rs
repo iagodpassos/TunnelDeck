@@ -71,9 +71,11 @@ pub fn build(set: &ProfileSet, report: Report, sessions: &[SessionInfo]) -> Over
         }
     }
     // Without a name, a VPN can only be told apart by its stack, which is
-    // enough when a single profile uses it.
+    // enough when a single profile uses it. Not a profile the service
+    // connected: the service's own tunnels are never in the report.
+    let managed = |i: usize| sessions.iter().any(|s| s.id == profiles[i].id);
     for ext in anonymous {
-        let mut same_stack = (0..profiles.len()).filter(|i| profiles[*i].stack() == ext.stack);
+        let mut same_stack = (0..profiles.len()).filter(|&i| profiles[i].stack() == ext.stack && !managed(i));
         match (same_stack.next(), same_stack.next()) {
             (Some(i), None) if running[i].is_none() => running[i] = Some(ext),
             _ => unmatched.push(ext.into()),
@@ -177,5 +179,11 @@ mod tests {
             [("hq", State::Disconnected), ("alpha", State::Managed), ("beta", State::Disconnected)]);
         assert_eq!(o.profiles[1].iface.as_deref(), Some("utun9"));
         assert_eq!(o.unmatched[0].external.conn.as_deref(), Some("Deleted"));
+
+        // another tunnel of the same stack is someone else's
+        let hq = SessionInfo::new("hq", "hq", Stack::Cisco);
+        let o = build(&set(), Report { external: vec![ext(Stack::Cisco, None, None)], dirt: vec![] }, &[hq]);
+        assert_eq!(o.profiles[0].state, State::Managed);
+        assert_eq!(o.unmatched.len(), 1);
     }
 }

@@ -101,11 +101,21 @@ a complete example: it is checked by the tests of both sides, and
   empty may only be so because of them.
 
 `td_connect(id)` reads the profile's credential (one call to 1Password,
-which may ask for approval) and the `.ovpn` it names, and hands them to the
-service; `td_disconnect(id)` ends a connection or dismisses a failed one.
-Both block, `td_connect` for minutes if 1Password waits for the user, and
-answer `{"ok": true}` or `{"ok": false, "error": "..."}`. How the connection
-goes then shows in `td_state_json()`.
+which may ask for approval) and, for OpenVPN, the `.ovpn` it names, and hands
+them to the service; `td_disconnect(id)` ends a connection or dismisses a
+failed one; `td_answer(id, code)` gives a connection in `needs_code` its
+one-time code. All block, `td_connect` for minutes if 1Password waits for the
+user, and answer `{"ok": true}` or `{"ok": false, "error": "..."}`. How the
+connection goes then shows in `td_state_json()`.
+
+The fields a profile's item may have, by stack (matched by label, then by
+id; a profile's `aliases` may name them otherwise):
+
+| Stack | Fields |
+| --- | --- |
+| OpenVPN | `ovpn_file` (unless the profile names it), `username`, `password` |
+| FortiGate SSL | `host`, `port` (443 when empty), `username`, `password`, `trusted_cert` (SHA-256 digests of certificates to accept when the system does not trust the gateway's), `realm` |
+| Both | `routes`, `routes_exclude`, `dns_servers`, `dns_domain`: lists, separated by spaces or commas; no `routes` is discovery |
 
 ### The SAML login
 

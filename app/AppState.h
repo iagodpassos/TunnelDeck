@@ -36,10 +36,12 @@ struct ConnectionRow
     // a connection of TunnelDeck's service, in any state
     bool managed = false;
     // its state: "starting", "connecting", "connected", "reconnecting",
-    // "disconnecting" or "failed"
+    // "needs_code", "disconnecting" or "failed"
     QString session;
     // the step while connecting; the reason while reconnecting or once failed
     QString detail;
+    // while it needs a one-time code: until when, in seconds since the epoch
+    qint64 codeUntil = 0;
     // installed through the tunnel
     int routes = 0;
     // up only to see what the server offers: nothing applied
@@ -51,12 +53,14 @@ struct ConnectionRow
 
     bool connected() const { return external || session == u"connected"; }
     bool failed() const { return session == u"failed"; }
+    bool needsCode() const { return session == u"needs_code"; }
     // on its way up or down
     bool busy() const { return managed && !connected() && !failed(); }
-    // TunnelDeck can connect it (OpenVPN, for now)
+    // TunnelDeck can connect it (OpenVPN and FortiGate SSL, for now)
     bool connectable() const
     {
-        return !id.isEmpty() && kind == u"openvpn" && !external && !pending && (!managed || failed());
+        return !id.isEmpty() && (kind == u"openvpn" || kind == u"forti") && !external && !pending
+            && (!managed || failed());
     }
 };
 

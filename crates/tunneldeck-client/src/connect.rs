@@ -1,5 +1,6 @@
 //! Connecting a profile: its credential is read once, with the `.ovpn` it
-//! names, and sent to the service, which checks everything again.
+//! names for OpenVPN, and sent to the service, which checks everything
+//! again.
 
 use std::fs;
 use std::io::Read;
@@ -8,6 +9,7 @@ use std::path::PathBuf;
 
 use tunneldeck_core::apply::Routing;
 use tunneldeck_core::cidr::Ipv4Cidr;
+use tunneldeck_core::forti::config::{self as forti, Gateway};
 use tunneldeck_core::ipc::{Request, Response, StackRequest};
 use tunneldeck_core::onepassword::Item;
 use tunneldeck_core::openvpn::config::MAX_CONFIG;
@@ -33,6 +35,8 @@ pub enum ConnectError {
     #[error("{path}: {reason}")]
     File { path: String, reason: String },
     #[error(transparent)]
+    Invalid(#[from] validate::Invalid),
+    #[error(transparent)]
     Service(#[from] ServiceError),
 }
 
@@ -41,7 +45,7 @@ pub enum ConnectError {
 /// how the connection goes is in [`service::sessions`].
 pub fn connect(endpoint: &Endpoint, set: &ProfileSet, id: &str) -> Result<(), ConnectError> {
     let profile = set.get(id).ok_or_else(|| ConnectError::NoProfile(id.into()))?;
-    if !matches!(profile.params, StackParams::OpenVpn { .. }) {
+    if !matches!(profile.params, StackParams::OpenVpn { .. } | StackParams::Forti {}) {
         return Err(ConnectError::Unsupported(profile.stack().label()));
     }
     // before 1Password asks for anything: the service may not be able to
@@ -61,24 +65,68 @@ pub fn disconnect(endpoint: &Endpoint, id: &str) -> Result<(), ServiceError> {
     }
 }
 
-/// The request for an OpenVPN profile, from its item:
+/// The one-time code a connection waits for (state `needs_code`).
+pub fn answer(endpoint: &Endpoint, id: &str, code: &str) -> Result<(), ConnectError> {
+    let code = code.trim();
+    validate::otp(code)?;
+    match service::ready(endpoint)?.request(Request::Answer { profile: id.into(), code: Secret::new(code) })? {
+        Response::Accepted {} => Ok(()),
+        _ => Err(ServiceError::Unexpected.into()),
+    }
+}
+
+/// The request for a profile, from its item. For OpenVPN:
 /// - `ovpn_file`: the configuration (`~/` is the home folder), unless the
 ///   profile names one;
-/// - `username` and `password`, when the server asks for them;
+/// - `username` and `password`, when the server asks for them.
+///
+/// For FortiGate SSL:
+/// - `host`, `port` (443 when empty), `username`, `password`;
+/// - `trusted_cert`: SHA-256 digests of certificates to accept when the
+///   system does not trust the gateway's, `realm` when the gateway has one.
+///
+/// For both:
 /// - `routes`, `routes_exclude`: networks, separated by spaces or commas
 ///   (none is discovery: the tunnel comes up and nothing is applied);
 /// - `dns_servers`, `dns_domain`: the DNS that answers for those domains
 ///   only; without servers, the ones the server pushes.
 pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Request, ConnectError> {
-    let StackParams::OpenVpn { ovpn_file } = &profile.params else {
-        return Err(ConnectError::Unsupported(profile.stack().label()));
-    };
     let field = |name: &'static str| item.resolve(name, &profile.aliases).map(|s| s.expose().trim().to_owned());
-    let path = match ovpn_file {
-        Some(path) => path.clone(),
-        None => field("ovpn_file").ok_or(ConnectError::Missing("ovpn_file"))?,
+    let secret = |name: &'static str| item.resolve(name, &profile.aliases).cloned();
+    let stack = match &profile.params {
+        StackParams::OpenVpn { ovpn_file } => {
+            let path = match ovpn_file {
+                Some(path) => path.clone(),
+                None => field("ovpn_file").ok_or(ConnectError::Missing("ovpn_file"))?,
+            };
+            StackRequest::OpenVpn {
+                config: read_config(&path)?,
+                username: secret("username"),
+                password: secret("password"),
+            }
+        }
+        StackParams::Forti {} => {
+            let bad = |field: &'static str| move |e: validate::Invalid| ConnectError::Field { field, reason: e.reason };
+            let gateway = Gateway {
+                host: field("host").ok_or(ConnectError::Missing("host"))?,
+                port: field("port").filter(|p| !p.is_empty()).map_or(Ok(443), |p| validate::port(&p)).map_err(bad("port"))?,
+                realm: field("realm").filter(|r| !r.is_empty()),
+                trusted_certs: words(field("trusted_cert"))
+                    .iter()
+                    .map(|w| forti::digest(w))
+                    .collect::<Result<_, _>>()
+                    .map_err(bad("trusted_cert"))?,
+            };
+            gateway.validate()?;
+            // a space around the name is never meant
+            let username = field("username").ok_or(ConnectError::Missing("username"))?;
+            forti::username(&username).map_err(bad("username"))?;
+            let password = secret("password").ok_or(ConnectError::Missing("password"))?;
+            forti::password(password.expose()).map_err(bad("password"))?;
+            StackRequest::Forti { gateway, username: Secret::new(username), password }
+        }
+        _ => return Err(ConnectError::Unsupported(profile.stack().label())),
     };
-    let config = read_config(&path)?;
     let routing = Routing {
         routes: cidrs("routes", field("routes"))?,
         exclude: cidrs("routes_exclude", field("routes_exclude"))?,
@@ -87,13 +135,7 @@ pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Reque
         always_local: set.settings.always_local_hosts.clone(),
     };
     routing.validate().map_err(|e| ConnectError::Field { field: "routes", reason: e.to_string() })?;
-    let secret = |name: &'static str| item.resolve(name, &profile.aliases).cloned();
-    Ok(Request::Connect {
-        profile: profile.id.clone(),
-        name: profile.name.clone(),
-        routing,
-        stack: StackRequest::OpenVpn { config, username: secret("username"), password: secret("password") },
-    })
+    Ok(Request::Connect { profile: profile.id.clone(), name: profile.name.clone(), routing, stack })
 }
 
 /// The 1Password item keeps the path as text: `~` was never expanded.
@@ -212,6 +254,46 @@ mod tests {
         assert!(request(&set, &set.profiles[0], &item(&[("routes", "10.0.0.0/33")])).is_err());
         assert!(request(&set, &set.profiles[0], &item(&[("dns_servers", "dns.example")])).is_err());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn builds_a_fortigate_request() {
+        let set: ProfileSet = serde_json::from_str(
+            r#"{"version": 1, "profiles": [{"id": "beta", "name": "Beta", "stack": "forti", "aliases": {"port": "porta"},
+                "credential": {"source": "1password", "vault": "Work", "item": "VPN Beta"}}]}"#,
+        )
+        .unwrap();
+        let digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let colons: Vec<String> = digest.to_uppercase().as_bytes().chunks(2).map(|c| String::from_utf8_lossy(c).into()).collect();
+        let full = item(&[
+            ("host", "vpn.example.com"),
+            ("porta", "10443"),
+            ("username", " ana "),
+            ("password", " pw with spaces "),
+            ("trusted_cert", &colons.join(":")),
+            ("routes", "10.70.0.0/16"),
+        ]);
+        let Request::Connect { routing, stack: StackRequest::Forti { gateway, username, password }, .. } =
+            request(&set, &set.profiles[0], &full).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!((gateway.host.as_str(), gateway.port, gateway.realm), ("vpn.example.com", 10443, None));
+        assert_eq!(gateway.trusted_certs, [digest]);
+        assert_eq!((username.expose(), password.expose()), ("ana", " pw with spaces "));
+        assert_eq!(routing.routes.len(), 1);
+
+        // the port is optional; the rest is not
+        let minimal = item(&[("host", "vpn.example.com"), ("username", "ana"), ("password", "pw")]);
+        let Request::Connect { stack: StackRequest::Forti { gateway, .. }, .. } =
+            request(&set, &set.profiles[0], &minimal).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(gateway.port, 443);
+        assert!(matches!(request(&set, &set.profiles[0], &item(&[("host", "h.example")])), Err(ConnectError::Missing(_))));
+        let bad_cert = item(&[("host", "vpn.example.com"), ("username", "a"), ("password", "p"), ("trusted_cert", "abc")]);
+        assert!(matches!(request(&set, &set.profiles[0], &bad_cert), Err(ConnectError::Field { field: "trusted_cert", .. })));
     }
 
     #[test]

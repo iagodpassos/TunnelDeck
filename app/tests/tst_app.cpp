@@ -1,12 +1,16 @@
 #include "AppState.h"
+#include "CodeDialog.h"
 #include "PanelWindow.h"
 #include "TrayController.h"
 #include "TrayIcon.h"
 
 #include <QAction>
+#include <QClipboard>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
 #include <QPushButton>
@@ -47,7 +51,7 @@ private slots:
         QCOMPARE(m_state.service.kind, ServiceState::Kind::Running);
         QCOMPARE(m_state.service.version, u"1.2.3"_s);
         QVERIFY(m_state.service.dev);
-        QCOMPARE(m_state.profiles.size(), 5);
+        QCOMPARE(m_state.profiles.size(), 6);
         QCOMPARE(m_state.profiles[0].name, u"Head Office"_s);
         QCOMPARE(m_state.profiles[0].id, u"head-office"_s);
         QCOMPARE(m_state.profiles[0].kind, u"cisco"_s);
@@ -62,6 +66,10 @@ private slots:
         const ConnectionRow &store = m_state.profiles[4];
         QVERIFY(store.failed() && store.connectable());
         QCOMPARE(store.detail, u"the server refused the username or password"_s);
+        const ConnectionRow &yard = m_state.profiles[5];
+        QCOMPARE(yard.kind, u"forti"_s);
+        QVERIFY(yard.needsCode() && yard.busy() && !yard.connectable());
+        QCOMPARE(yard.codeUntil, 1764700120);
         QCOMPARE(m_state.unmatched.size(), 1);
         QCOMPARE(m_state.unmatched[0].stack, u"FortiGate SSL"_s);
         QCOMPARE(m_state.unmatched[0].kind, u"forti"_s);
@@ -75,14 +83,17 @@ private slots:
         QVERIFY(m_state.primaryConnected());
         QCOMPARE(m_state.othersConnected(), 3);
         QVERIFY(m_state.needsAttention());
-        QVERIFY(!m_state.anyBusy());
+        QVERIFY(m_state.anyBusy()); // waiting for a code
         AppState s = m_state;
         s.problems.clear();
         QVERIFY(s.needsAttention());
         s.leftovers.removeFirst(); // only the minor one is left
         QVERIFY(s.needsAttention());
+        s.profiles.removeLast(); // the one waiting for a code
+        QVERIFY(s.needsAttention());
         s.profiles.removeLast(); // the failed connection
         QVERIFY(!s.needsAttention());
+        QVERIFY(!s.anyBusy());
         s.markPending({u"depot"_s});
         QVERIFY(s.anyBusy() && s.profiles[2].pending);
     }
@@ -104,14 +115,15 @@ private slots:
         auto *warnings = panel.findChild<QListWidget *>();
         panel.setState(m_state);
         panel.show();
-        QCOMPARE(tree->topLevelItemCount(), 6);
+        QCOMPARE(tree->topLevelItemCount(), 7);
         QCOMPARE(tree->topLevelItem(0)->text(0), u"Head Office"_s);
         QVERIFY(tree->topLevelItem(0)->font(0).bold());
         QVERIFY(tree->topLevelItem(1)->text(2).contains(u"utun8"_s));
         QCOMPARE(tree->topLevelItem(2)->text(2), u"Connected (utun9), 2 route(s)"_s);
         QCOMPARE(tree->topLevelItem(3)->text(2), u"Disconnected"_s);
         QCOMPARE(tree->topLevelItem(4)->text(2), u"Failed: the server refused the username or password"_s);
-        QCOMPARE(tree->topLevelItem(5)->text(0), u"Other FortiGate SSL"_s);
+        QCOMPARE(tree->topLevelItem(5)->text(2), u"Waiting for the one-time code…"_s);
+        QCOMPARE(tree->topLevelItem(6)->text(0), u"Other FortiGate SSL"_s);
         // the connection's own warning comes with the rest
         QCOMPARE(warnings->count(), 4);
         QVERIFY(warnings->item(3)->text().startsWith(u"Depot: "_s));
@@ -161,7 +173,11 @@ private slots:
         QCOMPARE(connects.size(), 1);
         QCOMPARE(connects[0][0].toString(), u"store"_s);
 
-        for (int i : {1, 3, 5}) { // outside TunnelDeck, IPsec, unknown
+        tree->clearSelection();
+        tree->topLevelItem(5)->setSelected(true); // waiting for a code
+        QVERIFY(!connectButton->isEnabled() && disconnectButton->isEnabled());
+
+        for (int i : {1, 3, 6}) { // outside TunnelDeck, IPsec, unknown
             tree->clearSelection();
             tree->topLevelItem(i)->setSelected(true);
             QVERIFY2(!connectButton->isEnabled() && !disconnectButton->isEnabled(), qPrintable(QString::number(i)));
@@ -205,6 +221,13 @@ private slots:
         QCOMPARE(disconnects[0][0].toString(), u"depot"_s);
         QCOMPARE(connects.size(), 1);
         QCOMPARE(connects[0][0].toString(), u"store"_s);
+        QAction *yard = find(u"Yard · Waiting for the one-time code"_s);
+        QVERIFY(yard && !yard->isChecked() && yard->isEnabled());
+        QSignalSpy codes(&tray, &TrayController::codeRequested);
+        yard->trigger();
+        QCOMPARE(codes.size(), 1);
+        QCOMPARE(codes[0][0].toString(), u"yard"_s);
+        QCOMPARE(connects.size() + disconnects.size(), 2);
         QVERIFY(find(u"Other FortiGate SSL"_s));
         QVERIFY(find(u"Warnings: 3"_s));
 
@@ -245,6 +268,98 @@ private slots:
             if (a->text().startsWith(u"Sign In"_s))
                 QVERIFY(!a->isEnabled());
         }
+    }
+
+    void codeDialog()
+    {
+        QCOMPARE(CodeDialog::clean(u" 123 456\n"_s), u"123456"_s);
+        QCOMPARE(CodeDialog::clean(u"12-34"_s), u"1234"_s);
+        QVERIFY(CodeDialog::acceptable(u"AB12cd"_s));
+        for (const QString &bad : {u"123"_s, u"12345678901234567"_s, u"ação1"_s, u"12 34"_s})
+            QVERIFY2(!CodeDialog::acceptable(bad), qPrintable(bad));
+
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        AppState state = m_state;
+        state.profiles[5].codeUntil = now + 120;
+        CodePrompts prompts;
+        QSignalSpy answered(&prompts, &CodePrompts::answered);
+        QSignalSpy cancelled(&prompts, &CodePrompts::cancelled);
+        prompts.setState(state);
+        QPointer<CodeDialog> d = prompts.dialog(u"yard"_s);
+        QVERIFY(d && d->isVisible());
+        QVERIFY(!prompts.dialog(u"store"_s));
+        auto *code = d->findChild<QLineEdit *>();
+        QPushButton *send = nullptr;
+        QPushButton *paste = nullptr;
+        for (auto *b : d->findChildren<QPushButton *>()) {
+            if (b->text() == u"Send"_s)
+                send = b;
+            else if (b->text() == u"Paste"_s)
+                paste = b;
+        }
+        QVERIFY(code && send && paste);
+        bool counting = false;
+        for (auto *l : d->findChildren<QLabel *>())
+            counting |= l->text().endsWith(u"second(s) left"_s);
+        QVERIFY(counting);
+        shot(d->grab(), u"code"_s);
+
+        // only letters and digits get in
+        QTest::keyClicks(code, u"12 3"_s);
+        QCOMPARE(code->text(), u"123"_s);
+        QVERIFY(!send->isEnabled());
+        QTest::keyClicks(code, u"4"_s);
+        QVERIFY(send->isEnabled());
+        send->click();
+        QCOMPARE(answered.size(), 1);
+        QCOMPARE(answered[0][1].toString(), u"1234"_s);
+        QVERIFY(!send->isEnabled());
+        // once sent, closing gives nothing up
+        d->reject();
+        QCOMPARE(cancelled.size(), 0);
+
+        // the gateway asks again: a new window
+        state.profiles[5].codeUntil = now + 200;
+        prompts.setState(state);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!d);
+        d = prompts.dialog(u"yard"_s);
+        QVERIFY(d && d->until() == now + 200);
+        // the same request keeps its window
+        prompts.setState(state);
+        QCOMPARE(prompts.dialog(u"yard"_s), d.data());
+
+        // a pasted code is sent at once, without its spaces
+        QGuiApplication::clipboard()->setText(u" 654 321 "_s);
+        for (auto *b : d->findChildren<QPushButton *>()) {
+            if (b->text() == u"Paste"_s)
+                b->click();
+        }
+        QCOMPARE(answered.size(), 2);
+        QCOMPARE(answered[1][1].toString(), u"654321"_s);
+
+        // closing an unanswered one gives the connection up
+        state.profiles[5].codeUntil = now + 300;
+        prompts.setState(state);
+        prompts.dialog(u"yard"_s)->reject();
+        QCOMPARE(cancelled.size(), 1);
+        QCOMPARE(cancelled[0][0].toString(), u"yard"_s);
+
+        // past the code, the window goes, without giving anything up
+        state.profiles[5].codeUntil = now + 400;
+        prompts.setState(state);
+        d = prompts.dialog(u"yard"_s);
+        prompts.setState(AppState{});
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!d);
+        QCOMPARE(cancelled.size(), 1);
+
+        // too late
+        state.profiles[5].codeUntil = now - 1;
+        prompts.setState(state);
+        d = prompts.dialog(u"yard"_s);
+        QVERIFY(d);
+        QVERIFY(!d->findChild<QLineEdit *>()->isEnabled());
     }
 
     void icons()

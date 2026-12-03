@@ -1,4 +1,5 @@
 #include "Backend.h"
+#include "CodeDialog.h"
 #include "PanelWindow.h"
 #include "Platform.h"
 #include "SamlLogin.h"
@@ -84,6 +85,7 @@ int main(int argc, char **argv)
     PanelWindow panel;
     TrayController tray;
     SamlLogin signIn;
+    CodePrompts codes;
     tray.setSignInAvailable(SamlLogin::isAvailable());
     QObject::connect(&tray, &TrayController::signInRequested, &signIn, [&](const QString &id) {
         signIn.start(id);
@@ -106,6 +108,10 @@ int main(int argc, char **argv)
     QObject::connect(&panel, &PanelWindow::connectRequested, &backend, &Backend::connectProfile);
     QObject::connect(&panel, &PanelWindow::disconnectRequested, &backend, &Backend::disconnectProfile);
     QObject::connect(&backend, &Backend::actionFailed, &app, &showActionFailure);
+    QObject::connect(&backend, &Backend::stateChanged, &codes, &CodePrompts::setState);
+    QObject::connect(&codes, &CodePrompts::answered, &backend, &Backend::answer);
+    QObject::connect(&codes, &CodePrompts::cancelled, &backend, &Backend::disconnectProfile);
+    QObject::connect(&tray, &TrayController::codeRequested, &codes, &CodePrompts::present);
 
     // GNOME has no tray without an extension: the window is the app there
     const bool hasTray = QSystemTrayIcon::isSystemTrayAvailable();
