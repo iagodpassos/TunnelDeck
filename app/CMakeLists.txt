@@ -47,13 +47,15 @@ if(APPLE)
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
   # The service and the command line tool travel inside the bundle; neither
-  # of them loads anything from it.
+  # of them loads anything from it. Checked on every build, not after the
+  # app's own: a change to the service alone must reach the bundle too.
+  set(copies "")
   foreach(tool tunneldeckd tunneldeckctl)
-    add_custom_command(TARGET TunnelDeck POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_FILE:${tool}> $<TARGET_BUNDLE_CONTENT_DIR:TunnelDeck>/MacOS/${tool})
-    add_dependencies(TunnelDeck ${tool})
+    list(APPEND copies COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      $<TARGET_FILE:${tool}> $<TARGET_BUNDLE_CONTENT_DIR:TunnelDeck>/MacOS/${tool})
   endforeach()
+  add_custom_target(bundle-tools ALL ${copies} VERBATIM)
+  add_dependencies(bundle-tools TunnelDeck tunneldeckd tunneldeckctl)
 endif()
 
 if(BUILD_TESTING)
