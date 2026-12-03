@@ -11,21 +11,24 @@ pub struct Layout {
     pub run: PathBuf,
     /// What each tunnel's program printed, for the user to read.
     pub logs: PathBuf,
+    /// Who owns each tunnel's log, alone: openvpn writes the username in
+    /// it. Root when unset.
+    pub log_owner: Option<u32>,
 }
 
 impl Layout {
     pub fn service() -> Self {
         if cfg!(target_os = "macos") {
-            Self { run: "/var/run/tunneldeck/state".into(), logs: "/Library/Logs/TunnelDeck".into() }
+            Self { run: "/var/run/tunneldeck/state".into(), logs: "/Library/Logs/TunnelDeck".into(), log_owner: None }
         } else {
-            Self { run: "/run/tunneldeck/state".into(), logs: "/var/log/tunneldeck".into() }
+            Self { run: "/run/tunneldeck/state".into(), logs: "/var/log/tunneldeck".into(), log_owner: None }
         }
     }
 
     /// Next to the development socket.
     pub fn dev(socket: &Path) -> Self {
         let base = socket.parent().unwrap_or(Path::new(".")).to_owned();
-        Self { run: base.join("state"), logs: base.join("logs") }
+        Self { run: base.join("state"), logs: base.join("logs"), log_owner: None }
     }
 
     pub fn journal(&self) -> PathBuf {

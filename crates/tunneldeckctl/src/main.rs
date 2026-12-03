@@ -376,7 +376,8 @@ fn sessions(json: bool, endpoint: &Endpoint) -> anyhow::Result<bool> {
             let routes: Vec<String> = p.routes.iter().map(ToString::to_string).collect();
             let dns: Vec<String> = p.dns.iter().map(ToString::to_string).collect();
             outln!("  offered routes {}", if routes.is_empty() { "-".into() } else { routes.join(" ") });
-            outln!("  offered dns    {} {}", dns.join(" "), p.domains.join(" "));
+            let dns = [dns, p.domains.clone()].concat();
+            outln!("  offered dns    {}", if dns.is_empty() { "-".into() } else { dns.join(" ") });
             if p.redirect_gateway {
                 outln!("  offered all traffic (ignored)");
             }

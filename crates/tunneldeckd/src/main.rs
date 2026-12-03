@@ -119,7 +119,8 @@ fn run() -> anyhow::Result<()> {
             let net = Arc::new(FakeNet::new(System.route_table()?, System.interfaces()?));
             Manager::new(net.clone(), Launcher::Sim(Sim::new(net)), Layout::dev(&socket))?
         } else {
-            Manager::new(Arc::new(System), Launcher::OpenVpn(policy.tools.openvpn.clone()), Layout::service())?
+            let layout = Layout { log_owner: Some(policy.uid), ..Layout::service() };
+            Manager::new(Arc::new(System), Launcher::OpenVpn(policy.tools.openvpn.clone()), layout)?
         };
         manager.recover().await;
         eprintln!("tunneldeckd {} listening on {}", env!("CARGO_PKG_VERSION"), socket.display());

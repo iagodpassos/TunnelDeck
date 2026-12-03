@@ -32,6 +32,7 @@ pub struct Spec<'a> {
     pub config: &'a Path,
     pub socket: &'a Path,
     pub log: &'a Path,
+    pub log_owner: Option<u32>,
 }
 
 pub struct Launched {
@@ -135,14 +136,43 @@ pub fn arguments(spec: &Spec, modern: bool) -> Vec<OsString> {
     args
 }
 
-/// A fresh log per connection; the previous one is kept beside it.
-fn open_log(path: &Path) -> io::Result<fs::File> {
-    let _ = fs::rename(path, path.with_extension("log.1"));
-    fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o644).open(path)
+/// A fresh log per connection; the previous one is kept beside it. Only
+/// its owner reads it: openvpn logs the username it is given (never the
+/// password). The directory is root's, so the owner can write to the file
+/// but not put anything else in its place.
+fn open_log(path: &Path, owner: Option<u32>) -> io::Result<fs::File> {
+    let old = path.with_extension("log.1");
+    if fs::rename(path, &old).is_ok() {
+        // from before logs were private, perhaps
+        let _ = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&old)
+            .and_then(|f| restrict(&f, owner));
+    }
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    // when the rename failed, the file kept its mode
+    restrict(&file, owner)?;
+    Ok(file)
+}
+
+fn restrict(file: &fs::File, owner: Option<u32>) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    match owner {
+        Some(uid) => std::os::unix::fs::fchown(file, Some(uid), None),
+        None => Ok(()),
+    }
 }
 
 fn spawn_openvpn(tool: &Tool, spec: &Spec) -> io::Result<Launched> {
-    let log = open_log(spec.log)?;
+    let log = open_log(spec.log, spec.log_owner)?;
     let mut child = tokio::process::Command::new(&tool.path)
         .args(arguments(spec, tool.at_least(2, 7)))
         .env_clear()
@@ -335,12 +365,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn logs_are_private_and_rotated() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("td-log-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("acme.log");
+        fs::write(&path, "before").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        drop(open_log(&path, None).unwrap());
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(fs::read_to_string(path.with_extension("log.1")).unwrap(), "before");
+        assert_eq!(mode(&path.with_extension("log.1")), 0o600);
+        // a link put in its place is not followed
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), &path).unwrap();
+        let _ = fs::remove_file(path.with_extension("log.1"));
+        // the rename moves the link away first, so make it stay
+        fs::create_dir(path.with_extension("log.1")).unwrap();
+        assert!(open_log(&path, None).is_err());
+        assert!(!dir.join("elsewhere").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn command_line() {
         let spec = Spec {
             dir: Path::new("/run/x"),
             config: Path::new("config.ovpn"),
             socket: Path::new("/run/s/acme.sock"),
             log: Path::new("/log"),
+            log_owner: None,
         };
         let line = |modern| {
             arguments(&spec, modern).iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ")

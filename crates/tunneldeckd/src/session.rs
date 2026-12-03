@@ -348,7 +348,13 @@ impl Session {
                 // the journal knows of it before anything exists
                 self.save().map_err(|e| format!("journal: {e}"))?;
                 let log = self.mgr.layout.log(&id);
-                let spec = Spec { dir: &dir, config: &path, socket: &self.entry.socket, log: &log };
+                let spec = Spec {
+                    dir: &dir,
+                    config: &path,
+                    socket: &self.entry.socket,
+                    log: &log,
+                    log_owner: self.mgr.layout.log_owner,
+                };
                 let launched = self.mgr.launcher.launch(&spec).map_err(|e| format!("cannot start openvpn: {e}"))?;
                 self.entry.pid = Some(launched.pid);
                 self.entry.started = Some(launched.started);
@@ -774,7 +780,7 @@ pub mod tests {
         static N: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!("td-sessions-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let net = Arc::new(FakeNet::new(table(), Vec::new()));
-        let layout = Layout { run: dir.join("run"), logs: dir.join("logs") };
+        let layout = Layout { run: dir.join("run"), logs: dir.join("logs"), log_owner: None };
         let mgr = Manager::new(net.clone(), Launcher::Sim(Sim::new(net.clone())), layout).unwrap();
         Fixture { mgr, net, dir }
     }

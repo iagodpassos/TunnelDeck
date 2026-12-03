@@ -85,6 +85,8 @@ What the service runs openvpn with is not left to the client either:
   root can enter and deleted as soon as openvpn has read it. The username and
   password go through the management socket, which only root can reach, and
   are kept in memory only while the session lasts, for reconnections.
+- Each tunnel's log belongs to the user alone: openvpn writes the username
+  in it (never the password).
 - Routes and DNS are applied by the service itself, recorded before each
   change in a journal only root can read, and undone on disconnection, when
   openvpn ends, or, after a crash, when the service starts again. Tunnels
