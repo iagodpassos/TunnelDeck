@@ -5,6 +5,7 @@ pub mod apply;
 pub mod audit;
 pub mod cidr;
 pub mod cisco;
+pub mod forti;
 pub mod import;
 pub mod ipc;
 pub mod onepassword;

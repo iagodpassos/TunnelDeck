@@ -23,12 +23,18 @@ const MAX_FILES: usize = 64;
 const OPENVPN: [&str; 2] = ["/opt/homebrew/sbin/openvpn", "/usr/local/sbin/openvpn"];
 #[cfg(not(target_os = "macos"))]
 const OPENVPN: [&str; 2] = ["/usr/sbin/openvpn", "/usr/bin/openvpn"];
+#[cfg(target_os = "macos")]
+const OPENFORTIVPN: [&str; 2] = ["/opt/homebrew/bin/openfortivpn", "/usr/local/bin/openfortivpn"];
+#[cfg(not(target_os = "macos"))]
+const OPENFORTIVPN: [&str; 2] = ["/usr/bin/openfortivpn", "/usr/sbin/openfortivpn"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tools {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub openvpn: Option<Tool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openfortivpn: Option<Tool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,14 +140,16 @@ fn version(path: &Path, bytes: &[u8]) -> Option<String> {
 
 /// What the installer records.
 pub fn describe_installed() -> Tools {
-    let openvpn = OPENVPN.iter().map(Path::new).find(|p| p.exists()).and_then(|p| match Tool::describe(p) {
-        Ok(tool) => Some(tool),
-        Err(e) => {
-            eprintln!("openvpn: {e}");
-            None
-        }
-    });
-    Tools { openvpn }
+    let find = |name: &str, places: &[&str]| {
+        places.iter().map(Path::new).find(|p| p.exists()).and_then(|p| match Tool::describe(p) {
+            Ok(tool) => Some(tool),
+            Err(e) => {
+                eprintln!("{name}: {e}");
+                None
+            }
+        })
+    };
+    Tools { openvpn: find("openvpn", &OPENVPN), openfortivpn: find("openfortivpn", &OPENFORTIVPN) }
 }
 
 #[cfg(test)]

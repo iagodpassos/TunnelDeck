@@ -1,9 +1,10 @@
-//! Starting the tunnel's program and reaching its management interface.
+//! Starting the tunnel's programs and reaching them.
 //!
-//! In production that is openvpn. Tests and the development mode use a
-//! simulation that speaks the same management protocol and plugs a made-up
-//! interface into a `FakeNet`, so that everything around it runs for real
-//! without root.
+//! In production those are openvpn (driven through its management interface)
+//! and openfortivpn (its standard input and output). Tests and the
+//! development mode use simulations that behave the same way and plug a
+//! made-up interface into a `FakeNet`, so that everything around them runs
+//! for real without root.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -16,20 +17,27 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, DuplexStream};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
+use tunneldeck_core::profile::Stack;
 use tunneldeck_core::system::Interface;
 use tunneldeck_sys::net::FakeNet;
 
-use crate::tools::Tool;
+use crate::tools::{Tool, Tools};
 
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
+pub type Input = Box<dyn AsyncWrite + Unpin + Send>;
+/// What the program prints, as it comes.
+pub type Output = mpsc::Receiver<Vec<u8>>;
+
 pub struct Spec<'a> {
     pub dir: &'a Path,
     pub config: &'a Path,
+    /// openvpn's management socket; for openfortivpn, the file its output
+    /// goes to, which only root reads.
     pub socket: &'a Path,
     pub log: &'a Path,
     pub log_owner: Option<u32>,
@@ -42,37 +50,86 @@ pub struct Launched {
     pub exited: oneshot::Receiver<String>,
 }
 
+/// openfortivpn, with its standard input to answer it and what it prints.
+pub struct Talking {
+    pub launched: Launched,
+    pub input: Input,
+    pub output: Output,
+}
+
 pub enum Launcher {
-    OpenVpn(Option<Tool>),
+    /// The programs trusted when the service was installed.
+    Real(Tools),
     Sim(Arc<Sim>),
 }
 
+pub fn program(stack: Stack) -> &'static str {
+    match stack {
+        Stack::OpenVpn => "openvpn",
+        Stack::Forti => "openfortivpn",
+        Stack::Ipsec => "charon",
+        Stack::Cisco => "openconnect",
+    }
+}
+
 impl Launcher {
-    /// Whether it can run at all: openvpn only once it is trusted, and only
-    /// while it is still what was trusted.
-    pub fn check(&self) -> Result<(), String> {
+    fn tool(&self, stack: Stack) -> Option<&Tool> {
+        match (self, stack) {
+            (Launcher::Real(tools), Stack::OpenVpn) => tools.openvpn.as_ref(),
+            (Launcher::Real(tools), Stack::Forti) => tools.openfortivpn.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether it can run the stack's program at all: only once it is
+    /// trusted, and only while it is still what was trusted.
+    pub fn check(&self, stack: Stack) -> Result<(), String> {
+        let name = program(stack);
         match self {
-            Launcher::OpenVpn(None) => {
-                Err("openvpn was not found when the service was installed: install it, then click Update… in TunnelDeck".into())
-            }
-            Launcher::OpenVpn(Some(tool)) => tool
-                .verify()
-                .map_err(|e| format!("{e}; if you updated it, click Update… in TunnelDeck to trust it again")),
             Launcher::Sim(_) => Ok(()),
+            Launcher::Real(_) => match self.tool(stack) {
+                None => Err(format!(
+                    "{name} was not found when the service was installed: install it, then click Update… in TunnelDeck"
+                )),
+                Some(tool) => tool
+                    .verify()
+                    .map_err(|e| format!("{e}; if you updated it, click Update… in TunnelDeck to trust it again")),
+            },
         }
     }
 
     pub fn launch(&self, spec: &Spec) -> io::Result<Launched> {
         match self {
-            Launcher::OpenVpn(Some(tool)) => spawn_openvpn(tool, spec),
-            Launcher::OpenVpn(None) => Err(io::Error::new(io::ErrorKind::NotFound, "openvpn is not trusted")),
+            Launcher::Real(_) => match self.tool(Stack::OpenVpn) {
+                Some(tool) => spawn_openvpn(tool, spec),
+                None => Err(io::Error::new(io::ErrorKind::NotFound, "openvpn is not trusted")),
+            },
             Launcher::Sim(sim) => Ok(sim.launch(spec.socket)),
+        }
+    }
+
+    pub fn launch_forti(&self, spec: &Spec) -> io::Result<Talking> {
+        match self {
+            Launcher::Real(_) => match self.tool(Stack::Forti) {
+                Some(tool) => spawn_forti(tool, spec),
+                None => Err(io::Error::new(io::ErrorKind::NotFound, "openfortivpn is not trusted")),
+            },
+            Launcher::Sim(sim) => Ok(sim.launch_forti()),
+        }
+    }
+
+    /// What an openfortivpn taken back after a restart prints from now on.
+    pub fn follow_forti(&self, output: &Path, log: &Path, log_owner: Option<u32>) -> io::Result<Output> {
+        match self {
+            Launcher::Real(_) => follow(output, true, Some(append_log(log, log_owner)?)),
+            // a simulation does not outlive the service
+            Launcher::Sim(_) => Ok(silent()),
         }
     }
 
     pub async fn connect(&self, socket: &Path) -> io::Result<Box<dyn Io>> {
         match self {
-            Launcher::OpenVpn(_) => Ok(Box::new(UnixStream::connect(socket).await?)),
+            Launcher::Real(_) => Ok(Box::new(UnixStream::connect(socket).await?)),
             Launcher::Sim(sim) => Ok(Box::new(sim.connect(socket).await?)),
         }
     }
@@ -80,30 +137,28 @@ impl Launcher {
     /// The process started then is still running.
     pub fn alive(&self, pid: u32, started: u64) -> bool {
         match self {
-            Launcher::OpenVpn(_) => tunneldeck_sys::process_started(pid) == Some(started),
+            Launcher::Real(_) => tunneldeck_sys::process_started(pid) == Some(started),
             Launcher::Sim(sim) => sim.lock().contains_key(&pid),
         }
     }
 
-    /// Asks it to stop.
+    /// Asks it to stop. The signal goes to its whole group, which it leads:
+    /// openfortivpn's pppd is in it.
     pub fn terminate(&self, pid: u32, started: u64) {
-        match self {
-            Launcher::OpenVpn(_) => {
-                if self.alive(pid, started) {
-                    // SAFETY: plain system call; the pid was just checked.
-                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-                }
-            }
-            Launcher::Sim(sim) => sim.kill(pid),
-        }
+        self.signal(pid, started, libc::SIGTERM);
     }
 
     pub fn kill(&self, pid: u32, started: u64) {
+        self.signal(pid, started, libc::SIGKILL);
+    }
+
+    fn signal(&self, pid: u32, started: u64, signal: libc::c_int) {
         match self {
-            Launcher::OpenVpn(_) => {
+            Launcher::Real(_) => {
                 if self.alive(pid, started) {
-                    // SAFETY: plain system call; the pid was just checked.
-                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+                    // SAFETY: plain system call. The pid was just checked, and
+                    // it leads its own group (`process_group(0)`).
+                    unsafe { libc::kill(-(pid as libc::pid_t), signal) };
                 }
             }
             Launcher::Sim(sim) => sim.kill(pid),
@@ -162,6 +217,14 @@ fn open_log(path: &Path, owner: Option<u32>) -> io::Result<fs::File> {
     Ok(file)
 }
 
+/// The same connection's log, after a restart of the service.
+fn append_log(path: &Path, owner: Option<u32>) -> io::Result<fs::File> {
+    let file =
+        fs::OpenOptions::new().append(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path)?;
+    restrict(&file, owner)?;
+    Ok(file)
+}
+
 fn restrict(file: &fs::File, owner: Option<u32>) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     file.set_permissions(fs::Permissions::from_mode(0o600))?;
@@ -171,41 +234,113 @@ fn restrict(file: &fs::File, owner: Option<u32>) -> io::Result<()> {
     }
 }
 
-fn spawn_openvpn(tool: &Tool, spec: &Spec) -> io::Result<Launched> {
-    let log = open_log(spec.log, spec.log_owner)?;
-    let mut child = tokio::process::Command::new(&tool.path)
-        .args(arguments(spec, tool.at_least(2, 7)))
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .current_dir(spec.dir)
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        // its own group: the tunnel outlives a restart of the service
-        .process_group(0)
-        .kill_on_drop(false)
-        .spawn()?;
-    let pid = child.id().ok_or_else(|| io::Error::other("openvpn ended at once"))?;
+/// Waits for a child, and says why it ended.
+fn reap(mut child: tokio::process::Child, name: &'static str) -> io::Result<Launched> {
+    let pid = child.id().ok_or_else(|| io::Error::other(format!("{name} ended at once")))?;
     // not reaped yet, so the pid is still this process
     let started = tunneldeck_sys::process_started(pid).unwrap_or(0);
     let (tx, exited) = oneshot::channel();
     tokio::spawn(async move {
         let why = match child.wait().await {
             Ok(status) => match status.code() {
-                Some(0) => "openvpn stopped".to_owned(),
-                Some(code) => format!("openvpn stopped with status {code}"),
-                None => "openvpn was killed".to_owned(),
+                Some(0) => format!("{name} stopped"),
+                Some(code) => format!("{name} stopped with status {code}"),
+                None => format!("{name} was killed"),
             },
-            Err(e) => format!("openvpn: {e}"),
+            Err(e) => format!("{name}: {e}"),
         };
         let _ = tx.send(why);
     });
     Ok(Launched { pid, started, exited })
 }
 
+fn command(tool: &Tool, dir: &Path) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(&tool.path);
+    cmd.env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .current_dir(dir)
+        // its own group: the tunnel outlives a restart of the service
+        .process_group(0)
+        .kill_on_drop(false);
+    cmd
+}
+
+fn spawn_openvpn(tool: &Tool, spec: &Spec) -> io::Result<Launched> {
+    let log = open_log(spec.log, spec.log_owner)?;
+    let child = command(tool, spec.dir)
+        .args(arguments(spec, tool.at_least(2, 7)))
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()?;
+    reap(child, "openvpn")
+}
+
+/// openfortivpn reads the password, and later a one-time code, on its
+/// standard input. What it prints goes to a file only root reads, which the
+/// service follows (it never reads what the user can write) and copies into
+/// the user's log; a file, not a pipe, so that it outlives the service.
+fn spawn_forti(tool: &Tool, spec: &Spec) -> io::Result<Talking> {
+    let log = open_log(spec.log, spec.log_owner)?;
+    let output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(spec.socket)?;
+    let mut cmd = command(tool, spec.dir);
+    // always a file of the service's: without `-c` it would read one the
+    // user can write
+    cmd.arg("-c").arg(spec.config).stdin(Stdio::piped()).stdout(output.try_clone()?).stderr(output);
+    let mut child = cmd.spawn()?;
+    let input = child.stdin.take().ok_or_else(|| io::Error::other("no standard input"))?;
+    let output = follow(spec.socket, false, Some(log))?;
+    Ok(Talking { launched: reap(child, "openfortivpn")?, input: Box::new(input), output })
+}
+
+/// Output that never comes, and never ends either: an ended output would
+/// mean the program is gone.
+pub fn silent() -> Output {
+    let (tx, rx) = mpsc::channel(1);
+    tokio::spawn(async move { tx.closed().await });
+    rx
+}
+
+/// Reads a file as it grows, copying it into `copy`, until the reader is
+/// dropped.
+fn follow(path: &Path, from_end: bool, copy: Option<fs::File>) -> io::Result<Output> {
+    let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+    let mut file = tokio::fs::File::from_std(file);
+    let mut copy = copy.map(tokio::fs::File::from_std);
+    let (tx, rx) = mpsc::channel(64);
+    tokio::spawn(async move {
+        if from_end && file.seek(io::SeekFrom::End(0)).await.is_err() {
+            return;
+        }
+        let mut buf = vec![0; 8192];
+        loop {
+            match file.read(&mut buf).await {
+                Ok(0) if tx.is_closed() => return,
+                Ok(0) => tokio::time::sleep(Duration::from_millis(150)).await,
+                Ok(n) => {
+                    if let Some(copy) = copy.as_mut() {
+                        let _ = copy.write_all(&buf[..n]).await;
+                        let _ = copy.flush().await;
+                    }
+                    if tx.send(buf[..n].to_vec()).await.is_err() {
+                        return;
+                    }
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    Ok(rx)
+}
+
 /// Waits for a process the service did not start (one taken back after a
 /// restart) to end.
-pub fn watch(mgr: Arc<crate::session::Manager>, pid: u32, started: u64) -> oneshot::Receiver<String> {
+pub fn watch(mgr: Arc<crate::session::Manager>, pid: u32, started: u64, name: &'static str) -> oneshot::Receiver<String> {
     let (tx, rx) = oneshot::channel();
     tokio::spawn(async move {
         while mgr.launcher().alive(pid, started) {
@@ -214,12 +349,12 @@ pub fn watch(mgr: Arc<crate::session::Manager>, pid: u32, started: u64) -> onesh
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        let _ = tx.send("openvpn stopped".to_owned());
+        let _ = tx.send(format!("{name} stopped"));
     });
     rx
 }
 
-/// Simulated openvpn processes.
+/// Simulated openvpn and openfortivpn processes.
 pub struct Sim {
     net: Arc<FakeNet>,
     next: AtomicU32,
@@ -227,8 +362,8 @@ pub struct Sim {
 }
 
 struct SimHandle {
-    socket: PathBuf,
-    clients: mpsc::Sender<DuplexStream>,
+    /// openvpn's management socket, and how to reach it.
+    management: Option<(PathBuf, mpsc::Sender<DuplexStream>)>,
     task: tokio::task::JoinHandle<()>,
     iface: String,
 }
@@ -242,12 +377,16 @@ impl Sim {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn launch(self: &Arc<Self>, socket: &Path) -> Launched {
+    /// A pid far above real ones, so that none is ever taken for one, and
+    /// the simulation's address.
+    fn next(&self) -> (u32, u32, std::net::Ipv4Addr) {
         let n = self.next.fetch_add(1, Ordering::Relaxed);
-        // far above real pids, so that none is ever taken for one
-        let pid = 4_000_000 + n;
+        (4_000_000 + n, n, std::net::Ipv4Addr::new(10, 99, (n % 250) as u8, 2))
+    }
+
+    fn launch(self: &Arc<Self>, socket: &Path) -> Launched {
+        let (pid, n, local) = self.next();
         let iface = format!("utun{}", 100 + n % 900);
-        let local = std::net::Ipv4Addr::new(10, 99, (n % 250) as u8, 2);
         let (clients, rx) = mpsc::channel(1);
         let (tx, exited) = oneshot::channel();
         let me = self.clone();
@@ -257,12 +396,33 @@ impl Sim {
             me.end(pid);
             let _ = tx.send(why);
         });
-        self.lock().insert(pid, SimHandle { socket: socket.to_owned(), clients, task, iface });
+        self.lock().insert(pid, SimHandle { management: Some((socket.to_owned(), clients)), task, iface });
         Launched { pid, started: 1, exited }
     }
 
+    fn launch_forti(self: &Arc<Self>) -> Talking {
+        let (pid, n, _) = self.next();
+        let iface = format!("ppp{}", n % 900);
+        let local = std::net::Ipv4Addr::new(10, 98, (n % 250) as u8, 2);
+        let (ours, theirs) = tokio::io::duplex(4096);
+        let (out, output) = mpsc::channel(64);
+        let (tx, exited) = oneshot::channel();
+        let me = self.clone();
+        let name = iface.clone();
+        let task = tokio::spawn(async move {
+            let why = simulate_forti(theirs, out, &me.net, &name, local).await;
+            me.end(pid);
+            let _ = tx.send(why);
+        });
+        self.lock().insert(pid, SimHandle { management: None, task, iface });
+        Talking { launched: Launched { pid, started: 1, exited }, input: Box::new(ours), output }
+    }
+
     async fn connect(&self, socket: &Path) -> io::Result<DuplexStream> {
-        let clients = self.lock().values().find(|h| h.socket == socket).map(|h| h.clients.clone());
+        let clients = self
+            .lock()
+            .values()
+            .find_map(|h| h.management.as_ref().filter(|(s, _)| s == socket).map(|(_, c)| c.clone()));
         let clients = clients.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         let (ours, theirs) = tokio::io::duplex(64 * 1024);
         clients.send(theirs).await.map_err(|_| io::Error::from(io::ErrorKind::ConnectionRefused))?;
@@ -361,6 +521,55 @@ async fn simulate(mut clients: mpsc::Receiver<DuplexStream>, net: &FakeNet, ifac
         }
     }
     "openvpn stopped".to_owned()
+}
+
+/// One simulated openfortivpn. The password "wrong" is refused; "code"
+/// makes it ask for a one-time code, which must be "123456".
+async fn simulate_forti(
+    input: DuplexStream,
+    out: mpsc::Sender<Vec<u8>>,
+    net: &FakeNet,
+    iface: &str,
+    local: std::net::Ipv4Addr,
+) -> String {
+    let say = |s: String| {
+        let out = out.clone();
+        async move { out.send(s.into_bytes()).await.is_ok() }
+    };
+    let refused = "ERROR:  Could not authenticate to gateway. Please check the password, client certificate, etc.\n";
+    let mut lines = BufReader::new(input).lines();
+    say("VPN account password: ".into()).await;
+    let Ok(Some(password)) = lines.next_line().await else { return "openfortivpn stopped with status 1".into() };
+    say("\nINFO:   Connected to gateway.\n".into()).await;
+    if password == "wrong" {
+        say(refused.into()).await;
+        return "openfortivpn stopped with status 1".into();
+    }
+    if password == "code" {
+        say("Two-factor authentication token: ".into()).await;
+        let Ok(Some(code)) = lines.next_line().await else { return "openfortivpn stopped with status 1".into() };
+        say("\n".into()).await;
+        if code != "123456" {
+            say(refused.into()).await;
+            return "openfortivpn stopped with status 1".into();
+        }
+    }
+    let gateway = std::net::Ipv4Addr::new(10, 98, local.octets()[2], 1);
+    say(format!(
+        "INFO:   Authenticated.\nINFO:   Remote gateway has allocated a VPN.\n\
+         INFO:   Registering route 10.98.0.0/255.255.0.0 via {gateway}\n\
+         INFO:   Got addresses: [{local}], ns [10.98.0.53, 0.0.0.0], ns_suffix [sim.example]\n\
+         INFO:   Negotiation complete.\n"
+    ))
+    .await;
+    {
+        let mut state = net.state();
+        state.interfaces.retain(|i| i.name != iface);
+        state.interfaces.push(Interface { name: iface.into(), ipv4: vec![local] });
+    }
+    say(format!("INFO:   Interface {iface} is UP.\nINFO:   Tunnel is up and running.\n")).await;
+    // until it is stopped, which ends this task
+    std::future::pending().await
 }
 
 #[cfg(test)]

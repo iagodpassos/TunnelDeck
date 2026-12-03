@@ -98,7 +98,7 @@ fn run() -> anyhow::Result<()> {
         Mode::StopAll if euid != 0 => bail!("--stop-all needs root"),
         Mode::StopAll => {
             return tokio::runtime::Runtime::new()?.block_on(async {
-                let mgr = Manager::new(Arc::new(System), Launcher::OpenVpn(None), Layout::service())?;
+                let mgr = Manager::new(Arc::new(System), Launcher::Real(Default::default()), Layout::service())?;
                 mgr.stop_all().await;
                 Ok(())
             });
@@ -120,7 +120,7 @@ fn run() -> anyhow::Result<()> {
             Manager::new(net.clone(), Launcher::Sim(Sim::new(net)), Layout::dev(&socket))?
         } else {
             let layout = Layout { log_owner: Some(policy.uid), ..Layout::service() };
-            Manager::new(Arc::new(System), Launcher::OpenVpn(policy.tools.openvpn.clone()), layout)?
+            Manager::new(Arc::new(System), Launcher::Real(policy.tools.clone()), layout)?
         };
         manager.recover().await;
         eprintln!("tunneldeckd {} listening on {}", env!("CARGO_PKG_VERSION"), socket.display());

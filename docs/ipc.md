@@ -12,8 +12,8 @@ bytes of JSON. The client sends requests and the service answers each one, in
 order, with the same `id`. The types are in `tunneldeck-core/src/ipc.rs`.
 
 ```json
-{"id": 1, "request": {"op": "hello", "protocol": 2, "client": "tunneldeck-client 0.1.0"}}
-{"id": 1, "response": {"result": "hello", "protocol": 2, "version": "0.1.0", "authorized": true}}
+{"id": 1, "request": {"op": "hello", "protocol": 3, "client": "tunneldeck-client 0.1.0"}}
+{"id": 1, "response": {"result": "hello", "protocol": 3, "version": "0.1.0", "authorized": true}}
 
 {"id": 2, "request": {"op": "status"}}
 {"id": 2, "response": {"result": "status", "version": "0.1.0", "pid": 123, "uptime_secs": 60, "dev": false}}
@@ -43,13 +43,27 @@ client's behalf, and checks everything again (see `docs/security.md`).
 {"id": 5, "response": {"result": "accepted"}}
 ```
 
+Protocol 3 adds FortiGate SSL (openfortivpn) and one-time codes. The client
+sends the gateway and the credentials; the service writes openfortivpn's
+whole configuration from them. When the gateway asks for a code, the session
+waits in `needs_code` until `until`, and `answer` gives it:
+
+```json
+{"id": 6, "request": {"op": "connect", "profile": "beta", "name": "Beta", "routing": {"routes": ["10.70.0.0/16"]},
+  "stack": {"kind": "forti", "gateway": {"host": "vpn.example.com", "port": 10443, "realm": "staff",
+            "trusted_certs": ["0123...cdef"]}, "username": "ana", "password": "..."}}}
+{"id": 7, "request": {"op": "answer", "profile": "beta", "code": "123456"}}
+{"id": 7, "response": {"result": "accepted"}}
+```
+
 - `routes` empty is discovery: the tunnel comes up and nothing is applied,
   so that `pushed` shows what the server offers.
 - `dns_servers` empty takes the ones the server pushes.
-- `state` is `starting`, `connecting` (with `step`, openvpn's name for it),
-  `connected`, `reconnecting` (with `reason`), `disconnecting` or `failed`
-  (with `reason`). A failed session stays listed until `disconnect` dismisses
-  it or a new `connect` replaces it.
+- `state` is `starting`, `connecting` (with `step`, openvpn's name for it,
+  or the closest one for other stacks), `connected`, `reconnecting` (with
+  `reason`), `needs_code` (with `until`, in seconds since the epoch),
+  `disconnecting` or `failed` (with `reason`). A failed session stays listed
+  until `disconnect` dismisses it or a new `connect` replaces it.
 - `warnings` are what could not be put in place (an exact network another
   interface has, no gateway to keep a local host on, a step the system
   refused); the rest still is.
@@ -60,8 +74,8 @@ client's behalf, and checks everything again (see `docs/security.md`).
 | `protocol_mismatch` | no `hello` yet, or one with another protocol version |
 | `bad_request` | the frame is malformed; it is sent with `id` 0 and the connection is closed |
 | `busy` | the profile is already connected or disconnecting, or 16 already are |
-| `not_found` | nothing to disconnect |
-| `refused` | the configuration or routing would not be safe or valid, or credentials are missing |
+| `not_found` | nothing to disconnect or answer |
+| `refused` | the configuration or routing would not be safe or valid, credentials are missing, or no code is awaited |
 | `unavailable` | the tunnel's program is not trusted, or changed since it was |
 
 Unknown requests and unknown fields are malformed. A connection must say

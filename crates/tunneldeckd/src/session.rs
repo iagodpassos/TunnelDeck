@@ -12,9 +12,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, WriteHalf};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{MissedTickBehavior, interval, sleep, timeout};
 use tunneldeck_core::apply::{self, Action, Routing, Warning};
+use tunneldeck_core::forti;
+use tunneldeck_core::forti::output::{self as fortiout, Offer, Prompt};
 use tunneldeck_core::ipc::{ErrorCode, StackRequest};
 use tunneldeck_core::openvpn::mgmt::{self, Line, Password, State, StateName};
 use tunneldeck_core::openvpn::{config, push};
@@ -26,7 +28,7 @@ use tunneldeck_sys::net::Net;
 use zeroize::Zeroizing;
 
 use crate::journal::{Entry, Journal};
-use crate::launch::{self, Io, Launcher, Spec};
+use crate::launch::{self, Input, Io, Launcher, Output, Spec, program};
 use crate::layout::{Layout, private_dir};
 
 const MAX_SESSIONS: usize = 16;
@@ -36,6 +38,8 @@ const RECONCILE: Duration = Duration::from_secs(3);
 const STARTUP: Duration = Duration::from_secs(10);
 /// For openvpn to stop once asked.
 const STOPPING: Duration = Duration::from_secs(10);
+/// For the user to type a one-time code.
+const CODE_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
@@ -73,6 +77,8 @@ struct Handle {
     generation: u64,
     info: watch::Receiver<SessionInfo>,
     stop: watch::Sender<bool>,
+    /// A one-time code the user typed.
+    answer: mpsc::Sender<Secret>,
     /// To let a session go as a crash would, in tests.
     #[cfg_attr(not(test), expect(dead_code))]
     task: tokio::task::AbortHandle,
@@ -117,14 +123,24 @@ impl Manager {
             return Err(ConnectError::Refused("the name is empty, too long or has control characters".into()));
         }
         routing.validate().map_err(|e| refused(&e))?;
-        let StackRequest::OpenVpn { config: text, username, password } = stack;
-        let sanitized = config::sanitize(text.expose()).map_err(|e| refused(&e))?;
-        drop(text);
-        let config = Zeroizing::new(sanitized.text);
-        if sanitized.needs_auth && (username.is_none() || password.is_none()) {
-            return Err(ConnectError::Refused("the server asks for a username and password, and none came".into()));
-        }
-        self.launcher.check().map_err(ConnectError::Unavailable)?;
+        let (prepared, kind, dropped, username, password) = match stack {
+            StackRequest::OpenVpn { config: text, username, password } => {
+                let sanitized = config::sanitize(text.expose()).map_err(|e| refused(&e))?;
+                drop(text);
+                if sanitized.needs_auth && (username.is_none() || password.is_none()) {
+                    return Err(ConnectError::Refused(
+                        "the server asks for a username and password, and none came".into(),
+                    ));
+                }
+                (Prepared::OpenVpn(Zeroizing::new(sanitized.text)), Stack::OpenVpn, sanitized.dropped, username, password)
+            }
+            StackRequest::Forti { gateway, username, password } => {
+                let text = gateway.render(username.expose()).map_err(|e| refused(&e))?;
+                forti::config::password(password.expose()).map_err(|e| refused(&e))?;
+                (Prepared::Forti(Zeroizing::new(text)), Stack::Forti, Vec::new(), Some(username), Some(password))
+            }
+        };
+        self.launcher.check(kind).map_err(ConnectError::Unavailable)?;
 
         let mut sessions = self.lock();
         if let Some(h) = sessions.get(&id)
@@ -136,29 +152,48 @@ impl Manager {
         if live >= MAX_SESSIONS {
             return Err(ConnectError::Busy(format!("at most {MAX_SESSIONS} connections at once")));
         }
-        let mut info = SessionInfo::new(&id, &name, Stack::OpenVpn);
+        let mut info = SessionInfo::new(&id, &name, kind);
         info.discovery = routing.is_discovery();
-        info.dropped = sanitized.dropped;
+        info.dropped = dropped;
         let (info_tx, info_rx) = watch::channel(info);
         let (stop_tx, stop_rx) = watch::channel(false);
+        let (answer_tx, answer_rx) = mpsc::channel(1);
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+        let socket = match kind {
+            Stack::Forti => self.layout.session_dir(&id).join("output"),
+            _ => self.layout.socket(&id),
+        };
         let entry = Entry {
-            socket: self.layout.socket(&id),
+            socket,
             id: id.clone(),
             name,
-            stack: Stack::OpenVpn,
+            stack: kind,
             pid: None,
             started: None,
             routing,
             applied: Default::default(),
             pushed: None,
         };
-        let session = Session::new(self.clone(), generation, entry, info_tx, stop_rx, username, password);
+        let ends = Ends { info: info_tx, stop: stop_rx, answers: answer_rx };
+        let session = Session::new(self.clone(), generation, entry, ends, username, password);
         // the lock is held until the handle is in: the task cannot remove
         // itself before
-        let task = tokio::spawn(session.run(Start::Fresh(config))).abort_handle();
-        sessions.insert(id, Handle { generation, info: info_rx, stop: stop_tx, task });
+        let task = tokio::spawn(session.run(Start::Fresh(prepared))).abort_handle();
+        sessions.insert(id, Handle { generation, info: info_rx, stop: stop_tx, answer: answer_tx, task });
         Ok(())
+    }
+
+    /// The one-time code a session asked for.
+    pub fn answer(&self, id: &str, code: Secret) -> Result<(), ConnectError> {
+        validate::otp(code.expose()).map_err(|e| ConnectError::Refused(e.to_string()))?;
+        let sessions = self.lock();
+        let Some(handle) = sessions.get(id) else {
+            return Err(ConnectError::NotFound(format!("{id} is not connected")));
+        };
+        if !matches!(handle.info.borrow().state, SessionState::NeedsCode { .. }) {
+            return Err(ConnectError::Refused(format!("{id} is not waiting for a code")));
+        }
+        handle.answer.try_send(code).map_err(|_| ConnectError::Busy("a code is already on its way".into()))
     }
 
     pub fn disconnect(&self, id: &str) -> Result<(), ConnectError> {
@@ -180,19 +215,21 @@ impl Manager {
     pub async fn recover(self: &Arc<Self>) {
         for entry in self.journal.load_all() {
             let alive = matches!((entry.pid, entry.started), (Some(p), Some(s)) if self.launcher.alive(p, s));
-            if alive && entry.stack == Stack::OpenVpn {
+            if alive && matches!(entry.stack, Stack::OpenVpn | Stack::Forti) {
                 eprintln!("{}: taking the running tunnel back", entry.id);
                 let mut info = SessionInfo::new(&entry.id, &entry.name, entry.stack);
                 info.discovery = entry.routing.is_discovery();
                 info.pushed = entry.pushed.clone();
                 let (info_tx, info_rx) = watch::channel(info);
                 let (stop_tx, stop_rx) = watch::channel(false);
+                let (answer_tx, answer_rx) = mpsc::channel(1);
                 let generation = self.generation.fetch_add(1, Ordering::Relaxed);
                 let id = entry.id.clone();
-                let session = Session::new(self.clone(), generation, entry, info_tx, stop_rx, None, None);
+                let ends = Ends { info: info_tx, stop: stop_rx, answers: answer_rx };
+                let session = Session::new(self.clone(), generation, entry, ends, None, None);
                 let mut sessions = self.lock();
                 let task = tokio::spawn(session.run(Start::Adopt)).abort_handle();
-                sessions.insert(id, Handle { generation, info: info_rx, stop: stop_tx, task });
+                sessions.insert(id, Handle { generation, info: info_rx, stop: stop_tx, answer: answer_tx, task });
             } else {
                 eprintln!("{}: undoing what an ended tunnel left behind", entry.id);
                 let mut session = Session::detached(self.clone(), entry);
@@ -239,9 +276,46 @@ impl Manager {
     }
 }
 
+/// A configuration the service wrote, ready for the program to read.
+enum Prepared {
+    OpenVpn(Zeroizing<String>),
+    Forti(Zeroizing<String>),
+}
+
 enum Start {
-    Fresh(Zeroizing<String>),
+    Fresh(Prepared),
     Adopt,
+}
+
+/// How the service talks to the program.
+enum Running {
+    /// Through its management socket, reached once it is open.
+    OpenVpn,
+    /// Its standard input (none after a restart of the service) and what it
+    /// prints.
+    Forti { input: Option<Input>, output: Output },
+}
+
+/// The session's side of what ties it to its handle.
+struct Ends {
+    info: watch::Sender<SessionInfo>,
+    stop: watch::Receiver<bool>,
+    answers: mpsc::Receiver<Secret>,
+}
+
+/// What openfortivpn printed so far that still matters.
+#[derive(Default)]
+struct Forti {
+    /// The line it is printing, or a prompt.
+    partial: Vec<u8>,
+    offer: Offer,
+    local: Option<Ipv4Addr>,
+    /// Since when its configuration was read.
+    started: bool,
+    /// Until when a code is awaited.
+    code_until: Option<u64>,
+    untrusted: bool,
+    last_error: Option<String>,
 }
 
 /// How the conversation with the tunnel's program ended.
@@ -259,6 +333,7 @@ struct Session {
     entry: Entry,
     info: watch::Sender<SessionInfo>,
     stop: watch::Receiver<bool>,
+    answers: mpsc::Receiver<Secret>,
     username: Option<Secret>,
     password: Option<Secret>,
     /// What went wrong, in the words the user will see.
@@ -276,8 +351,7 @@ impl Session {
         mgr: Arc<Manager>,
         generation: u64,
         entry: Entry,
-        info: watch::Sender<SessionInfo>,
-        stop: watch::Receiver<bool>,
+        Ends { info, stop, answers }: Ends,
         username: Option<Secret>,
         password: Option<Secret>,
     ) -> Self {
@@ -287,6 +361,7 @@ impl Session {
             entry,
             info,
             stop,
+            answers,
             username,
             password,
             failure: None,
@@ -302,7 +377,8 @@ impl Session {
         let info = SessionInfo::new(&entry.id, &entry.name, entry.stack);
         let (info, _) = watch::channel(info);
         let (_, stop) = watch::channel(false);
-        let mut session = Self::new(mgr, u64::MAX, entry, info, stop, None, None);
+        let (_, answers) = mpsc::channel(1);
+        let mut session = Self::new(mgr, u64::MAX, entry, Ends { info, stop, answers }, None, None);
         session.stopping = true;
         session
     }
@@ -323,26 +399,35 @@ impl Session {
 
     async fn run(mut self, start: Start) {
         self.adopted = matches!(start, Start::Adopt);
-        let exited = match self.begin(start).await {
-            Ok(exited) => exited,
+        let (exited, running) = match self.begin(start).await {
+            Ok(begun) => begun,
             Err(e) => {
                 self.fail(e);
                 self.finish().await;
                 return;
             }
         };
-        self.drive(exited).await;
+        self.drive(exited, running).await;
     }
 
-    /// Up to a running program; returns what tells when it ends.
-    async fn begin(&mut self, start: Start) -> Result<oneshot::Receiver<String>, String> {
+    fn program(&self) -> &'static str {
+        program(self.entry.stack)
+    }
+
+    /// Up to a running program; returns what tells when it ends, and how to
+    /// talk to it.
+    async fn begin(&mut self, start: Start) -> Result<(oneshot::Receiver<String>, Running), String> {
         let id = self.entry.id.clone();
         match start {
-            Start::Fresh(config) => {
+            Start::Fresh(prepared) => {
                 let dir = self.mgr.layout.session_dir(&id);
                 let _ = fs::remove_dir_all(&dir);
                 private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                let path = dir.join("config.ovpn");
+                let (name, config) = match &prepared {
+                    Prepared::OpenVpn(c) => ("config.ovpn", c),
+                    Prepared::Forti(c) => ("config", c),
+                };
+                let path = dir.join(name);
                 write_private(&path, config.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
                 let _ = fs::remove_file(&self.entry.socket);
                 // the journal knows of it before anything exists
@@ -355,21 +440,41 @@ impl Session {
                     log: &log,
                     log_owner: self.mgr.layout.log_owner,
                 };
-                let launched = self.mgr.launcher.launch(&spec).map_err(|e| format!("cannot start openvpn: {e}"))?;
+                let cannot = |e: io::Error| format!("cannot start {}: {e}", self.program());
+                let (launched, running) = match prepared {
+                    Prepared::OpenVpn(_) => (self.mgr.launcher.launch(&spec).map_err(cannot)?, Running::OpenVpn),
+                    Prepared::Forti(_) => {
+                        let t = self.mgr.launcher.launch_forti(&spec).map_err(cannot)?;
+                        (t.launched, Running::Forti { input: Some(t.input), output: t.output })
+                    }
+                };
                 self.entry.pid = Some(launched.pid);
                 self.entry.started = Some(launched.started);
                 self.info.send_modify(|i| i.pid = Some(launched.pid));
                 if let Err(e) = self.save() {
                     eprintln!("{id}: journal: {e}");
                 }
-                Ok(launched.exited)
+                Ok((launched.exited, running))
             }
             Start::Adopt => {
                 let (Some(pid), Some(started)) = (self.entry.pid, self.entry.started) else {
                     return Err("nothing to take back".into());
                 };
                 self.info.send_modify(|i| i.pid = Some(pid));
-                Ok(launch::watch(self.mgr.clone(), pid, started))
+                let running = match self.entry.stack {
+                    Stack::Forti => {
+                        let layout = &self.mgr.layout;
+                        let output = self
+                            .mgr
+                            .launcher
+                            .follow_forti(&self.entry.socket, &layout.log(&id), layout.log_owner)
+                            // the tunnel matters more than its log
+                            .unwrap_or_else(|_| launch::silent());
+                        Running::Forti { input: None, output }
+                    }
+                    _ => Running::OpenVpn,
+                };
+                Ok((launch::watch(self.mgr.clone(), pid, started, self.program()), running))
             }
         }
     }
@@ -392,14 +497,17 @@ impl Session {
         }
     }
 
-    async fn drive(mut self, mut exited: oneshot::Receiver<String>) {
-        let end = match self.reach(&mut exited).await {
-            Ok(io) => self.converse(io, &mut exited).await,
-            Err(End::Stop) => {
-                self.stop_program(None, &mut exited).await;
-                End::Stop
-            }
-            Err(end) => end,
+    async fn drive(mut self, mut exited: oneshot::Receiver<String>, running: Running) {
+        let end = match running {
+            Running::OpenVpn => match self.reach(&mut exited).await {
+                Ok(io) => self.converse(io, &mut exited).await,
+                Err(End::Stop) => {
+                    self.stop_program(None, &mut exited).await;
+                    End::Stop
+                }
+                Err(end) => end,
+            },
+            Running::Forti { input, output } => self.converse_forti(input, output, &mut exited).await,
         };
         if let End::Exited(why) = end
             && !self.stopping
@@ -463,19 +571,198 @@ impl Session {
         }
     }
 
-    /// Ends the program, when it is still there.
+    /// openfortivpn: the password on its input from the start, a code when
+    /// it asks for one, and what it prints, until the session ends. After a
+    /// restart of the service what it printed went with the old one: the
+    /// journal tells how far it got.
+    async fn converse_forti(
+        &mut self,
+        mut input: Option<Input>,
+        mut output: Output,
+        exited: &mut oneshot::Receiver<String>,
+    ) -> End {
+        let mut st = Forti::default();
+        if self.adopted {
+            let ok = match self.entry.applied.iface.clone() {
+                Some(iface) => {
+                    self.device = Some(iface);
+                    self.on_connected(None).await
+                }
+                None => {
+                    self.fail("the service restarted while it was connecting: connect again");
+                    false
+                }
+            };
+            if !ok {
+                return self.end_forti(End::Stop, &mut output, &mut st, exited).await;
+            }
+        } else {
+            self.set_state(SessionState::Connecting { step: "AUTH".into() });
+            let line = self.password.as_ref().map(|p| Zeroizing::new(format!("{}\n", p.expose())));
+            let sent = match (input.as_mut(), line) {
+                (Some(w), Some(line)) => send(w, line.as_bytes()).await,
+                _ => false,
+            };
+            if !sent {
+                self.fail("could not give openfortivpn the password");
+                return self.end_forti(End::Stop, &mut output, &mut st, exited).await;
+            }
+        }
+        let mut tick = interval(RECONCILE);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let end = loop {
+            tokio::select! {
+                chunk = output.recv() => match chunk {
+                    Some(bytes) => {
+                        if !self.on_forti_output(&bytes, &mut st).await {
+                            break End::Stop;
+                        }
+                    }
+                    None => break End::Lost,
+                },
+                Some(code) = self.answers.recv(), if st.code_until.is_some() => {
+                    st.code_until = None;
+                    let line = Zeroizing::new(format!("{}\n", code.expose()));
+                    let sent = match input.as_mut() {
+                        Some(w) => send(w, line.as_bytes()).await,
+                        None => false,
+                    };
+                    if !sent {
+                        self.fail("could not give openfortivpn the code");
+                        break End::Stop;
+                    }
+                    self.set_state(SessionState::Connecting { step: "AUTH".into() });
+                }
+                why = &mut *exited => break End::Exited(why.unwrap_or_else(|_| "openfortivpn ended".into())),
+                _ = self.stop.changed() => break End::Stop,
+                _ = tick.tick() => {
+                    if st.code_until.is_some_and(|until| tunneldeck_core::session::now() > until) {
+                        self.fail("no code came in time");
+                        break End::Stop;
+                    }
+                    if self.connected && !self.entry.routing.is_discovery() {
+                        self.reconcile().await;
+                    }
+                }
+            }
+        };
+        self.end_forti(end, &mut output, &mut st, exited).await
+    }
+
+    async fn end_forti(&mut self, end: End, output: &mut Output, st: &mut Forti, exited: &mut oneshot::Receiver<String>) -> End {
+        match end {
+            End::Stop => {
+                self.stop_program(None, exited).await;
+                End::Stop
+            }
+            End::Lost => match timeout(Duration::from_secs(5), &mut *exited).await {
+                Ok(why) => End::Exited(why.unwrap_or_else(|_| "openfortivpn ended".into())),
+                Err(_) => {
+                    self.fail("lost track of what openfortivpn prints");
+                    self.stop_program(None, exited).await;
+                    End::Stop
+                }
+            },
+            // what it printed last may still be on its way, the reason among it
+            End::Exited(why) => {
+                while let Ok(Some(bytes)) = timeout(Duration::from_millis(500), output.recv()).await {
+                    self.on_forti_output(&bytes, st).await;
+                }
+                if !self.stopping
+                    && let Some(e) = st.last_error.take()
+                {
+                    self.fail(format!("openfortivpn: {e}"));
+                }
+                End::Exited(why)
+            }
+        }
+    }
+
+    /// `false` to stop.
+    async fn on_forti_output(&mut self, bytes: &[u8], st: &mut Forti) -> bool {
+        if !st.started {
+            // it prints once it has read its configuration
+            st.started = true;
+            let _ = fs::remove_file(self.mgr.layout.session_dir(&self.entry.id).join("config"));
+        }
+        st.partial.extend_from_slice(bytes);
+        while let Some(i) = st.partial.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = st.partial.drain(..=i).collect();
+            if !self.on_forti_line(&String::from_utf8_lossy(&line), st).await {
+                return false;
+            }
+        }
+        match fortiout::prompt(&String::from_utf8_lossy(&st.partial)) {
+            Some(Prompt::Code) => {
+                st.partial.clear();
+                let until = tunneldeck_core::session::now() + CODE_WAIT.as_secs();
+                st.code_until = Some(until);
+                self.set_state(SessionState::NeedsCode { until });
+            }
+            // written before it was asked
+            Some(Prompt::Password) => st.partial.clear(),
+            // a line with no end would grow for ever
+            None if st.partial.len() > 64 * 1024 => st.partial.clear(),
+            None => {}
+        }
+        true
+    }
+
+    /// `false` to stop.
+    async fn on_forti_line(&mut self, line: &str, st: &mut Forti) -> bool {
+        let parsed = fortiout::parse(line);
+        if st.offer.take(&parsed)
+            && let Some(pushed) = st.offer.pushed()
+        {
+            self.entry.pushed = Some(pushed.clone());
+            self.info.send_modify(|i| i.pushed = Some(pushed));
+        }
+        match parsed {
+            fortiout::Line::Authenticated => self.set_state(SessionState::Connecting { step: "GET_CONFIG".into() }),
+            fortiout::Line::Addresses { local, .. } => {
+                st.local = local;
+                self.set_state(SessionState::Connecting { step: "ASSIGN_IP".into() });
+            }
+            fortiout::Line::InterfaceUp(name) => self.device = Some(name),
+            fortiout::Line::Up => return self.on_connected(st.local).await,
+            fortiout::Line::Refused => self.fail("the gateway refused the username, password or code"),
+            fortiout::Line::Untrusted => {
+                st.untrusted = true;
+                self.fail("the gateway's certificate is not trusted");
+            }
+            fortiout::Line::Digest(d) if st.untrusted => {
+                self.failure = Some(format!(
+                    "the gateway's certificate is not trusted: if this is the right gateway, put {d} in the item's trusted_cert field"
+                ));
+            }
+            fortiout::Line::Error(text) => {
+                eprintln!("{}: openfortivpn: {text}", self.entry.id);
+                st.last_error = Some(text);
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Ends the program, when it is still there: through openvpn's
+    /// management socket when there is one, or else by a signal.
     async fn stop_program(&mut self, write: Option<&mut WriteHalf<Box<dyn Io>>>, exited: &mut oneshot::Receiver<String>) {
         self.stopping = true;
         self.set_state(SessionState::Disconnecting);
         // the routes first, while the tunnel still carries the DNS
         self.teardown().await;
-        if let Some(write) = write {
-            let _ = write.write_all(b"signal SIGTERM\n").await;
+        let process = self.entry.pid.zip(self.entry.started);
+        match (write, process) {
+            (Some(write), _) => {
+                let _ = write.write_all(b"signal SIGTERM\n").await;
+            }
+            (None, Some((pid, started))) => self.mgr.launcher.terminate(pid, started),
+            (None, None) => {}
         }
         if timeout(STOPPING, &mut *exited).await.is_err()
             && let (Some(pid), Some(started)) = (self.entry.pid, self.entry.started)
         {
-            eprintln!("{}: openvpn did not stop, killing it", self.entry.id);
+            eprintln!("{}: {} did not stop, killing it", self.entry.id, self.program());
             self.mgr.launcher.kill(pid, started);
             let _ = timeout(Duration::from_secs(3), &mut *exited).await;
         }
@@ -503,7 +790,7 @@ impl Session {
         if self.stopping && self.failure.is_none() {
             self.mgr.forget(&id, self.generation);
         } else {
-            let reason = self.failure.clone().unwrap_or_else(|| "openvpn stopped".into());
+            let reason = self.failure.clone().unwrap_or_else(|| format!("{} stopped", self.program()));
             eprintln!("{id}: {reason}");
             self.publish();
             self.set_state(SessionState::Failed { reason });
@@ -605,7 +892,8 @@ impl Session {
         let net = self.mgr.net.clone();
         let interfaces = blocking(move || net.interfaces()).await.unwrap_or_default();
         let by_address = local.and_then(|ip| interfaces.iter().find(|i| i.ipv4.contains(&ip)).map(|i| i.name.clone()));
-        let Some(iface) = by_address.or_else(|| self.device.clone()) else {
+        let device = self.device.clone().filter(|d| interfaces.iter().any(|i| &i.name == d));
+        let Some(iface) = by_address.or(device) else {
             self.fail("connected, but the tunnel's interface could not be found");
             return false;
         };
@@ -959,6 +1247,99 @@ pub mod tests {
         };
         assert!(f.mgr.connect("acme".into(), "Acme".into(), routing(), no_password).is_err());
         assert!(f.mgr.connect("Bad Id".into(), "Acme".into(), routing(), request("pw")).is_err());
+        // nothing that would leave its line in openfortivpn's file
+        let StackRequest::Forti { gateway, password, .. } = forti_request("pw") else { unreachable!() };
+        let bad_user = StackRequest::Forti { gateway, username: Secret::new("ana\npppd = /tmp/sh"), password };
+        assert!(matches!(f.mgr.connect("acme".into(), "Acme".into(), routing(), bad_user), Err(ConnectError::Refused(_))));
+        assert!(f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("a\nb")).is_err());
         assert!(f.mgr.sessions().is_empty());
+    }
+
+    pub fn forti_request(password: &str) -> StackRequest {
+        StackRequest::Forti {
+            gateway: forti::config::Gateway {
+                host: "vpn.example.com".into(),
+                port: 10443,
+                realm: None,
+                trusted_certs: Vec::new(),
+            },
+            username: Secret::new("ana"),
+            password: Secret::new(password),
+        }
+    }
+
+    #[tokio::test]
+    async fn connects_a_fortigate_and_undoes_it() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("pw")).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert_eq!(s.stack, Stack::Forti);
+        let iface = s.iface.clone().unwrap();
+        assert!(iface.starts_with("ppp"), "{iface}");
+        // the gateway's DNS server, through the tunnel
+        assert_eq!(s.routes, ["10.50.0.0/16".parse().unwrap(), "10.98.0.53/32".parse().unwrap()]);
+        assert_eq!(f.net.state().dns["tunneldeck-acme"].servers, [Ipv4Addr::new(10, 98, 0, 53)]);
+        let pushed = s.pushed.unwrap();
+        assert_eq!(pushed.routes, ["10.98.0.0/16".parse().unwrap()]);
+        assert_eq!(pushed.domains, ["sim.example"]);
+        assert!(!pushed.redirect_gateway);
+        // its configuration is gone once read
+        assert!(!f.mgr.layout.session_dir("acme").join("config").exists());
+
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+        assert!(f.net.state().dns.is_empty());
+        assert!(!f.net.state().table.routes.iter().any(|r| r.iface == iface));
+        assert!(f.mgr.journal.load_all().is_empty());
+    }
+
+    #[tokio::test]
+    async fn asks_for_a_code() {
+        let f = fixture();
+        assert!(f.mgr.answer("acme", Secret::new("123456")).is_err());
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("code")).unwrap();
+        let s = until(&f.mgr, "acme", |s| matches!(state(s), Some(SessionState::NeedsCode { .. }))).await.unwrap();
+        let SessionState::NeedsCode { until: deadline } = s.state else { unreachable!() };
+        assert!(deadline > tunneldeck_core::session::now() + 100);
+        // only a code
+        assert!(matches!(f.mgr.answer("acme", Secret::new("12 34")), Err(ConnectError::Refused(_))));
+        f.mgr.answer("acme", Secret::new("123456")).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        assert!(f.mgr.answer("acme", Secret::new("123456")).is_err());
+
+        f.mgr.connect("beta".into(), "Beta".into(), Routing::default(), forti_request("code")).unwrap();
+        until(&f.mgr, "beta", |s| matches!(state(s), Some(SessionState::NeedsCode { .. }))).await;
+        f.mgr.answer("beta", Secret::new("654321")).unwrap();
+        let s = until(&f.mgr, "beta", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
+        assert_eq!(s.state, SessionState::Failed { reason: "the gateway refused the username, password or code".into() });
+    }
+
+    #[tokio::test]
+    async fn a_refused_fortigate_password_fails_once() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("wrong")).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
+        assert_eq!(s.state, SessionState::Failed { reason: "the gateway refused the username, password or code".into() });
+        assert!(f.net.state().done.is_empty());
+        assert!(f.mgr.journal.load_all().is_empty());
+    }
+
+    #[tokio::test]
+    async fn takes_a_running_fortigate_back() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("pw")).unwrap();
+        let before = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        f.mgr.abandon_all();
+        let Launcher::Sim(sim) = &f.mgr.launcher else { unreachable!() };
+        let again = Manager::new(f.net.clone(), Launcher::Sim(sim.clone()), f.mgr.layout.clone()).unwrap();
+        again.recover().await;
+        let s = until(&again, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert_eq!((s.iface, s.routes.len(), s.pid), (before.iface, 2, before.pid));
+        let dest = "10.50.0.0/16".parse().unwrap();
+        assert_eq!(f.net.state().table.routes.iter().filter(|r| r.dest == dest).count(), 1);
+        again.disconnect("acme").unwrap();
+        until(&again, "acme", |s| s.is_none()).await;
+        assert!(f.net.state().dns.is_empty());
+        assert!(again.journal.load_all().is_empty());
     }
 }

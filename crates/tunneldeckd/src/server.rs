@@ -165,6 +165,10 @@ fn respond(request: Request, authorized: bool, greeted: &mut bool, shared: &Shar
             Err(e) => refuse(e.code(), &e.to_string()),
         },
         Request::Sessions {} => Response::Sessions { sessions: shared.manager.sessions() },
+        Request::Answer { profile, code } => match shared.manager.answer(&profile, code) {
+            Ok(()) => Response::Accepted {},
+            Err(e) => refuse(e.code(), &e.to_string()),
+        },
     }
 }
 

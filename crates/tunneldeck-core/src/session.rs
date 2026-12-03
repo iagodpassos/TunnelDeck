@@ -54,6 +54,11 @@ pub enum SessionState {
     Reconnecting {
         reason: String,
     },
+    /// Waiting for the one-time code the gateway asked for, until `until`
+    /// (seconds since the epoch); then it fails.
+    NeedsCode {
+        until: u64,
+    },
     Disconnecting,
     /// Over; it stays listed so that the user sees why.
     Failed {

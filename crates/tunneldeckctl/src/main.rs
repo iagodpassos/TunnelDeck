@@ -145,6 +145,10 @@ fn describe(s: &SessionInfo) -> String {
         SessionState::Connected if s.discovery => "connected, discovery (nothing applied)".to_owned(),
         SessionState::Connected => format!("connected, {} route(s)", s.routes.len()),
         SessionState::Reconnecting { reason } => format!("reconnecting ({reason})"),
+        SessionState::NeedsCode { until } => {
+            let left = until.saturating_sub(tunneldeck_core::session::now());
+            format!("waiting for the one-time code ({left} s left)")
+        }
         SessionState::Disconnecting => "disconnecting".to_owned(),
         SessionState::Failed { reason } => format!("failed: {reason}"),
     };

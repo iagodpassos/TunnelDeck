@@ -75,7 +75,7 @@ pub fn parse(body: &str) -> Pushed {
     out
 }
 
-fn push_addr(list: &mut Vec<Ipv4Addr>, s: &str) {
+pub(crate) fn push_addr(list: &mut Vec<Ipv4Addr>, s: &str) {
     if let Ok(addr) = s.parse()
         && !list.contains(&addr)
     {
@@ -83,7 +83,7 @@ fn push_addr(list: &mut Vec<Ipv4Addr>, s: &str) {
     }
 }
 
-fn push_domain(list: &mut Vec<String>, s: &str) {
+pub(crate) fn push_domain(list: &mut Vec<String>, s: &str) {
     let d = s.trim_end_matches('.').to_ascii_lowercase();
     if validate::domain(&d).is_ok() && !list.contains(&d) {
         list.push(d);

@@ -10,11 +10,13 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::apply::Routing;
+use crate::forti::config::Gateway;
 use crate::secret::Secret;
 use crate::session::SessionInfo;
 
 /// 2: connections (`connect`, `disconnect`, `sessions`).
-pub const PROTOCOL_VERSION: u32 = 2;
+/// 3: FortiGate SSL, and one-time codes (`answer`).
+pub const PROTOCOL_VERSION: u32 = 3;
 pub const MAX_FRAME: usize = 1 << 20;
 
 /// Where the installed service listens. Its directory belongs to root.
@@ -44,6 +46,11 @@ pub enum Request {
         profile: String,
     },
     Sessions {},
+    /// The one-time code a connection in `needs_code` waits for.
+    Answer {
+        profile: String,
+        code: Secret,
+    },
 }
 
 /// What a stack needs to connect, from the client: the service reads no
@@ -59,6 +66,12 @@ pub enum StackRequest {
         username: Option<Secret>,
         #[serde(default)]
         password: Option<Secret>,
+    },
+    /// openfortivpn: the service writes its configuration from these.
+    Forti {
+        gateway: Gateway,
+        username: Secret,
+        password: Secret,
     },
 }
 
@@ -212,6 +225,28 @@ mod tests {
         let bad = br#"{"id":2,"request":{"op":"connect","profile":"a","name":"A","routing":{},
             "stack":{"kind":"openvpn","config":"","script":"x"}}}"#;
         assert!(decode::<RequestFrame>(bad).is_err());
+    }
+
+    #[test]
+    fn forti_wire_format() {
+        let req: RequestFrame = decode(
+            br#"{"id":3,"request":{"op":"connect","profile":"acme","name":"Acme","routing":{"routes":[]},
+                "stack":{"kind":"forti","gateway":{"host":"vpn.example.com","port":443},
+                "username":"ana","password":"pw"}}}"#,
+        )
+        .unwrap();
+        let Request::Connect { stack: StackRequest::Forti { gateway, password, .. }, .. } = &req.request else {
+            panic!("{req:?}")
+        };
+        assert_eq!((gateway.host.as_str(), gateway.port), ("vpn.example.com", 443));
+        assert_eq!(password.expose(), "pw");
+        let answer: RequestFrame =
+            decode(br#"{"id":4,"request":{"op":"answer","profile":"acme","code":"123456"}}"#).unwrap();
+        assert!(!format!("{answer:?}").contains("123456"));
+        // nothing the service would put in openfortivpn's file unchecked
+        let extra = br#"{"id":3,"request":{"op":"connect","profile":"a","name":"A","routing":{"routes":[]},
+            "stack":{"kind":"forti","gateway":{"host":"h","port":1,"pppd":"/tmp/sh"},"username":"u","password":"p"}}}"#;
+        assert!(decode::<RequestFrame>(extra).is_err());
     }
 
     #[test]

@@ -65,7 +65,7 @@ Homebrew's files belong to the user. A program of that user could replace
 When the service is installed, it records the SHA-256 of `openvpn` and of
 every library it loads from outside the system (read from its load commands,
 following `@rpath` and `@loader_path`), and before each start it checks them
-all again and refuses to run anything that changed. Updating openvpn through
+all again and refuses to run anything that changed (openfortivpn alike). Updating openvpn through
 Homebrew therefore needs the service reinstalled ("Update…" in the app),
 with an administrator's password. Between checking a file and running it
 there is still a window; root-owned copies, *planned* for some of the
@@ -91,6 +91,21 @@ What the service runs openvpn with is not left to the client either:
   change in a journal only root can read, and undone on disconnection, when
   openvpn ends, or, after a crash, when the service starts again. Tunnels
   still running then are taken back, not torn down.
+
+openfortivpn gets the same treatment, with differences of its own:
+
+- Its configuration is written whole by the service from checked fields
+  (host, port, username, realm, certificate digests), with routes, DNS and
+  pppd's peer DNS turned off. It is always named with `-c`: without it,
+  openfortivpn reads a file in the Homebrew prefix that the user can write,
+  whose `pppd` and `pppd-plugin` keys run programs as root.
+- The password, and a one-time code when the gateway asks for one, go on its
+  standard input, never in a file or on the command line.
+- What it prints goes to a file only root reads, which the service follows
+  and copies into the user's log: the service never parses a file the user
+  can write. A file, not a pipe, so that the tunnel outlives a restart of the
+  service.
+- It is stopped by a signal to its process group, which takes pppd along.
 
 **The installation itself** runs a script from the app, which the user can
 write to, with an administrator's password. A malicious program could change
