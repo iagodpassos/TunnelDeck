@@ -57,11 +57,17 @@ install -d -o root -g wheel -m 755 "$CONFIG_DIR" "$LOG_DIR"
 [ -d /Library/PrivilegedHelperTools ] ||
   install -d -o root -g wheel -m 1755 /Library/PrivilegedHelperTools
 
+place "$CONTENTS/MacOS/tunneldeckd" "$HELPER" 755
+
+# The programs the service will run, and the hash of each file they load,
+# as they are now: the service refuses them once changed (see
+# docs/security.md). Run from the copy only root can write.
+tools="$("$HELPER" --describe-tools)" || fail "could not describe the tools"
+
 config="$(mktemp /var/root/tunneldeck.XXXXXX)"
 trap 'rm -f "$config"' EXIT
-printf '{"allowed_uid": %s, "clients": [%s]}\n' "$USER_ID" "$clients" > "$config"
+printf '{"allowed_uid": %s, "clients": [%s], "tools": %s}\n' "$USER_ID" "$clients" "$tools" > "$config"
 
-place "$CONTENTS/MacOS/tunneldeckd" "$HELPER" 755
 place "$config" "$CONFIG_DIR/service.json" 644
 place "$RESOURCES/$LABEL.plist" "$PLIST" 644
 

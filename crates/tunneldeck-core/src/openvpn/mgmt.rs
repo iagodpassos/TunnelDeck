@@ -60,6 +60,24 @@ pub enum StateName {
 }
 
 impl StateName {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Connecting => "CONNECTING",
+            Self::Resolve => "RESOLVE",
+            Self::TcpConnect => "TCP_CONNECT",
+            Self::Wait => "WAIT",
+            Self::Auth => "AUTH",
+            Self::AuthPending => "AUTH_PENDING",
+            Self::GetConfig => "GET_CONFIG",
+            Self::AssignIp => "ASSIGN_IP",
+            Self::AddRoutes => "ADD_ROUTES",
+            Self::Connected => "CONNECTED",
+            Self::Reconnecting => "RECONNECTING",
+            Self::Exiting => "EXITING",
+            Self::Other(s) => s,
+        }
+    }
+
     fn parse(s: &str) -> Self {
         match s {
             "CONNECTING" => Self::Connecting,

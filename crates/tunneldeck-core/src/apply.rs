@@ -168,6 +168,8 @@ pub enum Warning {
     NoGateway { dest: Ipv4Cidr },
     /// DNS domains without any server to ask.
     NoDnsServers,
+    /// The system refused a step.
+    NotApplied { action: Action, reason: String },
 }
 
 pub fn dns_key(id: &str) -> String {

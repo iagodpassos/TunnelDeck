@@ -1,16 +1,27 @@
 //! The root service.
 
 mod config;
+mod journal;
+mod launch;
+mod layout;
+mod macho;
 mod server;
+mod session;
+mod tools;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use tokio::signal::unix::{SignalKind, signal};
 use tunneldeck_core::ipc;
+use tunneldeck_sys::net::{FakeNet, Net, System};
 
 use crate::config::Policy;
+use crate::launch::{Launcher, Sim};
+use crate::layout::Layout;
+use crate::session::Manager;
 
 const USAGE: &str = "\
 Usage: tunneldeckd            run as the installed service (needs root)
@@ -18,13 +29,21 @@ Usage: tunneldeckd            run as the installed service (needs root)
                               run unprivileged, for development: it only
                               answers this user and changes nothing; with
                               --client, only the given programs (code
-                              directory hash on macOS, path elsewhere)
+                              directory hash on macOS, path elsewhere);
+                              connections are simulated
+       tunneldeckd --describe-tools
+                              print what the installer records of the
+                              programs the service runs
+       tunneldeckd --stop-all ends every tunnel and undoes its changes, with
+                              the service stopped (for uninstalling)
        tunneldeckd --version";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
     Service,
     Dev { socket: PathBuf, clients: Vec<String> },
+    DescribeTools,
+    StopAll,
     Version,
 }
 
@@ -39,6 +58,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Mode> {
             "--socket" => socket = Some(PathBuf::from(args.next().context("--socket needs a path")?)),
             "--client" => clients.push(args.next().context("--client needs a value")?),
             "--version" => return Ok(Mode::Version),
+            "--describe-tools" => return Ok(Mode::DescribeTools),
+            "--stop-all" => return Ok(Mode::StopAll),
             other => bail!("unknown argument {other:?}\n{USAGE}"),
         }
     }
@@ -70,6 +91,18 @@ fn run() -> anyhow::Result<()> {
             println!("tunneldeckd {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
+        Mode::DescribeTools => {
+            println!("{}", serde_json::to_string(&tools::describe_installed())?);
+            return Ok(());
+        }
+        Mode::StopAll if euid != 0 => bail!("--stop-all needs root"),
+        Mode::StopAll => {
+            return tokio::runtime::Runtime::new()?.block_on(async {
+                let mgr = Manager::new(Arc::new(System), Launcher::OpenVpn(None), Layout::service())?;
+                mgr.stop_all().await;
+                Ok(())
+            });
+        }
         // by default, it trusts every program of the user that started it
         Mode::Dev { .. } if euid == 0 => bail!("--dev refuses to run as root"),
         Mode::Dev { socket, clients } => (socket, Policy::dev(uid, clients)),
@@ -79,10 +112,19 @@ fn run() -> anyhow::Result<()> {
     tokio::runtime::Runtime::new()?.block_on(async {
         let mut term = signal(SignalKind::terminate())?;
         let mut int = signal(SignalKind::interrupt())?;
+        // the socket's directory first: the state's inside it is root's alone
         let listener = server::bind(&socket, &policy)?;
+        let manager = if policy.dev {
+            // the real tables to start from, changed only in memory
+            let net = Arc::new(FakeNet::new(System.route_table()?, System.interfaces()?));
+            Manager::new(net.clone(), Launcher::Sim(Sim::new(net)), Layout::dev(&socket))?
+        } else {
+            Manager::new(Arc::new(System), Launcher::OpenVpn(policy.tools.openvpn.clone()), Layout::service())?
+        };
+        manager.recover().await;
         eprintln!("tunneldeckd {} listening on {}", env!("CARGO_PKG_VERSION"), socket.display());
         tokio::select! {
-            result = server::serve(listener, policy) => result?,
+            result = server::serve(listener, policy, manager) => result?,
             _ = term.recv() => {}
             _ = int.recv() => {}
         }
@@ -103,6 +145,8 @@ mod tests {
     fn arguments() {
         assert_eq!(parse(&[]).unwrap(), Mode::Service);
         assert_eq!(parse(&["--version"]).unwrap(), Mode::Version);
+        assert_eq!(parse(&["--stop-all"]).unwrap(), Mode::StopAll);
+        assert_eq!(parse(&["--describe-tools"]).unwrap(), Mode::DescribeTools);
         assert_eq!(
             parse(&["--client", "a", "--dev", "--socket", "/x", "--client", "b"]).unwrap(),
             Mode::Dev { socket: "/x".into(), clients: vec!["a".into(), "b".into()] }

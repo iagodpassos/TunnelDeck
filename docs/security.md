@@ -61,11 +61,34 @@ limits the service imposes), but must not be able to run anything as root.
 
 **The VPN clients themselves** are installed by Homebrew on macOS, and
 Homebrew's files belong to the user. A program of that user could replace
-`openvpn` and wait for the service to run it as root. *Planned*: the service
-will only run files whose hashes, and those of their libraries, an
-administrator has approved. Between checking a file and running it there is
-still a window; root-owned copies, also *planned* for some of the clients,
-close it. Until the service runs any of them, this does not apply.
+`openvpn`, or a library it loads, and wait for the service to run it as root.
+When the service is installed, it records the SHA-256 of `openvpn` and of
+every library it loads from outside the system (read from its load commands,
+following `@rpath` and `@loader_path`), and before each start it checks them
+all again and refuses to run anything that changed. Updating openvpn through
+Homebrew therefore needs the service reinstalled ("Update…" in the app),
+with an administrator's password. Between checking a file and running it
+there is still a window; root-owned copies, *planned* for some of the
+clients, close it.
+
+What the service runs openvpn with is not left to the client either:
+
+- The `.ovpn` is rewritten from a list of known directives with checked
+  arguments. Anything that runs a program (`up`, `plugin`, `tls-verify`...),
+  reads or writes a file by path, or opens a management interface is refused;
+  routes and DNS are dropped and reported. Keys and certificates come inline.
+- Its command line forces `--script-security 1`, `--route-nopull`, filters
+  for every route and DNS option the server pushes, `--auth-retry none`
+  (a wrong password fails once, instead of locking an account) and
+  `--auth-nocache`.
+- The configuration, with the private key, is written to a directory only
+  root can enter and deleted as soon as openvpn has read it. The username and
+  password go through the management socket, which only root can reach, and
+  are kept in memory only while the session lasts, for reconnections.
+- Routes and DNS are applied by the service itself, recorded before each
+  change in a journal only root can read, and undone on disconnection, when
+  openvpn ends, or, after a crash, when the service starts again. Tunnels
+  still running then are taken back, not torn down.
 
 **The installation itself** runs a script from the app, which the user can
 write to, with an administrator's password. A malicious program could change

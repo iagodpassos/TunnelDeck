@@ -12,10 +12,15 @@ LABEL=io.github.iagodpassos.tunneldeck.daemon
 }
 
 launchctl bootout "system/$LABEL" 2> /dev/null || true
+# the tunnels outlive the service: end them and undo their routes and DNS
+if [ -x "/Library/PrivilegedHelperTools/$LABEL" ]; then
+  "/Library/PrivilegedHelperTools/$LABEL" --stop-all || true
+fi
+rm -rf /var/run/tunneldeck/state
 rm -f "/Library/LaunchDaemons/$LABEL.plist"
 rm -f "/Library/PrivilegedHelperTools/$LABEL"
 rm -f "/Library/Application Support/TunnelDeck/service.json"
-rm -f /Library/Logs/TunnelDeck/service.log
+rm -f /Library/Logs/TunnelDeck/*.log /Library/Logs/TunnelDeck/*.log.1
 rm -f /var/run/tunneldeck/tunneldeckd.sock
 # only if nothing else is in them
 rmdir "/Library/Application Support/TunnelDeck" /Library/Logs/TunnelDeck /var/run/tunneldeck 2> /dev/null || true

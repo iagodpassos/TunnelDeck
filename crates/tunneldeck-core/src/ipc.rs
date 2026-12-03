@@ -7,8 +7,14 @@ use std::io::{self, Read, Write};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+use crate::apply::Routing;
+use crate::secret::Secret;
+use crate::session::SessionInfo;
+
+/// 2: connections (`connect`, `disconnect`, `sessions`).
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_FRAME: usize = 1 << 20;
 
 /// Where the installed service listens. Its directory belongs to root.
@@ -19,11 +25,41 @@ pub const SOCKET: &str = "/run/tunneldeck/tunneldeckd.sock";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+// one at a time, never kept in bulk: the size does not matter
+#[expect(clippy::large_enum_variant)]
 pub enum Request {
     /// The only request answered before the client is authenticated, so that
     /// an app newer than the installed service can say so.
     Hello { protocol: u32, client: String },
     Status {},
+    /// Connects a profile. The answer comes at once; how it goes is in
+    /// `sessions`.
+    Connect {
+        profile: String,
+        name: String,
+        routing: Routing,
+        stack: StackRequest,
+    },
+    Disconnect {
+        profile: String,
+    },
+    Sessions {},
+}
+
+/// What a stack needs to connect, from the client: the service reads no
+/// file and runs no command on a client's behalf.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum StackRequest {
+    OpenVpn {
+        /// The `.ovpn` as the user has it; the service checks and rewrites
+        /// it. A secret: it usually carries the private key.
+        config: Secret,
+        #[serde(default)]
+        username: Option<Secret>,
+        #[serde(default)]
+        password: Option<Secret>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +84,11 @@ pub enum Response {
         /// Running unprivileged, for development.
         dev: bool,
     },
+    /// A `connect` or `disconnect` is under way.
+    Accepted {},
+    Sessions {
+        sessions: Vec<SessionInfo>,
+    },
     Error { code: ErrorCode, message: String },
 }
 
@@ -63,6 +104,15 @@ pub enum ErrorCode {
     BadRequest,
     ProtocolMismatch,
     Unauthorized,
+    /// The profile is already connected, or busy disconnecting.
+    Busy,
+    /// Nothing to disconnect.
+    NotFound,
+    /// The request is fine, but connecting it would break something (its
+    /// configuration or routes).
+    Refused,
+    /// Something the service needs is missing or no longer trusted.
+    Unavailable,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -99,15 +149,17 @@ pub fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, FrameError> {
     serde_json::from_slice(body).map_err(|_| FrameError::Json)
 }
 
+/// Frames may carry credentials: their bytes are wiped once sent.
 pub fn write_frame<T: Serialize>(w: &mut impl Write, msg: &T) -> Result<(), FrameError> {
-    w.write_all(&encode(msg)?)?;
+    let bytes = Zeroizing::new(encode(msg)?);
+    w.write_all(&bytes)?;
     Ok(w.flush()?)
 }
 
 pub fn read_frame<T: DeserializeOwned>(r: &mut impl Read) -> Result<T, FrameError> {
     let mut header = [0; 4];
     r.read_exact(&mut header)?;
-    let mut body = vec![0; frame_len(header)?];
+    let mut body = Zeroizing::new(vec![0; frame_len(header)?]);
     r.read_exact(&mut body)?;
     decode(&body)
 }
@@ -140,6 +192,26 @@ mod tests {
             serde_json::to_string(&resp).unwrap(),
             r#"{"id":1,"response":{"result":"error","code":"unauthorized","message":"no"}}"#
         );
+    }
+
+    #[test]
+    fn connect_wire_format() {
+        let req: RequestFrame = decode(
+            br#"{"id":2,"request":{"op":"connect","profile":"acme","name":"Acme",
+                "routing":{"routes":["10.1.0.0/16"]},
+                "stack":{"kind":"openvpn","config":"client","username":"ana","password":"pw"}}}"#,
+        )
+        .unwrap();
+        let Request::Connect { routing, stack: StackRequest::OpenVpn { password, .. }, .. } = &req.request else {
+            panic!("{req:?}")
+        };
+        assert_eq!(routing.routes.len(), 1);
+        assert_eq!(password.as_ref().map(Secret::expose), Some("pw"));
+        // never printed
+        assert!(!format!("{req:?}").contains("pw\""));
+        let bad = br#"{"id":2,"request":{"op":"connect","profile":"a","name":"A","routing":{},
+            "stack":{"kind":"openvpn","config":"","script":"x"}}}"#;
+        assert!(decode::<RequestFrame>(bad).is_err());
     }
 
     #[test]

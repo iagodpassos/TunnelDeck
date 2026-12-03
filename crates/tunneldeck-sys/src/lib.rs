@@ -17,7 +17,7 @@ use linux as platform;
 #[cfg(target_os = "macos")]
 use macos as platform;
 
-pub use platform::{Peer, dns_keys, processes, resolv_conf_head, resolvers, route_table};
+pub use platform::{Peer, dns_keys, process_started, processes, resolv_conf_head, resolvers, route_table};
 pub use unix::interfaces;
 
 #[derive(Debug, thiserror::Error)]

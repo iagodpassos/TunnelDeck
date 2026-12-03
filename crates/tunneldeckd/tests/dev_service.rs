@@ -110,3 +110,47 @@ fn drops_clients_that_send_garbage() {
     }
     assert!(matches!(status(&Endpoint::dev(service.socket())), Status::Running { .. }));
 }
+
+#[test]
+fn connects_a_simulated_tunnel() {
+    use tunneldeck_client::service::Client;
+    use tunneldeck_core::ipc::{Request, Response, StackRequest};
+    use tunneldeck_core::secret::Secret;
+    use tunneldeck_core::session::SessionState;
+
+    let service = Service::start("conn");
+    let mut client = Client::connect(&Endpoint::dev(service.socket())).unwrap();
+    let sessions = |client: &mut Client| match client.request(Request::Sessions {}).unwrap() {
+        Response::Sessions { sessions } => sessions,
+        other => panic!("{other:?}"),
+    };
+    let connect = Request::Connect {
+        profile: "acme".into(),
+        name: "Acme".into(),
+        routing: tunneldeck_core::apply::Routing {
+            routes: vec!["10.250.0.0/16".parse().unwrap()],
+            ..Default::default()
+        },
+        stack: StackRequest::OpenVpn {
+            config: Secret::new("client\ndev tun\nremote vpn.example.com 1194\nauth-user-pass\n"),
+            username: Some(Secret::new("ana")),
+            password: Some(Secret::new("pw")),
+        },
+    };
+    assert!(matches!(client.request(connect).unwrap(), Response::Accepted {}));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let list = sessions(&mut client);
+        if list.first().is_some_and(|s| s.state == SessionState::Connected) {
+            assert!(list[0].iface.as_deref().is_some_and(|i| i.starts_with("utun")));
+            break;
+        }
+        assert!(Instant::now() < deadline, "never connected: {list:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(matches!(client.request(Request::Disconnect { profile: "acme".into() }).unwrap(), Response::Accepted {}));
+    while !sessions(&mut client).is_empty() {
+        assert!(Instant::now() < deadline, "never disconnected");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

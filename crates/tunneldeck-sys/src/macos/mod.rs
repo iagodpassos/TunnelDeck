@@ -18,6 +18,6 @@ pub use {
     apply::execute,
     dns::{dns_keys, resolv_conf_head, resolvers},
     peer::Peer,
-    processes::processes,
+    processes::{process_started, processes},
     routes::route_table,
 };

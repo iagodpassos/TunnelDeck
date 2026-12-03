@@ -1,0 +1,112 @@
+//! What the service tells its clients about each connection.
+
+use serde::{Deserialize, Serialize};
+
+use crate::apply::Warning;
+use crate::cidr::Ipv4Cidr;
+use crate::openvpn::config::Dropped;
+use crate::openvpn::push::Pushed;
+use crate::profile::Stack;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    /// The profile's.
+    pub id: String,
+    pub name: String,
+    pub stack: Stack,
+    #[serde(flatten)]
+    pub state: SessionState,
+    /// When the state last changed, in seconds since the epoch.
+    pub since: u64,
+    #[serde(default)]
+    pub iface: Option<String>,
+    /// Through the tunnel, as installed.
+    #[serde(default)]
+    pub routes: Vec<Ipv4Cidr>,
+    #[serde(default)]
+    pub dns_domains: Vec<String>,
+    /// Nothing is applied: the session is there to see what the server offers.
+    #[serde(default)]
+    pub discovery: bool,
+    /// What the server offered.
+    #[serde(default)]
+    pub pushed: Option<Pushed>,
+    #[serde(default)]
+    pub warnings: Vec<Warning>,
+    /// What was left out of the configuration.
+    #[serde(default)]
+    pub dropped: Vec<Dropped>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SessionState {
+    Starting,
+    /// `step` is the stack's own name for it (openvpn's `AUTH`, `GET_CONFIG`...).
+    Connecting {
+        step: String,
+    },
+    Connected,
+    Reconnecting {
+        reason: String,
+    },
+    Disconnecting,
+    /// Over; it stays listed so that the user sees why.
+    Failed {
+        reason: String,
+    },
+}
+
+impl SessionState {
+    pub fn is_over(&self) -> bool {
+        matches!(self, SessionState::Failed { .. })
+    }
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+impl SessionInfo {
+    pub fn new(id: &str, name: &str, stack: Stack) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            stack,
+            state: SessionState::Starting,
+            since: now(),
+            iface: None,
+            routes: Vec::new(),
+            dns_domains: Vec::new(),
+            discovery: false,
+            pushed: None,
+            warnings: Vec::new(),
+            dropped: Vec::new(),
+        }
+    }
+
+    /// Changes the state, and its time only when it really changes.
+    pub fn set_state(&mut self, state: SessionState) {
+        if self.state != state {
+            self.state = state;
+            self.since = now();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_format() {
+        let mut s = SessionInfo::new("acme", "Acme", Stack::OpenVpn);
+        s.set_state(SessionState::Connecting { step: "AUTH".into() });
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["state"], "connecting");
+        assert_eq!(json["step"], "AUTH");
+        assert_eq!(json["stack"], "openvpn");
+        assert_eq!(serde_json::from_value::<SessionInfo>(json).unwrap(), s);
+        assert!(SessionState::Failed { reason: "x".into() }.is_over());
+    }
+}

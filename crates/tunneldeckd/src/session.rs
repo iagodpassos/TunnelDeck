@@ -1,0 +1,926 @@
+//! The connections: one task per session drives its tunnel's program
+//! through the management interface and applies the profile's routes and
+//! DNS once it is up.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::net::Ipv4Addr;
+use std::os::unix::fs::OpenOptionsExt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, WriteHalf};
+use tokio::sync::{oneshot, watch};
+use tokio::time::{MissedTickBehavior, interval, sleep, timeout};
+use tunneldeck_core::apply::{self, Action, Routing, Warning};
+use tunneldeck_core::ipc::{ErrorCode, StackRequest};
+use tunneldeck_core::openvpn::mgmt::{self, Line, Password, State, StateName};
+use tunneldeck_core::openvpn::{config, push};
+use tunneldeck_core::profile::Stack;
+use tunneldeck_core::secret::Secret;
+use tunneldeck_core::session::{SessionInfo, SessionState};
+use tunneldeck_core::validate;
+use tunneldeck_sys::net::Net;
+use zeroize::Zeroizing;
+
+use crate::journal::{Entry, Journal};
+use crate::launch::{self, Io, Launcher, Spec};
+use crate::layout::{Layout, private_dir};
+
+const MAX_SESSIONS: usize = 16;
+/// How often the routes are checked against the system.
+const RECONCILE: Duration = Duration::from_secs(3);
+/// For openvpn to open its management socket.
+const STARTUP: Duration = Duration::from_secs(10);
+/// For openvpn to stop once asked.
+const STOPPING: Duration = Duration::from_secs(10);
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectError {
+    #[error("{0}")]
+    Busy(String),
+    #[error("{0}")]
+    Refused(String),
+    #[error("{0}")]
+    Unavailable(String),
+    #[error("{0}")]
+    NotFound(String),
+}
+
+impl ConnectError {
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            ConnectError::Busy(_) => ErrorCode::Busy,
+            ConnectError::Refused(_) => ErrorCode::Refused,
+            ConnectError::Unavailable(_) => ErrorCode::Unavailable,
+            ConnectError::NotFound(_) => ErrorCode::NotFound,
+        }
+    }
+}
+
+pub struct Manager {
+    net: Arc<dyn Net>,
+    launcher: Launcher,
+    journal: Journal,
+    layout: Layout,
+    sessions: Mutex<BTreeMap<String, Handle>>,
+    generation: AtomicU64,
+}
+
+struct Handle {
+    generation: u64,
+    info: watch::Receiver<SessionInfo>,
+    stop: watch::Sender<bool>,
+    /// To let a session go as a crash would, in tests.
+    #[cfg_attr(not(test), expect(dead_code))]
+    task: tokio::task::AbortHandle,
+}
+
+impl Manager {
+    pub fn new(net: Arc<dyn Net>, launcher: Launcher, layout: Layout) -> io::Result<Arc<Self>> {
+        layout.create()?;
+        let journal = Journal::open(&layout.journal())?;
+        Ok(Arc::new(Self {
+            net,
+            launcher,
+            journal,
+            layout,
+            sessions: Mutex::new(BTreeMap::new()),
+            generation: AtomicU64::new(0),
+        }))
+    }
+
+    pub fn launcher(&self) -> &Launcher {
+        &self.launcher
+    }
+
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, Handle>> {
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn sessions(&self) -> Vec<SessionInfo> {
+        self.lock().values().map(|h| h.info.borrow().clone()).collect()
+    }
+
+    pub fn connect(
+        self: &Arc<Self>,
+        id: String,
+        name: String,
+        routing: Routing,
+        stack: StackRequest,
+    ) -> Result<(), ConnectError> {
+        let refused = |e: &dyn std::fmt::Display| ConnectError::Refused(e.to_string());
+        validate::id(&id).map_err(|e| refused(&e))?;
+        if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+            return Err(ConnectError::Refused("the name is empty, too long or has control characters".into()));
+        }
+        routing.validate().map_err(|e| refused(&e))?;
+        let StackRequest::OpenVpn { config: text, username, password } = stack;
+        let sanitized = config::sanitize(text.expose()).map_err(|e| refused(&e))?;
+        drop(text);
+        let config = Zeroizing::new(sanitized.text);
+        if sanitized.needs_auth && (username.is_none() || password.is_none()) {
+            return Err(ConnectError::Refused("the server asks for a username and password, and none came".into()));
+        }
+        self.launcher.check().map_err(ConnectError::Unavailable)?;
+
+        let mut sessions = self.lock();
+        if let Some(h) = sessions.get(&id)
+            && !h.info.borrow().state.is_over()
+        {
+            return Err(ConnectError::Busy(format!("{name} is already connected or busy")));
+        }
+        let live = sessions.values().filter(|h| !h.info.borrow().state.is_over()).count();
+        if live >= MAX_SESSIONS {
+            return Err(ConnectError::Busy(format!("at most {MAX_SESSIONS} connections at once")));
+        }
+        let mut info = SessionInfo::new(&id, &name, Stack::OpenVpn);
+        info.discovery = routing.is_discovery();
+        info.dropped = sanitized.dropped;
+        let (info_tx, info_rx) = watch::channel(info);
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+        let entry = Entry {
+            socket: self.layout.socket(&id),
+            id: id.clone(),
+            name,
+            stack: Stack::OpenVpn,
+            pid: None,
+            started: None,
+            routing,
+            applied: Default::default(),
+            pushed: None,
+        };
+        let session = Session::new(self.clone(), generation, entry, info_tx, stop_rx, username, password);
+        // the lock is held until the handle is in: the task cannot remove
+        // itself before
+        let task = tokio::spawn(session.run(Start::Fresh(config))).abort_handle();
+        sessions.insert(id, Handle { generation, info: info_rx, stop: stop_tx, task });
+        Ok(())
+    }
+
+    pub fn disconnect(&self, id: &str) -> Result<(), ConnectError> {
+        let mut sessions = self.lock();
+        let Some(handle) = sessions.get(id) else {
+            return Err(ConnectError::NotFound(format!("{id} is not connected")));
+        };
+        if handle.info.borrow().state.is_over() {
+            // only its reason was left to see
+            sessions.remove(id);
+        } else {
+            handle.stop.send_replace(true);
+        }
+        Ok(())
+    }
+
+    /// Takes back the tunnels a previous run of the service left up, and
+    /// undoes what those that ended left behind.
+    pub async fn recover(self: &Arc<Self>) {
+        for entry in self.journal.load_all() {
+            let alive = matches!((entry.pid, entry.started), (Some(p), Some(s)) if self.launcher.alive(p, s));
+            if alive && entry.stack == Stack::OpenVpn {
+                eprintln!("{}: taking the running tunnel back", entry.id);
+                let mut info = SessionInfo::new(&entry.id, &entry.name, entry.stack);
+                info.discovery = entry.routing.is_discovery();
+                info.pushed = entry.pushed.clone();
+                let (info_tx, info_rx) = watch::channel(info);
+                let (stop_tx, stop_rx) = watch::channel(false);
+                let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+                let id = entry.id.clone();
+                let session = Session::new(self.clone(), generation, entry, info_tx, stop_rx, None, None);
+                let mut sessions = self.lock();
+                let task = tokio::spawn(session.run(Start::Adopt)).abort_handle();
+                sessions.insert(id, Handle { generation, info: info_rx, stop: stop_tx, task });
+            } else {
+                eprintln!("{}: undoing what an ended tunnel left behind", entry.id);
+                let mut session = Session::detached(self.clone(), entry);
+                session.finish().await;
+            }
+        }
+    }
+
+    /// Ends every tunnel the journal knows of and undoes its changes; for
+    /// uninstalling, with the service stopped.
+    pub async fn stop_all(self: &Arc<Self>) {
+        for entry in self.journal.load_all() {
+            let mut session = Session::detached(self.clone(), entry);
+            if let (Some(pid), Some(started)) = (session.entry.pid, session.entry.started)
+                && self.launcher.alive(pid, started)
+            {
+                self.launcher.terminate(pid, started);
+                for _ in 0..50 {
+                    if !self.launcher.alive(pid, started) {
+                        break;
+                    }
+                    sleep(Duration::from_millis(100)).await;
+                }
+                self.launcher.kill(pid, started);
+            }
+            session.finish().await;
+        }
+    }
+
+    /// Lets every session go without undoing anything, as a crash would.
+    #[cfg(test)]
+    fn abandon_all(&self) {
+        for (_, h) in std::mem::take(&mut *self.lock()) {
+            h.task.abort();
+        }
+    }
+
+    /// A session that ended removes itself, unless a newer one took its id.
+    fn forget(&self, id: &str, generation: u64) {
+        let mut sessions = self.lock();
+        if sessions.get(id).is_some_and(|h| h.generation == generation) {
+            sessions.remove(id);
+        }
+    }
+}
+
+enum Start {
+    Fresh(Zeroizing<String>),
+    Adopt,
+}
+
+/// How the conversation with the tunnel's program ended.
+enum End {
+    Exited(String),
+    /// Asked to stop, by the user or because something went wrong.
+    Stop,
+    /// The management socket closed.
+    Lost,
+}
+
+struct Session {
+    mgr: Arc<Manager>,
+    generation: u64,
+    entry: Entry,
+    info: watch::Sender<SessionInfo>,
+    stop: watch::Receiver<bool>,
+    username: Option<Secret>,
+    password: Option<Secret>,
+    /// What went wrong, in the words the user will see.
+    failure: Option<String>,
+    /// Taken back after a restart of the service: its credentials are gone.
+    adopted: bool,
+    /// From the log, should the address not lead to the interface.
+    device: Option<String>,
+    connected: bool,
+    stopping: bool,
+}
+
+impl Session {
+    fn new(
+        mgr: Arc<Manager>,
+        generation: u64,
+        entry: Entry,
+        info: watch::Sender<SessionInfo>,
+        stop: watch::Receiver<bool>,
+        username: Option<Secret>,
+        password: Option<Secret>,
+    ) -> Self {
+        Self {
+            mgr,
+            generation,
+            entry,
+            info,
+            stop,
+            username,
+            password,
+            failure: None,
+            adopted: false,
+            device: None,
+            connected: false,
+            stopping: false,
+        }
+    }
+
+    /// Only to clean up after a tunnel that is gone.
+    fn detached(mgr: Arc<Manager>, entry: Entry) -> Self {
+        let info = SessionInfo::new(&entry.id, &entry.name, entry.stack);
+        let (info, _) = watch::channel(info);
+        let (_, stop) = watch::channel(false);
+        let mut session = Self::new(mgr, u64::MAX, entry, info, stop, None, None);
+        session.stopping = true;
+        session
+    }
+
+    fn set_state(&self, state: SessionState) {
+        self.info.send_modify(|i| i.set_state(state));
+    }
+
+    fn fail(&mut self, reason: impl Into<String>) {
+        if self.failure.is_none() {
+            self.failure = Some(reason.into());
+        }
+    }
+
+    fn save(&self) -> io::Result<()> {
+        self.mgr.journal.write(&self.entry)
+    }
+
+    async fn run(mut self, start: Start) {
+        self.adopted = matches!(start, Start::Adopt);
+        let exited = match self.begin(start).await {
+            Ok(exited) => exited,
+            Err(e) => {
+                self.fail(e);
+                self.finish().await;
+                return;
+            }
+        };
+        self.drive(exited).await;
+    }
+
+    /// Up to a running program; returns what tells when it ends.
+    async fn begin(&mut self, start: Start) -> Result<oneshot::Receiver<String>, String> {
+        let id = self.entry.id.clone();
+        match start {
+            Start::Fresh(config) => {
+                let dir = self.mgr.layout.session_dir(&id);
+                let _ = fs::remove_dir_all(&dir);
+                private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                let path = dir.join("config.ovpn");
+                write_private(&path, config.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+                let _ = fs::remove_file(&self.entry.socket);
+                // the journal knows of it before anything exists
+                self.save().map_err(|e| format!("journal: {e}"))?;
+                let log = self.mgr.layout.log(&id);
+                let spec = Spec { dir: &dir, config: &path, socket: &self.entry.socket, log: &log };
+                let launched = self.mgr.launcher.launch(&spec).map_err(|e| format!("cannot start openvpn: {e}"))?;
+                self.entry.pid = Some(launched.pid);
+                self.entry.started = Some(launched.started);
+                if let Err(e) = self.save() {
+                    eprintln!("{id}: journal: {e}");
+                }
+                Ok(launched.exited)
+            }
+            Start::Adopt => {
+                let (Some(pid), Some(started)) = (self.entry.pid, self.entry.started) else {
+                    return Err("nothing to take back".into());
+                };
+                Ok(launch::watch(self.mgr.clone(), pid, started))
+            }
+        }
+    }
+
+    async fn reach(&mut self, exited: &mut oneshot::Receiver<String>) -> Result<Box<dyn Io>, End> {
+        let deadline = tokio::time::Instant::now() + STARTUP;
+        loop {
+            match self.mgr.launcher.connect(&self.entry.socket).await {
+                Ok(io) => return Ok(io),
+                Err(_) if tokio::time::Instant::now() < deadline => {}
+                Err(e) => {
+                    self.fail(format!("openvpn's management interface did not answer: {e}"));
+                    return Err(End::Stop);
+                }
+            }
+            tokio::select! {
+                why = &mut *exited => return Err(End::Exited(why.unwrap_or_else(|_| "openvpn ended".into()))),
+                _ = sleep(Duration::from_millis(100)) => {}
+            }
+        }
+    }
+
+    async fn drive(mut self, mut exited: oneshot::Receiver<String>) {
+        let end = match self.reach(&mut exited).await {
+            Ok(io) => self.converse(io, &mut exited).await,
+            Err(End::Stop) => {
+                self.stop_program(None, &mut exited).await;
+                End::Stop
+            }
+            Err(end) => end,
+        };
+        if let End::Exited(why) = end
+            && !self.stopping
+        {
+            self.fail(why);
+        }
+        self.finish().await;
+    }
+
+    /// Answers the program until the session ends, and brings the program
+    /// down when it ends for another reason than the program ending.
+    async fn converse(&mut self, io: Box<dyn Io>, exited: &mut oneshot::Receiver<String>) -> End {
+        let (read, mut write) = tokio::io::split(io);
+        let mut lines = BufReader::new(read).lines();
+        if self.adopted {
+            // ask where it stands; the answer comes as a plain line
+            let _ = write.write_all(b"state on\nlog on\nstate\n").await;
+        }
+        let mut tick = interval(RECONCILE);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let end = loop {
+            tokio::select! {
+                line = lines.next_line() => match line {
+                    Ok(Some(line)) => {
+                        if !self.on_line(&line, &mut write).await {
+                            break End::Stop;
+                        }
+                    }
+                    _ => break End::Lost,
+                },
+                why = &mut *exited => break End::Exited(why.unwrap_or_else(|_| "openvpn ended".into())),
+                _ = self.stop.changed() => break End::Stop,
+                _ = tick.tick() => {
+                    if self.connected && !self.entry.routing.is_discovery() {
+                        self.reconcile().await;
+                    }
+                }
+            }
+        };
+        match end {
+            End::Stop => {
+                self.stop_program(Some(&mut write), exited).await;
+                End::Stop
+            }
+            // openvpn closes it as it exits; give it a moment
+            End::Lost => match timeout(Duration::from_secs(5), &mut *exited).await {
+                Ok(why) => End::Exited(why.unwrap_or_else(|_| "openvpn ended".into())),
+                Err(_) => {
+                    self.fail("lost contact with openvpn");
+                    self.stop_program(None, exited).await;
+                    End::Stop
+                }
+            },
+            // what it said last may still be unread, the reason among it
+            End::Exited(why) => {
+                while let Ok(Ok(Some(line))) = timeout(Duration::from_millis(500), lines.next_line()).await {
+                    self.on_line(&line, &mut write).await;
+                }
+                End::Exited(why)
+            }
+        }
+    }
+
+    /// Ends the program, when it is still there.
+    async fn stop_program(&mut self, write: Option<&mut WriteHalf<Box<dyn Io>>>, exited: &mut oneshot::Receiver<String>) {
+        self.stopping = true;
+        self.set_state(SessionState::Disconnecting);
+        // the routes first, while the tunnel still carries the DNS
+        self.teardown().await;
+        if let Some(write) = write {
+            let _ = write.write_all(b"signal SIGTERM\n").await;
+        }
+        if timeout(STOPPING, &mut *exited).await.is_err()
+            && let (Some(pid), Some(started)) = (self.entry.pid, self.entry.started)
+        {
+            eprintln!("{}: openvpn did not stop, killing it", self.entry.id);
+            self.mgr.launcher.kill(pid, started);
+            let _ = timeout(Duration::from_secs(3), &mut *exited).await;
+        }
+    }
+
+    /// Undoes everything and lets the session go: listed as failed when it
+    /// failed, gone when the user asked.
+    async fn finish(&mut self) {
+        self.connected = false;
+        self.teardown().await;
+        let id = self.entry.id.clone();
+        let _ = fs::remove_dir_all(self.mgr.layout.session_dir(&id));
+        let _ = fs::remove_file(&self.entry.socket);
+        let kept = if self.entry.applied.is_empty() {
+            self.mgr.journal.remove(&id)
+        } else {
+            // the next start tries again
+            eprintln!("{id}: some changes could not be undone: {:?}", self.entry.applied);
+            self.save()
+        };
+        if let Err(e) = kept {
+            eprintln!("{id}: journal: {e}");
+        }
+        if self.stopping && self.failure.is_none() {
+            self.mgr.forget(&id, self.generation);
+        } else {
+            let reason = self.failure.clone().unwrap_or_else(|| "openvpn stopped".into());
+            eprintln!("{id}: {reason}");
+            self.publish();
+            self.set_state(SessionState::Failed { reason });
+        }
+    }
+
+    /// `false` to stop.
+    async fn on_line(&mut self, line: &str, write: &mut WriteHalf<Box<dyn Io>>) -> bool {
+        match mgmt::parse(line) {
+            Line::Hold => {
+                // openvpn has read its configuration: the key goes
+                let _ = fs::remove_file(self.mgr.layout.session_dir(&self.entry.id).join("config.ovpn"));
+                send(write, b"state on\nlog on\nhold release\n").await
+            }
+            Line::Password(Password::Need { kind, static_challenge }) => {
+                if static_challenge {
+                    self.fail("the server asks for a one-time code, which TunnelDeck does not answer for OpenVPN yet");
+                    return false;
+                }
+                let (Some(user), Some(password)) = (&self.username, &self.password) else {
+                    self.fail(if self.adopted {
+                        "openvpn asked for the password again after the service restarted: connect again"
+                    } else {
+                        "the server asks for a username and password"
+                    });
+                    return false;
+                };
+                if kind != "Auth" {
+                    self.fail(format!("openvpn asks for {kind:?}, which TunnelDeck does not answer"));
+                    return false;
+                }
+                let (Ok(u), Ok(p)) = (mgmt::username(&kind, user), mgmt::password_command(&kind, password)) else {
+                    self.fail("the username or password has a line break");
+                    return false;
+                };
+                send(write, u.as_bytes()).await && send(write, p.as_bytes()).await
+            }
+            Line::Password(Password::Failed { challenge, .. }) => {
+                self.fail(if challenge {
+                    "the server asks for a one-time code, which TunnelDeck does not answer for OpenVPN yet"
+                } else {
+                    "the server refused the username or password"
+                });
+                true
+            }
+            Line::State(state) => self.on_state(state).await,
+            // the answer to `state`, after a restart of the service
+            Line::Text(text) => match mgmt::state_fields(&text) {
+                Some(state) => self.on_state(state).await,
+                None => true,
+            },
+            Line::Log { text, .. } => {
+                if let Some(pushed) = push::from_log(&text) {
+                    self.entry.pushed = Some(pushed.clone());
+                    self.info.send_modify(|i| i.pushed = Some(pushed));
+                }
+                if let Some(device) = mgmt::opened_device(&text) {
+                    self.device = Some(device.to_owned());
+                }
+                true
+            }
+            Line::Fatal(text) => {
+                self.fail(text);
+                true
+            }
+            Line::Error(text) => {
+                eprintln!("{}: openvpn: {text}", self.entry.id);
+                true
+            }
+            _ => true,
+        }
+    }
+
+    async fn on_state(&mut self, state: State) -> bool {
+        match state.name {
+            StateName::Connected => self.on_connected(state.local).await,
+            StateName::Reconnecting => {
+                self.connected = false;
+                let reason = if state.detail.is_empty() { "connection lost".to_owned() } else { state.detail };
+                self.set_state(SessionState::Reconnecting { reason });
+                true
+            }
+            StateName::Exiting => {
+                self.connected = false;
+                if !self.stopping && !state.detail.is_empty() && state.detail != "SIGTERM" {
+                    self.fail(format!("openvpn stopped: {}", state.detail));
+                }
+                self.set_state(SessionState::Disconnecting);
+                true
+            }
+            name => {
+                self.set_state(SessionState::Connecting { step: name.as_str().to_owned() });
+                true
+            }
+        }
+    }
+
+    async fn on_connected(&mut self, local: Option<Ipv4Addr>) -> bool {
+        let net = self.mgr.net.clone();
+        let interfaces = blocking(move || net.interfaces()).await.unwrap_or_default();
+        let by_address = local.and_then(|ip| interfaces.iter().find(|i| i.ipv4.contains(&ip)).map(|i| i.name.clone()));
+        let Some(iface) = by_address.or_else(|| self.device.clone()) else {
+            self.fail("connected, but the tunnel's interface could not be found");
+            return false;
+        };
+        if self.entry.applied.iface.as_ref().is_some_and(|old| *old != iface) {
+            // a new interface after a reconnection: the old one's are gone
+            self.teardown().await;
+        }
+        let same = self.entry.applied.iface.as_deref() == Some(iface.as_str());
+        self.entry.applied.iface = Some(iface.clone());
+        if let Err(e) = self.save() {
+            eprintln!("{}: journal: {e}", self.entry.id);
+        }
+        if !self.entry.routing.is_discovery() {
+            let table = match self.table().await {
+                Ok(t) => t,
+                Err(e) => {
+                    self.fail(format!("cannot read the routing table: {e}"));
+                    return false;
+                }
+            };
+            let actions = if same {
+                apply::reconcile(&self.entry.applied, &table)
+            } else {
+                let routing = &self.entry.routing;
+                let dns = if routing.dns_servers.is_empty() {
+                    self.entry.pushed.as_ref().map(|p| p.dns.clone()).unwrap_or_default()
+                } else {
+                    routing.dns_servers.clone()
+                };
+                let (actions, warnings) = apply::connect(&self.entry.id, routing, &dns, &iface, &table);
+                self.info.send_modify(|i| i.warnings = warnings);
+                actions
+            };
+            let warnings = self.execute(actions).await;
+            self.info.send_modify(|i| i.warnings.extend(warnings));
+        }
+        self.connected = true;
+        self.publish();
+        self.set_state(SessionState::Connected);
+        true
+    }
+
+    fn publish(&self) {
+        let applied = &self.entry.applied;
+        self.info.send_modify(|i| {
+            i.iface = applied.iface.clone();
+            i.routes = applied.routes.clone();
+            i.dns_domains = applied.dns.as_ref().map(|d| d.domains.clone()).unwrap_or_default();
+        });
+    }
+
+    async fn table(&self) -> tunneldeck_sys::Result<tunneldeck_core::routes::RouteSnapshot> {
+        let net = self.mgr.net.clone();
+        blocking(move || net.route_table()).await
+    }
+
+    async fn reconcile(&mut self) {
+        let Ok(table) = self.table().await else { return };
+        let actions = apply::reconcile(&self.entry.applied, &table);
+        if !actions.is_empty() {
+            let warnings = self.execute(actions).await;
+            for w in &warnings {
+                eprintln!("{}: {w:?}", self.entry.id);
+            }
+            self.publish();
+        }
+    }
+
+    async fn teardown(&mut self) {
+        if self.entry.applied.is_empty() {
+            return;
+        }
+        let table = match self.table().await {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("{}: cannot read the routing table: {e}", self.entry.id);
+                return;
+            }
+        };
+        let actions = apply::teardown(&self.entry.applied, &table);
+        for w in self.execute(actions).await {
+            eprintln!("{}: {w:?}", self.entry.id);
+        }
+        self.publish();
+    }
+
+    /// Each change is in the journal before it is made, and leaves it once
+    /// undone.
+    async fn execute(&mut self, actions: Vec<Action>) -> Vec<Warning> {
+        let mut warnings = Vec::new();
+        for action in actions {
+            let adds = matches!(action, Action::AddRoute { .. } | Action::AddPin { .. } | Action::SetDns(_));
+            if adds {
+                self.entry.applied.record(&action);
+                if let Err(e) = self.save() {
+                    self.entry.applied.forget(&action);
+                    warnings.push(Warning::NotApplied { action, reason: format!("journal: {e}") });
+                    continue;
+                }
+            }
+            let net = self.mgr.net.clone();
+            let step = action.clone();
+            let done = blocking(move || net.execute(&step)).await;
+            match done {
+                Ok(()) if adds => {}
+                Ok(()) => {
+                    self.entry.applied.forget(&action);
+                    let _ = self.save();
+                }
+                Err(e) => {
+                    if adds {
+                        // never made, so not ours to undo
+                        self.entry.applied.forget(&action);
+                        let _ = self.save();
+                    }
+                    if action != Action::FlushDnsCache {
+                        warnings.push(Warning::NotApplied { action, reason: e.to_string() });
+                    }
+                }
+            }
+        }
+        warnings
+    }
+}
+
+async fn send(write: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> bool {
+    write.write_all(bytes).await.is_ok()
+}
+
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
+    file.write_all(bytes)
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(f).await.expect("a network step panicked")
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::launch::Sim;
+    use tunneldeck_core::routes::{Gateway, Route, RouteFlags, RouteSnapshot};
+    use tunneldeck_sys::net::FakeNet;
+
+    fn table() -> RouteSnapshot {
+        let up = RouteFlags { up: true, ..Default::default() };
+        RouteSnapshot::new(vec![
+            Route {
+                dest: "0.0.0.0/0".parse().unwrap(),
+                gateway: Gateway::Addr(Ipv4Addr::new(192, 168, 50, 1)),
+                iface: "en0".into(),
+                flags: RouteFlags { gateway: true, ..up },
+            },
+            Route { dest: "192.168.50.0/24".parse().unwrap(), gateway: Gateway::Link("en0".into()), iface: "en0".into(), flags: up },
+        ])
+    }
+
+    pub struct Fixture {
+        pub mgr: Arc<Manager>,
+        pub net: Arc<FakeNet>,
+        dir: std::path::PathBuf,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    pub fn fixture() -> Fixture {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!("td-sessions-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let net = Arc::new(FakeNet::new(table(), Vec::new()));
+        let layout = Layout { run: dir.join("run"), logs: dir.join("logs") };
+        let mgr = Manager::new(net.clone(), Launcher::Sim(Sim::new(net.clone())), layout).unwrap();
+        Fixture { mgr, net, dir }
+    }
+
+    pub fn request(password: &str) -> StackRequest {
+        StackRequest::OpenVpn {
+            config: Secret::new("client\ndev tun\nremote vpn.example.com 1194\nauth-user-pass\n"),
+            username: Some(Secret::new("ana")),
+            password: Some(Secret::new(password)),
+        }
+    }
+
+    pub fn routing() -> Routing {
+        Routing {
+            routes: vec!["10.50.0.0/16".parse().unwrap()],
+            dns_domains: vec!["corp.example".into()],
+            ..Default::default()
+        }
+    }
+
+    async fn until(mgr: &Manager, id: &str, what: impl Fn(Option<&SessionInfo>) -> bool) -> Option<SessionInfo> {
+        for _ in 0..200 {
+            let found = mgr.sessions().into_iter().find(|s| s.id == id);
+            if what(found.as_ref()) {
+                return found;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{id} never got there: {:?}", mgr.sessions());
+    }
+
+    fn state(s: Option<&SessionInfo>) -> Option<&SessionState> {
+        s.map(|s| &s.state)
+    }
+
+    #[tokio::test]
+    async fn connects_applies_and_undoes() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), request("pw")).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        // the server's DNS server goes through the tunnel too
+        assert_eq!(s.routes, ["10.50.0.0/16".parse().unwrap(), "10.99.0.53/32".parse().unwrap()]);
+        assert_eq!(s.dns_domains, ["corp.example"]);
+        // the profile names no DNS server: the server's
+        let dns = f.net.state().dns.get("tunneldeck-acme").cloned().unwrap();
+        assert_eq!(dns.servers, [Ipv4Addr::new(10, 99, 0, 53)]);
+        assert_eq!(s.pushed.unwrap().domains, ["sim.example"]);
+        let iface = s.iface.unwrap();
+        assert!(f.net.state().table.routes.iter().any(|r| r.iface == iface && r.dest == "10.50.0.0/16".parse().unwrap()));
+        assert!(f.mgr.connect("acme".into(), "Acme".into(), routing(), request("pw")).is_err());
+        assert_eq!(f.mgr.journal.load_all().len(), 1);
+
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+        assert!(f.net.state().dns.is_empty());
+        assert!(!f.net.state().table.routes.iter().any(|r| r.iface == iface));
+        assert!(f.mgr.journal.load_all().is_empty());
+        assert!(!f.mgr.layout.session_dir("acme").exists());
+    }
+
+    #[tokio::test]
+    async fn a_refused_password_fails_once() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), request("wrong")).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
+        assert_eq!(s.state, SessionState::Failed { reason: "the server refused the username or password".into() });
+        assert!(f.net.state().done.is_empty());
+        assert!(f.mgr.journal.load_all().is_empty());
+        // seen, then dismissed
+        f.mgr.disconnect("acme").unwrap();
+        assert!(f.mgr.sessions().is_empty());
+        assert!(f.mgr.disconnect("acme").is_err());
+    }
+
+    #[tokio::test]
+    async fn discovery_changes_nothing() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), Routing::default(), request("pw")).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert!(s.discovery && s.routes.is_empty());
+        assert_eq!(s.pushed.unwrap().routes, ["10.99.0.0/16".parse().unwrap()]);
+        assert!(f.net.state().done.is_empty());
+    }
+
+    #[tokio::test]
+    async fn puts_back_what_goes_missing() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), request("pw")).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        let dest = "10.50.0.0/16".parse().unwrap();
+        f.net.state().table.routes.retain(|r| r.dest != dest);
+        for _ in 0..600 {
+            if f.net.state().table.routes.iter().any(|r| r.dest == dest) {
+                return;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the route did not come back");
+    }
+
+    #[tokio::test]
+    async fn takes_running_tunnels_back_and_cleans_up_dead_ones() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), request("pw")).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        // a dead one: a pid no simulation has, with a DNS entry left behind
+        let mut dead = f.mgr.journal.load_all().remove(0);
+        dead.id = "gone".into();
+        dead.pid = Some(1);
+        dead.socket = f.mgr.layout.socket("gone");
+        let mut key = f.net.state().dns["tunneldeck-acme"].clone();
+        key.key = "tunneldeck-gone".into();
+        dead.applied = apply::Applied { iface: Some("utun7".into()), dns: Some(key.clone()), ..Default::default() };
+        f.net.state().dns.insert(key.key.clone(), key);
+        f.mgr.journal.write(&dead).unwrap();
+
+        // the service dies, and a new one starts over the same system
+        f.mgr.abandon_all();
+        let Launcher::Sim(sim) = &f.mgr.launcher else { unreachable!() };
+        let again = Manager::new(f.net.clone(), Launcher::Sim(sim.clone()), f.mgr.layout.clone()).unwrap();
+        again.recover().await;
+        let s = until(&again, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert_eq!(s.routes.len(), 2);
+        assert!(!f.net.state().dns.contains_key("tunneldeck-gone"));
+        assert_eq!(again.journal.load_all().len(), 1);
+        // nothing added twice
+        let dest = "10.50.0.0/16".parse().unwrap();
+        assert_eq!(f.net.state().table.routes.iter().filter(|r| r.dest == dest).count(), 1);
+
+        // uninstalling: the service is stopped first
+        again.abandon_all();
+        again.stop_all().await;
+        assert!(again.journal.load_all().is_empty());
+        assert!(f.net.state().dns.is_empty());
+    }
+
+    #[tokio::test]
+    async fn refuses_bad_requests_up_front() {
+        let f = fixture();
+        let bad_config = StackRequest::OpenVpn { config: Secret::new("client\nup /tmp/x.sh\n"), username: None, password: None };
+        assert!(matches!(f.mgr.connect("acme".into(), "Acme".into(), routing(), bad_config), Err(ConnectError::Refused(_))));
+        let no_password = StackRequest::OpenVpn {
+            config: Secret::new("client\ndev tun\nremote vpn.example.com\nauth-user-pass\n"),
+            username: None,
+            password: None,
+        };
+        assert!(f.mgr.connect("acme".into(), "Acme".into(), routing(), no_password).is_err());
+        assert!(f.mgr.connect("Bad Id".into(), "Acme".into(), routing(), request("pw")).is_err());
+        assert!(f.mgr.sessions().is_empty());
+    }
+}

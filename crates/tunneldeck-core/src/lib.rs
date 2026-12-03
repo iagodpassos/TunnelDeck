@@ -15,6 +15,7 @@ pub mod profile;
 pub mod routes;
 pub mod scutil;
 pub mod secret;
+pub mod session;
 pub mod session_file;
 pub mod snapshot;
 pub mod system;

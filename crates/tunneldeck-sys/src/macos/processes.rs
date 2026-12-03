@@ -59,8 +59,27 @@ fn info(pid: libc::pid_t) -> Option<Process> {
     Some(Process { pid: info.pid, ppid: info.ppid, name })
 }
 
+/// When a process started, in microseconds since the epoch: with the pid,
+/// it tells a process from a later one that reused its number.
+pub fn process_started(pid: u32) -> Option<u64> {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: `info` is a plain C struct of exactly `size` bytes.
+    let written =
+        unsafe { libc::proc_pidinfo(pid as libc::pid_t, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (written == size).then(|| info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn knows_when_a_process_started() {
+        let me = std::process::id();
+        let started = super::process_started(me).unwrap();
+        assert_eq!(super::process_started(me), Some(started));
+        assert!(super::process_started(u32::MAX).is_none());
+    }
+
     #[test]
     fn sees_itself_and_root_processes() {
         let all = super::processes().unwrap();

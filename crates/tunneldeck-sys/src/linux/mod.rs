@@ -12,6 +12,14 @@ pub fn execute(_action: &tunneldeck_core::apply::Action) -> Result<()> {
     Err(Error::Unsupported("changing routes and DNS"))
 }
 
+/// When a process started, in clock ticks since boot (`/proc/<pid>/stat`).
+pub fn process_started(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // the name, in parentheses, may hold spaces: count from after it
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
 pub fn route_table() -> Result<RouteSnapshot> {
     Err(Error::Unsupported("reading the routing table"))
 }

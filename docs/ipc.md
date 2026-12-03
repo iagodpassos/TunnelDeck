@@ -12,18 +12,57 @@ bytes of JSON. The client sends requests and the service answers each one, in
 order, with the same `id`. The types are in `tunneldeck-core/src/ipc.rs`.
 
 ```json
-{"id": 1, "request": {"op": "hello", "protocol": 1, "client": "tunneldeck-client 0.1.0"}}
-{"id": 1, "response": {"result": "hello", "protocol": 1, "version": "0.1.0", "authorized": true}}
+{"id": 1, "request": {"op": "hello", "protocol": 2, "client": "tunneldeck-client 0.1.0"}}
+{"id": 1, "response": {"result": "hello", "protocol": 2, "version": "0.1.0", "authorized": true}}
 
 {"id": 2, "request": {"op": "status"}}
 {"id": 2, "response": {"result": "status", "version": "0.1.0", "pid": 123, "uptime_secs": 60, "dev": false}}
 ```
+
+Protocol 2 adds the connections. `connect` answers at once, with `accepted`
+or an error; how the connection goes is in `sessions`, which clients ask for
+as often as they show it. The client reads the credentials and the `.ovpn`
+and sends their contents: the service opens no file and runs no command on a
+client's behalf, and checks everything again (see `docs/security.md`).
+
+```json
+{"id": 3, "request": {"op": "connect", "profile": "acme", "name": "Acme",
+  "routing": {"routes": ["10.50.0.0/16"], "exclude": [], "dns_servers": [],
+              "dns_domains": ["corp.example"], "always_local": ["192.168.1.10"]},
+  "stack": {"kind": "openvpn", "config": "client\ndev tun\n...", "username": "ana", "password": "..."}}}
+{"id": 3, "response": {"result": "accepted"}}
+
+{"id": 4, "request": {"op": "sessions"}}
+{"id": 4, "response": {"result": "sessions", "sessions": [{"id": "acme", "name": "Acme", "stack": "openvpn",
+  "state": "connected", "since": 1764700000, "iface": "utun9",
+  "routes": ["10.50.0.0/16", "10.60.0.53/32"], "dns_domains": ["corp.example"], "discovery": false,
+  "pushed": {"routes": ["10.50.0.0/16"], "dns": ["10.60.0.53"], "domains": ["corp.example"], "redirect_gateway": false},
+  "warnings": [], "dropped": [{"line": 12, "directive": "route", "reason": "routing"}]}]}}
+
+{"id": 5, "request": {"op": "disconnect", "profile": "acme"}}
+{"id": 5, "response": {"result": "accepted"}}
+```
+
+- `routes` empty is discovery: the tunnel comes up and nothing is applied,
+  so that `pushed` shows what the server offers.
+- `dns_servers` empty takes the ones the server pushes.
+- `state` is `starting`, `connecting` (with `step`, openvpn's name for it),
+  `connected`, `reconnecting` (with `reason`), `disconnecting` or `failed`
+  (with `reason`). A failed session stays listed until `disconnect` dismisses
+  it or a new `connect` replaces it.
+- `warnings` are what could not be put in place (an exact network another
+  interface has, no gateway to keep a local host on, a step the system
+  refused); the rest still is.
 
 | Error | When |
 | --- | --- |
 | `unauthorized` | the program is not registered with the service; it may only say `hello` |
 | `protocol_mismatch` | no `hello` yet, or one with another protocol version |
 | `bad_request` | the frame is malformed; it is sent with `id` 0 and the connection is closed |
+| `busy` | the profile is already connected or disconnecting, or 16 already are |
+| `not_found` | nothing to disconnect |
+| `refused` | the configuration or routing would not be safe or valid, or credentials are missing |
+| `unavailable` | the tunnel's program is not trusted, or changed since it was |
 
 Unknown requests and unknown fields are malformed. A connection must say
 `hello` within 5 seconds, and is closed after 5 idle minutes.

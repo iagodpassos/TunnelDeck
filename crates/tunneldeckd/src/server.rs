@@ -16,6 +16,7 @@ use tunneldeck_core::ipc::{
 use tunneldeck_sys::Peer;
 
 use crate::config::Policy;
+use crate::session::Manager;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_CLIENTS: usize = 32;
@@ -53,10 +54,11 @@ pub fn bind(path: &Path, policy: &Policy) -> anyhow::Result<UnixListener> {
 struct Shared {
     policy: Policy,
     started: Instant,
+    manager: Arc<Manager>,
 }
 
-pub async fn serve(listener: UnixListener, policy: Policy) -> anyhow::Result<()> {
-    let shared = Arc::new(Shared { policy, started: Instant::now() });
+pub async fn serve(listener: UnixListener, policy: Policy, manager: Arc<Manager>) -> anyhow::Result<()> {
+    let shared = Arc::new(Shared { policy, started: Instant::now(), manager });
     let slots = Arc::new(Semaphore::new(MAX_CLIENTS));
     loop {
         let slot = slots.clone().acquire_owned().await?;
@@ -133,15 +135,15 @@ async fn client(mut stream: UnixStream, shared: &Shared) -> Result<(), ClientErr
             Err(_) if greeted => return Ok(()),
             Err(e) => return Err(e.into()),
         };
-        let response = respond(&frame.request, authorized, &mut greeted, shared);
+        let response = respond(frame.request, authorized, &mut greeted, shared);
         send(&mut stream, &ResponseFrame { id: frame.id, response }).await?;
     }
 }
 
-fn respond(request: &Request, authorized: bool, greeted: &mut bool, shared: &Shared) -> Response {
+fn respond(request: Request, authorized: bool, greeted: &mut bool, shared: &Shared) -> Response {
     match request {
         Request::Hello { protocol, .. } => {
-            *greeted = *protocol == PROTOCOL_VERSION;
+            *greeted = protocol == PROTOCOL_VERSION;
             Response::Hello { protocol: PROTOCOL_VERSION, version: VERSION.into(), authorized }
         }
         _ if !authorized => refuse(ErrorCode::Unauthorized, "this program is not registered with the service"),
@@ -152,6 +154,17 @@ fn respond(request: &Request, authorized: bool, greeted: &mut bool, shared: &Sha
             uptime_secs: shared.started.elapsed().as_secs(),
             dev: shared.policy.dev,
         },
+        Request::Connect { profile, name, routing, stack } => {
+            match shared.manager.connect(profile, name, routing, stack) {
+                Ok(()) => Response::Accepted {},
+                Err(e) => refuse(e.code(), &e.to_string()),
+            }
+        }
+        Request::Disconnect { profile } => match shared.manager.disconnect(&profile) {
+            Ok(()) => Response::Accepted {},
+            Err(e) => refuse(e.code(), &e.to_string()),
+        },
+        Request::Sessions {} => Response::Sessions { sessions: shared.manager.sessions() },
     }
 }
 
@@ -185,8 +198,8 @@ fn stalled() -> FrameError {
 mod tests {
     use super::*;
 
-    fn shared() -> Shared {
-        Shared { policy: Policy::dev(501, vec![]), started: Instant::now() }
+    fn shared(f: &crate::session::tests::Fixture) -> Shared {
+        Shared { policy: Policy::dev(501, vec![]), started: Instant::now(), manager: f.mgr.clone() }
     }
 
     fn hello(protocol: u32) -> Request {
@@ -200,22 +213,51 @@ mod tests {
         }
     }
 
-    #[test]
-    fn unauthorized_programs_only_get_a_hello() {
-        let (s, mut greeted) = (shared(), false);
-        let r = respond(&hello(PROTOCOL_VERSION), false, &mut greeted, &s);
+    #[tokio::test]
+    async fn unauthorized_programs_only_get_a_hello() {
+        let f = crate::session::tests::fixture();
+        let (s, mut greeted) = (shared(&f), false);
+        let r = respond(hello(PROTOCOL_VERSION), false, &mut greeted, &s);
         assert!(matches!(r, Response::Hello { authorized: false, .. }));
-        assert_eq!(code(respond(&Request::Status {}, false, &mut greeted, &s)), Some(ErrorCode::Unauthorized));
+        assert_eq!(code(respond(Request::Status {}, false, &mut greeted, &s)), Some(ErrorCode::Unauthorized));
+        let connect = Request::Connect {
+            profile: "acme".into(),
+            name: "Acme".into(),
+            routing: crate::session::tests::routing(),
+            stack: crate::session::tests::request("pw"),
+        };
+        assert_eq!(code(respond(connect, false, &mut greeted, &s)), Some(ErrorCode::Unauthorized));
+        assert!(f.mgr.sessions().is_empty());
     }
 
-    #[test]
-    fn the_protocol_is_agreed_on_first() {
-        let (s, mut greeted) = (shared(), false);
-        let status = Request::Status {};
-        assert_eq!(code(respond(&status, true, &mut greeted, &s)), Some(ErrorCode::ProtocolMismatch));
-        respond(&hello(PROTOCOL_VERSION + 1), true, &mut greeted, &s);
-        assert_eq!(code(respond(&status, true, &mut greeted, &s)), Some(ErrorCode::ProtocolMismatch));
-        respond(&hello(PROTOCOL_VERSION), true, &mut greeted, &s);
-        assert!(matches!(respond(&status, true, &mut greeted, &s), Response::Status { dev: true, .. }));
+    #[tokio::test]
+    async fn the_protocol_is_agreed_on_first() {
+        let f = crate::session::tests::fixture();
+        let (s, mut greeted) = (shared(&f), false);
+        let status = || Request::Status {};
+        assert_eq!(code(respond(status(), true, &mut greeted, &s)), Some(ErrorCode::ProtocolMismatch));
+        respond(hello(PROTOCOL_VERSION + 1), true, &mut greeted, &s);
+        assert_eq!(code(respond(status(), true, &mut greeted, &s)), Some(ErrorCode::ProtocolMismatch));
+        respond(hello(PROTOCOL_VERSION), true, &mut greeted, &s);
+        assert!(matches!(respond(status(), true, &mut greeted, &s), Response::Status { dev: true, .. }));
+    }
+
+    #[tokio::test]
+    async fn connects_and_lists() {
+        let f = crate::session::tests::fixture();
+        let (s, mut greeted) = (shared(&f), false);
+        respond(hello(PROTOCOL_VERSION), true, &mut greeted, &s);
+        let connect = || Request::Connect {
+            profile: "acme".into(),
+            name: "Acme".into(),
+            routing: crate::session::tests::routing(),
+            stack: crate::session::tests::request("pw"),
+        };
+        assert!(matches!(respond(connect(), true, &mut greeted, &s), Response::Accepted {}));
+        assert_eq!(code(respond(connect(), true, &mut greeted, &s)), Some(ErrorCode::Busy));
+        let Response::Sessions { sessions } = respond(Request::Sessions {}, true, &mut greeted, &s) else { panic!() };
+        assert_eq!(sessions[0].id, "acme");
+        let gone = Request::Disconnect { profile: "nobody".into() };
+        assert_eq!(code(respond(gone, true, &mut greeted, &s)), Some(ErrorCode::NotFound));
     }
 }
