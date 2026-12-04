@@ -105,11 +105,7 @@ PanelWindow::PanelWindow(QWidget *parent)
 
 void PanelWindow::present()
 {
-    setWindowState(windowState() & ~Qt::WindowMinimized);
-    show();
-    raise();
-    activateWindow();
-    Platform::activate();
+    Platform::bringToFront(this);
 }
 
 QString PanelWindow::displayName(const ConnectionRow &row)
@@ -230,6 +226,9 @@ void PanelWindow::setState(const AppState &state)
 void PanelWindow::installFinished(const QString &error)
 {
     m_install->setEnabled(true);
+    // back from macOS's password dialog
+    if (isVisible())
+        Platform::bringToFront(this);
     if (!error.isEmpty()) {
         auto *box = new QMessageBox(QMessageBox::Warning, windowTitle(),
                                     tr("The service could not be installed."), QMessageBox::Ok, this);

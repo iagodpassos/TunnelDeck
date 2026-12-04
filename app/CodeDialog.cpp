@@ -169,10 +169,8 @@ void CodePrompts::present(const QString &profileId)
     CodeDialog *d = dialog(profileId);
     if (!d)
         return;
-    d->show();
-    d->raise();
-    d->activateWindow();
-    Platform::activate();
+    // it comes when the gateway asks, whatever app is in front then
+    Platform::bringToFront(d);
 }
 
 void CodePrompts::close(const QString &profileId)

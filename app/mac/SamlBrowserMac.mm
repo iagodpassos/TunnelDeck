@@ -331,8 +331,10 @@ constexpr int MaxSubmits = 12;
         [_window orderFront:nil];
         return;
     }
-    Platform::activate();
+    // after 1Password's approval it would open behind (see Platform.h)
     [_window makeKeyAndOrderFront:nil];
+    [_window orderFrontRegardless];
+    Platform::activate();
 }
 
 - (void)close
