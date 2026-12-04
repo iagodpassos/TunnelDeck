@@ -46,6 +46,11 @@ impl Layout {
         self.run.join("s").join(format!("{id}.sock"))
     }
 
+    /// charon's VICI socket, as short.
+    pub fn vici(&self, id: &str) -> PathBuf {
+        self.run.join("s").join(format!("{id}.vici"))
+    }
+
     pub fn log(&self, id: &str) -> PathBuf {
         self.logs.join(format!("{id}.log"))
     }

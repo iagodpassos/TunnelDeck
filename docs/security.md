@@ -65,7 +65,7 @@ Homebrew's files belong to the user. A program of that user could replace
 When the service is installed, it records the SHA-256 of `openvpn` and of
 every library it loads from outside the system (read from its load commands,
 following `@rpath` and `@loader_path`), and before each start it checks them
-all again and refuses to run anything that changed (openfortivpn alike). Updating openvpn through
+all again and refuses to run anything that changed (openfortivpn and charon alike). Updating openvpn through
 Homebrew therefore needs the service reinstalled ("Update…" in the app),
 with an administrator's password. Between checking a file and running it
 there is still a window; root-owned copies, *planned* for some of the
@@ -108,6 +108,32 @@ openfortivpn gets the same treatment, with differences of its own:
 - It is stopped by a signal to its process group; it logs out and ends pppd
   itself, and pppd also hangs up if openfortivpn is killed, when the terminal
   between them closes. An orphan pppd would show in the audit.
+
+IPsec runs through a charon (strongSwan's daemon) of the service's own, one
+at a time, and never the one the scripts start:
+
+- Its `strongswan.conf` is the service's, in a directory only root can
+  enter, named with `STRONGSWAN_CONF`; the one in the Homebrew prefix, and
+  the `strongswan.d` files beside it, belong to the user and are never read.
+  It loads only the plugins it lists (`charon.load`): no `stroke` (which
+  reads `ipsec.conf` and `ipsec.secrets`), no `updown` (which runs a script
+  as root), no `osx-attr` or `resolve` (which would hand the system's DNS to
+  the gateway), no `curl`. charon opens plugins by itself, so the trust
+  records each of those, and what they load, along with charon.
+- The connection and its secrets (the pre-shared key and the XAuth
+  password) go in over its VICI socket, in a directory only root can enter,
+  and live in charon's memory alone: nothing is written to a file. The
+  connection is built from checked fields (hosts, identities, networks,
+  proposals), never from text the client sends.
+- Routes are the service's (`install_routes = no`); charon only puts the
+  virtual address on an interface of its own.
+- A one-time code, when the gateway asks for one, goes to `/etc/ipsec.otp`
+  (root's directory, a new file of mode 0600), where the patched charon reads
+  it and deletes it; one left over is deleted when the session ends.
+- What it logs goes to a file only root reads, followed and copied into the
+  user's log, as with openfortivpn.
+- It is stopped through VICI (the gateway hears of it) and then by a
+  signal; it takes its SAs, policies and interface with it.
 
 **The installation itself** runs a script from the app, which the user can
 write to, with an administrator's password. A malicious program could change

@@ -162,6 +162,8 @@ pub fn xauth(id: &str, username: &str, password: &Secret) -> Message {
 /// charon's `strongswan.conf`, written by the service where only root can
 /// reach, and named with `STRONGSWAN_CONF`: the one in the Homebrew prefix
 /// belongs to the user. Its log goes to standard error, level 1.
+/// It gives up on a silent gateway after about 47 s (three retransmissions)
+/// rather than 165 s, so that the backup is tried sooner.
 pub fn strongswan_conf(vici: &Path) -> Result<String, Invalid> {
     let socket = vici.to_str().filter(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)));
     let Some(socket) = socket else { return invalid("vici socket", format!("{}", vici.display())) };
@@ -169,6 +171,7 @@ pub fn strongswan_conf(vici: &Path) -> Result<String, Invalid> {
         "charon {{\n\
          \x20   install_routes = no\n\
          \x20   install_virtual_ip = yes\n\
+         \x20   retransmit_tries = 3\n\
          \x20   load = {plugins}\n\
          \x20   filelog {{\n\
          \x20       stderr {{\n\
@@ -267,6 +270,7 @@ mod tests {
         let conf = strongswan_conf(Path::new("/var/run/tunneldeck/s/acme.vici")).unwrap();
         assert!(conf.contains("socket = unix:///var/run/tunneldeck/s/acme.vici\n"));
         assert!(conf.contains("install_routes = no\n"));
+        assert!(conf.contains("retransmit_tries = 3\n"));
         let load = conf.lines().find_map(|l| l.trim().strip_prefix("load = ")).unwrap();
         for absent in ["stroke", "updown", "osx-attr", "resolve", "curl"] {
             assert!(!load.split(' ').any(|p| p == absent), "{absent}");

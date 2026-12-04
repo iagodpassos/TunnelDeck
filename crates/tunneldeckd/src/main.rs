@@ -7,7 +7,9 @@ mod layout;
 mod macho;
 mod server;
 mod session;
+mod simcharon;
 mod tools;
+mod vici;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

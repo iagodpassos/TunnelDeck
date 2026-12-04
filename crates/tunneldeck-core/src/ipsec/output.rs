@@ -16,7 +16,8 @@ pub enum Line {
     CodeTimedOut,
     Tun(String),
     VirtualIp(Ipv4Addr),
-    /// The gateway never answered.
+    /// The gateway never answered: charon gave up on the IKE_SA. Not "giving
+    /// up after N retransmits", which also ends a dead peer's established SA.
     NoAnswer,
     /// The gateway turned the XAuth login down.
     Refused,
@@ -50,7 +51,7 @@ pub fn parse(line: &str) -> Line {
     if let Some(ip) = msg.strip_prefix("installing new virtual IP ").and_then(|s| s.trim().parse().ok()) {
         return Line::VirtualIp(ip);
     }
-    if msg.starts_with("giving up after") {
+    if msg.starts_with("establishing IKE_SA failed, peer not responding") {
         return Line::NoAnswer;
     }
     // "(myself) failed" is also logged when the gateway goes on to ask for a
@@ -85,7 +86,8 @@ mod tests {
             Line::CodeAsked
         );
         assert_eq!(parse("Dec  3 20:15:50 12[IKE] xauth-totp: timeout waiting for /etc/ipsec.otp"), Line::CodeTimedOut);
-        assert_eq!(parse("Dec  3 20:16:00 08[IKE] giving up after 5 retransmits"), Line::NoAnswer);
+        assert_eq!(parse("Dec  3 20:16:00 08[IKE] establishing IKE_SA failed, peer not responding"), Line::NoAnswer);
+        assert_eq!(parse("Dec  3 20:16:00 08[IKE] giving up after 5 retransmits"), Line::Other);
         assert_eq!(parse("Dec  3 20:16:00 08[IKE] XAuth authentication of 'ana' (myself) failed"), Line::Other);
         assert_eq!(parse("Dec  3 20:16:00 08[IKE] received AUTHENTICATION_FAILED error notify"), Line::Refused);
         assert!(matches!(parse("Dec  3 20:16:00 08[IKE] no shared key found for 'a'[1.2.3.4] - 'b'[5.6.7.8]"), Line::Failed(_)));

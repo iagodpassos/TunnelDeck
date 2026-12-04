@@ -50,6 +50,18 @@ pub struct Launched {
     pub exited: oneshot::Receiver<String>,
 }
 
+/// charon, and what it logs.
+pub struct Logging {
+    pub launched: Launched,
+    pub output: Output,
+}
+
+/// Where the patched charon waits for a one-time code (`/etc` is root's).
+pub const OTP_FILE: &str = "/etc/ipsec.otp";
+/// charon's pid file. One left by a charon that was killed keeps the next
+/// from starting, should its number be some other process's by then.
+const CHARON_PID: &str = "/var/run/charon.pid";
+
 /// openfortivpn, with its standard input to answer it and what it prints.
 pub struct Talking {
     pub launched: Launched,
@@ -119,8 +131,48 @@ impl Launcher {
         }
     }
 
-    /// What an openfortivpn taken back after a restart prints from now on.
-    pub fn follow_forti(&self, output: &Path, log: &Path, log_owner: Option<u32>) -> io::Result<Output> {
+    /// charon, its configuration named by `STRONGSWAN_CONF`, its VICI socket
+    /// at `spec.socket`.
+    pub fn launch_charon(&self, spec: &Spec, otp: &Path) -> io::Result<Logging> {
+        match self {
+            Launcher::Real(_) => match self.tool(Stack::Ipsec) {
+                Some(tool) => {
+                    if self.other_charon().is_none() {
+                        let _ = fs::remove_file(CHARON_PID);
+                    }
+                    spawn_charon(tool, spec)
+                }
+                None => Err(io::Error::new(io::ErrorKind::NotFound, "charon is not trusted")),
+            },
+            Launcher::Sim(sim) => Ok(sim.launch_charon(spec.socket, otp)),
+        }
+    }
+
+    /// Where a one-time code goes for charon to read.
+    pub fn otp_file(&self, layout: &crate::layout::Layout) -> PathBuf {
+        match self {
+            Launcher::Real(_) => OTP_FILE.into(),
+            Launcher::Sim(_) => layout.run.join("ipsec.otp"),
+        }
+    }
+
+    /// A charon the service did not start: the system takes one at a time
+    /// (its pid file, the IKE ports).
+    pub fn other_charon(&self) -> Option<u32> {
+        match self {
+            Launcher::Real(_) => {
+                tunneldeck_sys::processes().ok()?.into_iter().find(|p| p.name == "charon").map(|p| p.pid)
+            }
+            Launcher::Sim(sim) => match sim.foreign_charon.load(Ordering::Relaxed) {
+                0 => None,
+                pid => Some(pid),
+            },
+        }
+    }
+
+    /// What an openfortivpn or a charon taken back after a restart prints
+    /// from now on.
+    pub fn follow_output(&self, output: &Path, log: &Path, log_owner: Option<u32>) -> io::Result<Output> {
         match self {
             Launcher::Real(_) => follow(output, true, Some(append_log(log, log_owner)?)),
             // a simulation does not outlive the service
@@ -301,6 +353,28 @@ fn spawn_forti(tool: &Tool, spec: &Spec) -> io::Result<Talking> {
     Ok(Talking { launched: reap(child, "openfortivpn")?, input: Box::new(input), output })
 }
 
+/// What it logs goes to a file only root reads, as openfortivpn's does. The
+/// configuration names no other file of the user's: only the plugins it
+/// lists are loaded, and nothing is included.
+fn spawn_charon(tool: &Tool, spec: &Spec) -> io::Result<Logging> {
+    let log = open_log(spec.log, spec.log_owner)?;
+    let path = spec.dir.join("output");
+    let output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)?;
+    let child = command(tool, spec.dir)
+        .env("STRONGSWAN_CONF", spec.config)
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(output)
+        .spawn()?;
+    let output = follow(&path, false, Some(log))?;
+    Ok(Logging { launched: reap(child, "charon")?, output })
+}
+
 /// Output that never comes, and never ends either: an ended output would
 /// mean the program is gone.
 pub fn silent() -> Output {
@@ -359,6 +433,8 @@ pub fn watch(mgr: Arc<crate::session::Manager>, pid: u32, started: u64, name: &'
 
 /// Simulated openvpn and openfortivpn processes.
 pub struct Sim {
+    /// A charon of someone else's, as far as the simulation goes.
+    pub foreign_charon: AtomicU32,
     net: Arc<FakeNet>,
     next: AtomicU32,
     live: Mutex<HashMap<u32, SimHandle>>,
@@ -373,7 +449,7 @@ struct SimHandle {
 
 impl Sim {
     pub fn new(net: Arc<FakeNet>) -> Arc<Self> {
-        Arc::new(Self { net, next: AtomicU32::new(0), live: Mutex::new(HashMap::new()) })
+        Arc::new(Self { foreign_charon: AtomicU32::new(0), net, next: AtomicU32::new(0), live: Mutex::new(HashMap::new()) })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u32, SimHandle>> {
@@ -419,6 +495,24 @@ impl Sim {
         });
         self.lock().insert(pid, SimHandle { management: None, task, iface });
         Talking { launched: Launched { pid, started: 1, exited }, input: Box::new(ours), output }
+    }
+
+    fn launch_charon(self: &Arc<Self>, socket: &Path, otp: &Path) -> Logging {
+        let (pid, n, _) = self.next();
+        let iface = format!("utun{}", 100 + n % 900);
+        let local = std::net::Ipv4Addr::new(10, 97, (n % 250) as u8, 2);
+        let (clients, rx) = mpsc::channel(1);
+        let (out, output) = mpsc::channel(64);
+        let (tx, exited) = oneshot::channel();
+        let charon = crate::simcharon::Charon::new(out, self.net.clone(), &iface, local, otp);
+        let me = self.clone();
+        let task = tokio::spawn(async move {
+            let why = charon.run(rx).await;
+            me.end(pid);
+            let _ = tx.send(why);
+        });
+        self.lock().insert(pid, SimHandle { management: Some((socket.to_owned(), clients)), task, iface });
+        Logging { launched: Launched { pid, started: 1, exited }, output }
     }
 
     async fn connect(&self, socket: &Path) -> io::Result<DuplexStream> {

@@ -31,6 +31,8 @@ use crate::journal::{Entry, Journal};
 use crate::launch::{self, Input, Io, Launcher, Output, Spec, program};
 use crate::layout::{Layout, private_dir};
 
+mod ipsec;
+
 const MAX_SESSIONS: usize = 16;
 /// How often the routes are checked against the system.
 const RECONCILE: Duration = Duration::from_secs(3);
@@ -139,8 +141,9 @@ impl Manager {
                 forti::config::password(password.expose()).map_err(|e| refused(&e))?;
                 (Prepared::Forti(Zeroizing::new(text)), Stack::Forti, Vec::new(), Some(username), Some(password))
             }
-            StackRequest::Ipsec { .. } => {
-                return Err(ConnectError::Unavailable("this service does not connect IPsec yet".into()));
+            StackRequest::Ipsec { gateway, username, password, psk } => {
+                let plan = ipsec::Plan::new(&id, &gateway, &username, &password, &psk).map_err(|e| refused(&e))?;
+                (Prepared::Ipsec(plan), Stack::Ipsec, Vec::new(), None, None)
             }
         };
         self.launcher.check(kind).map_err(ConnectError::Unavailable)?;
@@ -150,6 +153,18 @@ impl Manager {
             && !h.info.borrow().state.is_over()
         {
             return Err(ConnectError::Busy(format!("{name} is already connected or busy")));
+        }
+        if kind == Stack::Ipsec {
+            // one charon at a time: its pid file and the IKE ports are the system's
+            let other = sessions.values().map(|h| h.info.borrow()).find(|i| i.stack == Stack::Ipsec && !i.state.is_over());
+            if let Some(other) = other {
+                return Err(ConnectError::Busy(format!("{} is connected over IPsec: one IPsec connection at a time", other.name)));
+            }
+            if let Some(pid) = self.launcher.other_charon() {
+                return Err(ConnectError::Unavailable(format!(
+                    "another charon is running (pid {pid}), perhaps strongSwan started by a script: stop it first"
+                )));
+            }
         }
         let live = sessions.values().filter(|h| !h.info.borrow().state.is_over()).count();
         if live >= MAX_SESSIONS {
@@ -164,6 +179,7 @@ impl Manager {
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let socket = match kind {
             Stack::Forti => self.layout.session_dir(&id).join("output"),
+            Stack::Ipsec => self.layout.vici(&id),
             _ => self.layout.socket(&id),
         };
         let entry = Entry {
@@ -218,7 +234,7 @@ impl Manager {
     pub async fn recover(self: &Arc<Self>) {
         for entry in self.journal.load_all() {
             let alive = matches!((entry.pid, entry.started), (Some(p), Some(s)) if self.launcher.alive(p, s));
-            if alive && matches!(entry.stack, Stack::OpenVpn | Stack::Forti) {
+            if alive && matches!(entry.stack, Stack::OpenVpn | Stack::Forti | Stack::Ipsec) {
                 eprintln!("{}: taking the running tunnel back", entry.id);
                 let mut info = SessionInfo::new(&entry.id, &entry.name, entry.stack);
                 info.discovery = entry.routing.is_discovery();
@@ -283,6 +299,8 @@ impl Manager {
 enum Prepared {
     OpenVpn(Zeroizing<String>),
     Forti(Zeroizing<String>),
+    /// What goes to charon over VICI once it runs.
+    Ipsec(ipsec::Plan),
 }
 
 enum Start {
@@ -297,6 +315,9 @@ enum Running {
     /// Its standard input (none after a restart of the service) and what it
     /// prints.
     Forti { input: Option<Input>, output: Output },
+    /// Its VICI socket, reached once it is open, and what it logs. What it
+    /// is to load, unless it was taken back after a restart.
+    Ipsec { output: Output, plan: Option<ipsec::Plan> },
 }
 
 /// The session's side of what ties it to its handle.
@@ -427,8 +448,12 @@ impl Session {
                 let _ = fs::remove_dir_all(&dir);
                 private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
                 let (name, config) = match &prepared {
-                    Prepared::OpenVpn(c) => ("config.ovpn", c),
-                    Prepared::Forti(c) => ("config", c),
+                    Prepared::OpenVpn(c) => ("config.ovpn", c.clone()),
+                    Prepared::Forti(c) => ("config", c.clone()),
+                    Prepared::Ipsec(_) => {
+                        let conf = tunneldeck_core::ipsec::config::strongswan_conf(&self.entry.socket).map_err(|e| e.to_string())?;
+                        ("strongswan.conf", Zeroizing::new(conf))
+                    }
                 };
                 let path = dir.join(name);
                 write_private(&path, config.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -450,6 +475,11 @@ impl Session {
                         let t = self.mgr.launcher.launch_forti(&spec).map_err(cannot)?;
                         (t.launched, Running::Forti { input: Some(t.input), output: t.output })
                     }
+                    Prepared::Ipsec(plan) => {
+                        let otp = self.mgr.launcher.otp_file(&self.mgr.layout);
+                        let l = self.mgr.launcher.launch_charon(&spec, &otp).map_err(cannot)?;
+                        (l.launched, Running::Ipsec { output: l.output, plan: Some(plan) })
+                    }
                 };
                 self.entry.pid = Some(launched.pid);
                 self.entry.started = Some(launched.started);
@@ -464,17 +494,17 @@ impl Session {
                     return Err("nothing to take back".into());
                 };
                 self.info.send_modify(|i| i.pid = Some(pid));
+                let layout = &self.mgr.layout;
+                let follow = |path: &std::path::Path| {
+                    self.mgr
+                        .launcher
+                        .follow_output(path, &layout.log(&id), layout.log_owner)
+                        // the tunnel matters more than its log
+                        .unwrap_or_else(|_| launch::silent())
+                };
                 let running = match self.entry.stack {
-                    Stack::Forti => {
-                        let layout = &self.mgr.layout;
-                        let output = self
-                            .mgr
-                            .launcher
-                            .follow_forti(&self.entry.socket, &layout.log(&id), layout.log_owner)
-                            // the tunnel matters more than its log
-                            .unwrap_or_else(|_| launch::silent());
-                        Running::Forti { input: None, output }
-                    }
+                    Stack::Forti => Running::Forti { input: None, output: follow(&self.entry.socket) },
+                    Stack::Ipsec => Running::Ipsec { output: follow(&layout.session_dir(&id).join("output")), plan: None },
                     _ => Running::OpenVpn,
                 };
                 Ok((launch::watch(self.mgr.clone(), pid, started, self.program()), running))
@@ -489,12 +519,16 @@ impl Session {
                 Ok(io) => return Ok(io),
                 Err(_) if tokio::time::Instant::now() < deadline => {}
                 Err(e) => {
-                    self.fail(format!("openvpn's management interface did not answer: {e}"));
+                    let what = match self.entry.stack {
+                        Stack::Ipsec => "charon's control socket",
+                        _ => "openvpn's management interface",
+                    };
+                    self.fail(format!("{what} did not answer: {e}"));
                     return Err(End::Stop);
                 }
             }
             tokio::select! {
-                why = &mut *exited => return Err(End::Exited(why.unwrap_or_else(|_| "openvpn ended".into()))),
+                why = &mut *exited => return Err(End::Exited(why.unwrap_or_else(|_| format!("{} ended", self.program())))),
                 _ = sleep(Duration::from_millis(100)) => {}
             }
         }
@@ -511,6 +545,7 @@ impl Session {
                 Err(end) => end,
             },
             Running::Forti { input, output } => self.converse_forti(input, output, &mut exited).await,
+            Running::Ipsec { output, plan } => self.converse_ipsec(output, plan, &mut exited).await,
         };
         if let End::Exited(why) = end
             && !self.stopping
@@ -1105,8 +1140,9 @@ pub mod tests {
         }
     }
 
-    async fn until(mgr: &Manager, id: &str, what: impl Fn(Option<&SessionInfo>) -> bool) -> Option<SessionInfo> {
-        for _ in 0..200 {
+    pub async fn until(mgr: &Manager, id: &str, what: impl Fn(Option<&SessionInfo>) -> bool) -> Option<SessionInfo> {
+        // an IPsec login turned down takes a few seconds to tell
+        for _ in 0..800 {
             let found = mgr.sessions().into_iter().find(|s| s.id == id);
             if what(found.as_ref()) {
                 return found;
@@ -1116,7 +1152,7 @@ pub mod tests {
         panic!("{id} never got there: {:?}", mgr.sessions());
     }
 
-    fn state(s: Option<&SessionInfo>) -> Option<&SessionState> {
+    pub fn state(s: Option<&SessionInfo>) -> Option<&SessionState> {
         s.map(|s| &s.state)
     }
 
