@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::dictionary::CFDictionary;
+use core_foundation::number::CFNumber;
 use core_foundation::string::CFString;
 use tunneldeck_core::apply::{Action, DNS_KEY_PREFIX, DnsSetting};
 use tunneldeck_core::ipsec::kernel::Kernel;
@@ -134,7 +135,11 @@ fn dns_dict(dns: &DnsSetting) -> Result<CFDictionary> {
         // who owns it, for the audit to tell a live entry from a dead one
         (CFString::new("TunnelDeckInterface"), CFString::new(iface_name(&dns.iface)?).as_CFType()),
     ];
-    if !dns.match_only {
+    if dns.match_only {
+        // configd adds the match domains to the system's search list unless
+        // told not to (a key it knows, though not in the SDK's headers)
+        pairs.push((CFString::new("SupplementalMatchDomainsNoSearch"), CFNumber::from(1).as_CFType()));
+    } else {
         // the system's search list takes them in
         pairs.push((CFString::new("SearchDomains"), strings(&dns.domains)));
     }
@@ -195,6 +200,14 @@ mod tests {
         let only: CFDictionary = unsafe { CFDictionary::wrap_under_get_rule(only.as_concrete_TypeRef()) };
         assert_eq!(super::super::dns::strings(&only, "SupplementalMatchDomains"), ["corp.example", "lab.example"]);
         assert!(super::super::dns::strings(&only, "SearchDomains").is_empty());
+        let no_search = |d: &CFDictionary| {
+            let value = d.find(CFString::new("SupplementalMatchDomainsNoSearch").as_CFTypeRef())?;
+            // SAFETY: a CF object kept alive by the dictionary.
+            let value = unsafe { CFType::wrap_under_get_rule(*value) };
+            value.downcast::<CFNumber>()?.to_i32()
+        };
+        assert_eq!(no_search(&only), Some(1));
+        assert_eq!(no_search(&dict), None);
         assert!(dns_dict(&DnsSetting { iface: "utun9\n".into(), ..dns }).is_err());
     }
 }
