@@ -159,6 +159,7 @@ fn describe(s: &SessionInfo) -> String {
         }
         SessionState::Disconnecting => "disconnecting".to_owned(),
         SessionState::Failed { reason } => format!("failed: {reason}"),
+        SessionState::Expired { reason } => format!("expired: {reason}"),
     };
     match &s.iface {
         Some(iface) if !s.state.is_over() => format!("{state} ({iface})"),
@@ -356,7 +357,7 @@ fn connect_profile(id: &str, wait: bool, endpoint: &Endpoint) -> anyhow::Result<
                 }
                 return Ok(true);
             }
-            SessionState::Failed { .. } => return Ok(false),
+            SessionState::Failed { .. } | SessionState::Expired { .. } => return Ok(false),
             // once per request of the gateway
             SessionState::NeedsCode { until } if asked != Some(until) => {
                 asked = Some(until);

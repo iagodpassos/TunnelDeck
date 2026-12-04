@@ -37,6 +37,10 @@ pub struct Entry {
     /// What charon put in the kernel, to remove should it be killed.
     #[serde(default)]
     pub ipsec: Option<Kernel>,
+    /// What marks the lines of the hook openconnect runs, to know them
+    /// again after a restart.
+    #[serde(default)]
+    pub nonce: Option<String>,
 }
 
 pub struct Journal {
@@ -109,6 +113,7 @@ mod tests {
             applied: Applied { iface: Some("utun9".into()), ..Default::default() },
             pushed: None,
             ipsec: None,
+            nonce: None,
         }
     }
 

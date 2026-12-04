@@ -70,6 +70,22 @@ fn route(args: &[String], deleting: bool) -> Result<()> {
     Err(Error::Other { what: "route", reason })
 }
 
+/// As openconnect's vpnc-script does on macOS.
+pub fn set_address(iface: &str, addr: std::net::Ipv4Addr, mtu: u16) -> Result<()> {
+    let out = Command::new("/sbin/ifconfig")
+        .args([iface_name(iface)?, "inet", &addr.to_string(), &addr.to_string(), "netmask", "255.255.255.255"])
+        .args(["mtu", &mtu.to_string(), "up"])
+        .env_clear()
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|source| Error::Io { what: "/sbin/ifconfig", source })?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr);
+    Err(Error::Other { what: "ifconfig", reason: text.lines().next().unwrap_or("failed").trim().to_owned() })
+}
+
 const SETKEY: &str = "/usr/sbin/setkey";
 
 /// The SAs and policies, through `setkey`; whether the policies are gone is

@@ -28,6 +28,10 @@ const OPENFORTIVPN: [&str; 2] = ["/opt/homebrew/bin/openfortivpn", "/usr/local/b
 #[cfg(not(target_os = "macos"))]
 const OPENFORTIVPN: [&str; 2] = ["/usr/bin/openfortivpn", "/usr/sbin/openfortivpn"];
 #[cfg(target_os = "macos")]
+const OPENCONNECT: [&str; 2] = ["/opt/homebrew/bin/openconnect", "/usr/local/bin/openconnect"];
+#[cfg(not(target_os = "macos"))]
+const OPENCONNECT: [&str; 2] = ["/usr/sbin/openconnect", "/usr/bin/openconnect"];
+#[cfg(target_os = "macos")]
 const CHARON: [&str; 2] = ["/opt/homebrew/opt/strongswan/libexec/ipsec/charon", "/usr/local/opt/strongswan/libexec/ipsec/charon"];
 #[cfg(not(target_os = "macos"))]
 const CHARON: [&str; 2] = ["/usr/lib/ipsec/charon", "/usr/libexec/ipsec/charon"];
@@ -42,6 +46,8 @@ pub struct Tools {
     /// strongSwan's daemon, with the plugins it loads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charon: Option<Tool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openconnect: Option<Tool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +172,7 @@ pub fn describe_installed() -> Tools {
     Tools {
         openvpn: find("openvpn", &OPENVPN),
         openfortivpn: find("openfortivpn", &OPENFORTIVPN),
+        openconnect: find("openconnect", &OPENCONNECT),
         charon: CHARON.iter().map(Path::new).find(|p| p.exists()).and_then(|p| match describe_charon(p) {
             Ok(tool) => Some(tool),
             Err(e) => {

@@ -12,8 +12,8 @@ bytes of JSON. The client sends requests and the service answers each one, in
 order, with the same `id`. The types are in `tunneldeck-core/src/ipc.rs`.
 
 ```json
-{"id": 1, "request": {"op": "hello", "protocol": 4, "client": "tunneldeck-client 0.1.0"}}
-{"id": 1, "response": {"result": "hello", "protocol": 4, "version": "0.1.0", "authorized": true}}
+{"id": 1, "request": {"op": "hello", "protocol": 5, "client": "tunneldeck-client 0.1.0"}}
+{"id": 1, "response": {"result": "hello", "protocol": 5, "version": "0.1.0", "authorized": true}}
 
 {"id": 2, "request": {"op": "status"}}
 {"id": 2, "response": {"result": "status", "version": "0.1.0", "pid": 123, "uptime_secs": 60, "dev": false}}
@@ -71,14 +71,30 @@ code, when the gateway asks for one, is answered as in protocol 3.
             "username": "ana", "password": "...", "psk": "..."}}}
 ```
 
+Protocol 5 adds Cisco Secure Access through openconnect, with the session a
+SAML login got: the client does the login (as the user) and sends the
+gateway's URL, its certificate's pin, the client it was told to be and the
+cookie. The service runs no login. A session the gateway stops taking after
+it was up ends in `expired`, which a new login brings back; one it refuses
+from the start ends in `failed`.
+
+```json
+{"id": 9, "request": {"op": "connect", "profile": "delta", "name": "Delta", "routing": {"routes": ["10.90.0.0/16"]},
+  "stack": {"kind": "cisco", "gateway": {"url": "https://vpn.example.com/corp",
+            "fingerprint": "pin-sha256:...", "user_agent": "AnyConnect Darwin_i386 4.7.00136", "version": "4.7.00136"},
+            "cookie": "..."}}}
+```
+
 - `routes` empty is discovery: the tunnel comes up and nothing is applied,
   so that `pushed` shows what the server offers.
-- `dns_servers` empty takes the ones the server pushes.
+- `dns_servers` empty takes the ones the server pushes; for Cisco,
+  `dns_domains` empty takes its domains too.
 - `state` is `starting`, `connecting` (with `step`, openvpn's name for it,
   or the closest one for other stacks), `connected`, `reconnecting` (with
   `reason`), `needs_code` (with `until`, in seconds since the epoch),
-  `disconnecting` or `failed` (with `reason`). A failed session stays listed
-  until `disconnect` dismisses it or a new `connect` replaces it.
+  `disconnecting`, `failed` or `expired` (both with `reason`). A failed or
+  expired session stays listed until `disconnect` dismisses it or a new
+  `connect` replaces it.
 - `warnings` are what could not be put in place (an exact network another
   interface has, no gateway to keep a local host on, a step the system
   refused); the rest still is.
@@ -91,7 +107,7 @@ code, when the gateway asks for one, is answered as in protocol 3.
 | `busy` | the profile is already connected or disconnecting, or 16 already are |
 | `not_found` | nothing to disconnect or answer |
 | `refused` | the configuration or routing would not be safe or valid, credentials are missing, or no code is awaited |
-| `unavailable` | the tunnel's program is not trusted, or changed since it was |
+| `unavailable` | the tunnel's program is not trusted, or changed since it was, or another of its kind runs (charon, openconnect) |
 
 Unknown requests and unknown fields are malformed. A connection must say
 `hello` within 5 seconds, and is closed after 5 idle minutes.

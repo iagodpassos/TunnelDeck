@@ -5,6 +5,7 @@
 //! changes nothing on the machine).
 
 use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
 use std::sync::{Mutex, MutexGuard};
 
 use tunneldeck_core::apply::{Action, DnsSetting};
@@ -21,6 +22,9 @@ pub trait Net: Send + Sync {
     fn execute(&self, action: &Action) -> Result<()>;
     /// Removes what a charon that did not stop left in the kernel.
     fn forget_ipsec(&self, kernel: &Kernel) -> Result<()>;
+    /// Gives a tunnel's interface its address (point to point, to itself)
+    /// and MTU, and brings it up: openconnect leaves that to its script.
+    fn set_address(&self, iface: &str, addr: Ipv4Addr, mtu: u16) -> Result<()>;
 }
 
 /// The machine's own network configuration.
@@ -41,6 +45,10 @@ impl Net for System {
 
     fn forget_ipsec(&self, kernel: &Kernel) -> Result<()> {
         crate::platform::forget_ipsec(kernel)
+    }
+
+    fn set_address(&self, iface: &str, addr: Ipv4Addr, mtu: u16) -> Result<()> {
+        crate::platform::set_address(iface, addr, mtu)
     }
 }
 
@@ -121,12 +129,20 @@ impl Net for FakeNet {
         self.state().ipsec_forgotten.push(kernel.clone());
         Ok(())
     }
+
+    fn set_address(&self, iface: &str, addr: Ipv4Addr, _mtu: u16) -> Result<()> {
+        iface_name(iface)?;
+        let mut s = self.state();
+        match s.interfaces.iter_mut().find(|i| i.name == iface) {
+            Some(i) => i.ipv4 = vec![addr],
+            None => return Err(Error::Other { what: "interface", reason: format!("{iface} does not exist") }),
+        }
+        Ok(())
+    }
 }
 
 /// An interface name as the kernel makes them (`utun9`, `en0`), checked
 /// before it goes on a command line.
-// Linux changes nothing yet
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn iface_name(name: &str) -> Result<&str> {
     let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let ok = !letters.is_empty()

@@ -12,6 +12,11 @@ pub fn execute(_action: &tunneldeck_core::apply::Action) -> Result<()> {
     Err(Error::Unsupported("changing routes and DNS"))
 }
 
+/// Comes with the Linux service.
+pub fn set_address(_iface: &str, _addr: std::net::Ipv4Addr, _mtu: u16) -> Result<()> {
+    Err(Error::Unsupported("configuring a tunnel's interface"))
+}
+
 /// Comes with IPsec on Linux (XFRM).
 pub fn forget_ipsec(_kernel: &tunneldeck_core::ipsec::kernel::Kernel) -> Result<()> {
     Err(Error::Unsupported("IPsec"))

@@ -38,6 +38,9 @@ Usage: tunneldeckd            run as the installed service (needs root)
                               programs the service runs
        tunneldeckd --stop-all ends every tunnel and undoes its changes, with
                               the service stopped (for uninstalling)
+       tunneldeckd vpnc-hook NONCE
+                              openconnect's script: prints what openconnect
+                              gave it, on one line, for the service
        tunneldeckd --version";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,13 +50,21 @@ enum Mode {
     DescribeTools,
     StopAll,
     Version,
+    Hook { nonce: String },
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Mode> {
     let mut dev = false;
     let mut socket = None;
     let mut clients = Vec::new();
-    let mut args = args.into_iter();
+    let mut args = args.into_iter().peekable();
+    if args.peek().is_some_and(|a| a == "vpnc-hook") {
+        let (_, nonce, rest) = (args.next(), args.next(), args.next());
+        return match (nonce, rest) {
+            (Some(nonce), None) => Ok(Mode::Hook { nonce }),
+            _ => bail!("vpnc-hook takes the nonce alone\n{USAGE}"),
+        };
+    }
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dev" => dev = true,
@@ -89,6 +100,17 @@ fn run() -> anyhow::Result<()> {
     // SAFETY: no preconditions.
     let (uid, euid) = unsafe { (libc::getuid(), libc::geteuid()) };
     let (socket, policy) = match parse_args(std::env::args().skip(1))? {
+        // run by openconnect, as root, with the gateway's variables: it
+        // prints them, for the service to check, and does nothing else
+        Mode::Hook { nonce } => {
+            use std::io::Write;
+            tunneldeck_core::openconnect::nonce(&nonce)?;
+            let env = std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()));
+            let mut out = std::io::stdout().lock();
+            out.write_all(tunneldeck_core::openconnect::hook::line(&nonce, env).as_bytes())?;
+            out.flush()?;
+            return Ok(());
+        }
         Mode::Version => {
             println!("tunneldeckd {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -155,6 +177,10 @@ mod tests {
             Mode::Dev { socket: "/x".into(), clients: vec!["a".into(), "b".into()] }
         );
         assert!(matches!(parse(&["--dev"]).unwrap(), Mode::Dev { clients, .. } if clients.is_empty()));
+        assert_eq!(parse(&["vpnc-hook", "ab"]).unwrap(), Mode::Hook { nonce: "ab".into() });
+        assert!(parse(&["vpnc-hook"]).is_err());
+        assert!(parse(&["vpnc-hook", "ab", "--dev"]).is_err());
+        assert!(parse(&["--dev", "vpnc-hook", "ab"]).is_err());
         for bad in [&["--socket", "/x"][..], &["--client", "a"], &["--dev", "--socket"], &["--dev", "--client"], &["-x"]] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }

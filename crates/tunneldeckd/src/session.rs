@@ -31,6 +31,7 @@ use crate::journal::{Entry, Journal};
 use crate::launch::{self, Input, Io, Launcher, Output, Spec, program};
 use crate::layout::{Layout, private_dir};
 
+mod cisco;
 mod ipsec;
 
 const MAX_SESSIONS: usize = 16;
@@ -145,6 +146,11 @@ impl Manager {
                 let plan = ipsec::Plan::new(&id, &gateway, &username, &password, &psk).map_err(|e| refused(&e))?;
                 (Prepared::Ipsec(plan), Stack::Ipsec, Vec::new(), None, None)
             }
+            StackRequest::Cisco { gateway, cookie } => {
+                gateway.validate().map_err(|e| refused(&e))?;
+                tunneldeck_core::openconnect::cookie(cookie.expose()).map_err(|e| refused(&e))?;
+                (Prepared::Cisco { gateway, cookie }, Stack::Cisco, Vec::new(), None, None)
+            }
         };
         self.launcher.check(kind).map_err(ConnectError::Unavailable)?;
 
@@ -166,6 +172,14 @@ impl Manager {
                 )));
             }
         }
+        if kind == Stack::Cisco {
+            let ours: Vec<u32> = sessions.values().filter_map(|h| h.info.borrow().pid).collect();
+            if let Some(pid) = self.launcher.other_openconnect(&ours) {
+                return Err(ConnectError::Unavailable(format!(
+                    "another openconnect is running (pid {pid}), perhaps started by a script: stop it first"
+                )));
+            }
+        }
         let live = sessions.values().filter(|h| !h.info.borrow().state.is_over()).count();
         if live >= MAX_SESSIONS {
             return Err(ConnectError::Busy(format!("at most {MAX_SESSIONS} connections at once")));
@@ -178,7 +192,7 @@ impl Manager {
         let (answer_tx, answer_rx) = mpsc::channel(1);
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let socket = match kind {
-            Stack::Forti => self.layout.session_dir(&id).join("output"),
+            Stack::Forti | Stack::Cisco => self.layout.session_dir(&id).join("output"),
             Stack::Ipsec => self.layout.vici(&id),
             _ => self.layout.socket(&id),
         };
@@ -193,6 +207,7 @@ impl Manager {
             applied: Default::default(),
             pushed: None,
             ipsec: None,
+            nonce: None,
         };
         let ends = Ends { info: info_tx, stop: stop_rx, answers: answer_rx };
         let session = Session::new(self.clone(), generation, entry, ends, username, password);
@@ -235,7 +250,7 @@ impl Manager {
     pub async fn recover(self: &Arc<Self>) {
         for entry in self.journal.load_all() {
             let alive = matches!((entry.pid, entry.started), (Some(p), Some(s)) if self.launcher.alive(p, s));
-            if alive && matches!(entry.stack, Stack::OpenVpn | Stack::Forti | Stack::Ipsec) {
+            if alive {
                 eprintln!("{}: taking the running tunnel back", entry.id);
                 let mut info = SessionInfo::new(&entry.id, &entry.name, entry.stack);
                 info.discovery = entry.routing.is_discovery();
@@ -302,6 +317,9 @@ enum Prepared {
     Forti(Zeroizing<String>),
     /// What goes to charon over VICI once it runs.
     Ipsec(ipsec::Plan),
+    /// No file: what openconnect needs is on its command line, and the
+    /// cookie goes on its standard input.
+    Cisco { gateway: tunneldeck_core::openconnect::Gateway, cookie: Secret },
 }
 
 enum Start {
@@ -319,6 +337,9 @@ enum Running {
     /// Its VICI socket, reached once it is open, and what it logs. What it
     /// is to load, unless it was taken back after a restart.
     Ipsec { output: Output, plan: Option<ipsec::Plan> },
+    /// What it prints, its hook's lines among it, and the cookie to give it
+    /// (none once taken back).
+    Cisco { input: Option<Input>, cookie: Option<Secret>, output: Output },
 }
 
 /// The session's side of what ties it to its handle.
@@ -369,6 +390,9 @@ struct Session {
     device: Option<String>,
     connected: bool,
     stopping: bool,
+    /// The gateway no longer takes the session a login got: a new login
+    /// brings it back.
+    expired: bool,
 }
 
 impl Session {
@@ -394,6 +418,7 @@ impl Session {
             device: None,
             connected: false,
             stopping: false,
+            expired: false,
         }
     }
 
@@ -448,16 +473,26 @@ impl Session {
                 let dir = self.mgr.layout.session_dir(&id);
                 let _ = fs::remove_dir_all(&dir);
                 private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                let (name, config) = match &prepared {
-                    Prepared::OpenVpn(c) => ("config.ovpn", c.clone()),
-                    Prepared::Forti(c) => ("config", c.clone()),
+                let config = match &prepared {
+                    Prepared::OpenVpn(c) => Some(("config.ovpn", c.clone())),
+                    Prepared::Forti(c) => Some(("config", c.clone())),
                     Prepared::Ipsec(_) => {
                         let conf = tunneldeck_core::ipsec::config::strongswan_conf(&self.entry.socket).map_err(|e| e.to_string())?;
-                        ("strongswan.conf", Zeroizing::new(conf))
+                        Some(("strongswan.conf", Zeroizing::new(conf)))
                     }
+                    Prepared::Cisco { .. } => None,
                 };
-                let path = dir.join(name);
-                write_private(&path, config.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+                let path = match config {
+                    Some((name, config)) => {
+                        let path = dir.join(name);
+                        write_private(&path, config.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+                        path
+                    }
+                    None => dir.clone(),
+                };
+                if let Prepared::Cisco { .. } = prepared {
+                    self.entry.nonce = Some(cisco::nonce().map_err(|e| format!("cannot make the hook's nonce: {e}"))?);
+                }
                 let _ = fs::remove_file(&self.entry.socket);
                 // the journal knows of it before anything exists
                 self.save().map_err(|e| format!("journal: {e}"))?;
@@ -480,6 +515,11 @@ impl Session {
                         let otp = self.mgr.launcher.otp_file(&self.mgr.layout);
                         let l = self.mgr.launcher.launch_charon(&spec, &otp).map_err(cannot)?;
                         (l.launched, Running::Ipsec { output: l.output, plan: Some(plan) })
+                    }
+                    Prepared::Cisco { gateway, cookie } => {
+                        let args = self.openconnect_args(&gateway)?;
+                        let t = self.mgr.launcher.launch_openconnect(&spec, &args).map_err(cannot)?;
+                        (t.launched, Running::Cisco { input: Some(t.input), cookie: Some(cookie), output: t.output })
                     }
                 };
                 self.entry.pid = Some(launched.pid);
@@ -505,6 +545,7 @@ impl Session {
                 };
                 let running = match self.entry.stack {
                     Stack::Forti => Running::Forti { input: None, output: follow(&self.entry.socket) },
+                    Stack::Cisco => Running::Cisco { input: None, cookie: None, output: follow(&self.entry.socket) },
                     Stack::Ipsec => Running::Ipsec { output: follow(&layout.session_dir(&id).join("output")), plan: None },
                     _ => Running::OpenVpn,
                 };
@@ -547,6 +588,7 @@ impl Session {
             },
             Running::Forti { input, output } => self.converse_forti(input, output, &mut exited).await,
             Running::Ipsec { output, plan } => self.converse_ipsec(output, plan, &mut exited).await,
+            Running::Cisco { input, cookie, output } => self.converse_cisco(input, cookie, output, &mut exited).await,
         };
         if let End::Exited(why) = end
             && !self.stopping
@@ -835,7 +877,7 @@ impl Session {
             let reason = self.failure.clone().unwrap_or_else(|| format!("{} stopped", self.program()));
             eprintln!("{id}: {reason}");
             self.publish();
-            self.set_state(SessionState::Failed { reason });
+            self.set_state(if self.expired { SessionState::Expired { reason } } else { SessionState::Failed { reason } });
         }
     }
 

@@ -17,7 +17,8 @@ use crate::session::SessionInfo;
 /// 2: connections (`connect`, `disconnect`, `sessions`).
 /// 3: FortiGate SSL, and one-time codes (`answer`).
 /// 4: IPsec (IKEv1, pre-shared key and XAuth).
-pub const PROTOCOL_VERSION: u32 = 4;
+/// 5: Cisco Secure Access through openconnect, and the `expired` state.
+pub const PROTOCOL_VERSION: u32 = 5;
 pub const MAX_FRAME: usize = 1 << 20;
 
 /// Where the installed service listens. Its directory belongs to root.
@@ -81,6 +82,12 @@ pub enum StackRequest {
         username: Secret,
         password: Secret,
         psk: Secret,
+    },
+    /// openconnect, with the session a SAML login got: the service runs no
+    /// login itself.
+    Cisco {
+        gateway: crate::openconnect::Gateway,
+        cookie: Secret,
     },
 }
 

@@ -145,6 +145,37 @@ at a time, and never the one the scripts start:
   another's. It checks the policies are gone by listing them (`-DP`), never
   the SAs, whose listing holds their keys.
 
+Cisco Secure Access runs through openconnect, one per session, and never
+alongside one the service did not start (a script's):
+
+- Its command line is built from checked fields (the gateway's https URL,
+  the certificate's pin, the client name and version it reports): no file
+  of the user's is named. `--no-system-trust` with `--servercert`: only the
+  pinned certificate is accepted, so GnuTLS loads no trust store. The cookie
+  goes on its standard input, never in a file or on the command line, and
+  lives in the service's memory only until openconnect has read it.
+- Its `--script` (which openconnect runs as root, through `/bin/sh`) is
+  always the service's own program, in hook mode, by its absolute path: it
+  prints the variables it needs on one line marked with a random nonce of
+  the session (kept in the journal), and does nothing else. openconnect
+  logs text the gateway sends; without the nonce such text could pass for a
+  hook line. The service checks every value (interface name, addresses,
+  networks, domains), sets the interface's address itself with
+  `/sbin/ifconfig`, and applies the profile's routes and DNS: the pool's
+  network, the gateway's routes and IPv6 never go in.
+- It runs with `LC_ALL=C`: its messages are read, so they must be in
+  English, and no translation catalog (the Homebrew prefix's, the user's to
+  write) is loaded into a process running as root.
+- What it prints goes to a file only root reads, followed and copied into
+  the user's log, as with openfortivpn.
+- It is stopped with SIGTERM, which makes it log out first: the gateway
+  counts open sessions.
+- Homebrew's GnuTLS reads `etc/gnutls/config` in the prefix, which the user
+  can write: it only holds priority strings, and the pin is checked
+  whatever they say. `libp11-kit` is loaded but not used: nothing names a
+  PKCS#11 token and no trust store is read, so its module list (also in the
+  prefix) is not either.
+
 **The installation itself** runs a script from the app, which the user can
 write to, with an administrator's password. A malicious program could change
 the script just before that.

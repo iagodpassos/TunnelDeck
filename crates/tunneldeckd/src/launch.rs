@@ -1,7 +1,8 @@
 //! Starting the tunnel's programs and reaching them.
 //!
-//! In production those are openvpn (driven through its management interface)
-//! and openfortivpn (its standard input and output). Tests and the
+//! In production those are openvpn (driven through its management interface),
+//! openfortivpn and openconnect (their standard input and output) and charon
+//! (VICI). Tests and the
 //! development mode use simulations that behave the same way and plug a
 //! made-up interface into a `FakeNet`, so that everything around them runs
 //! for real without root.
@@ -62,7 +63,8 @@ pub const OTP_FILE: &str = "/etc/ipsec.otp";
 /// from starting, should its number be some other process's by then.
 const CHARON_PID: &str = "/var/run/charon.pid";
 
-/// openfortivpn, with its standard input to answer it and what it prints.
+/// openfortivpn or openconnect, with its standard input to answer it and
+/// what it prints.
 pub struct Talking {
     pub launched: Launched,
     pub input: Input,
@@ -90,6 +92,7 @@ impl Launcher {
             (Launcher::Real(tools), Stack::OpenVpn) => tools.openvpn.as_ref(),
             (Launcher::Real(tools), Stack::Forti) => tools.openfortivpn.as_ref(),
             (Launcher::Real(tools), Stack::Ipsec) => tools.charon.as_ref(),
+            (Launcher::Real(tools), Stack::Cisco) => tools.openconnect.as_ref(),
             _ => None,
         }
     }
@@ -128,6 +131,18 @@ impl Launcher {
                 None => Err(io::Error::new(io::ErrorKind::NotFound, "openfortivpn is not trusted")),
             },
             Launcher::Sim(sim) => Ok(sim.launch_forti()),
+        }
+    }
+
+    /// openconnect, with these arguments; the session's cookie goes on its
+    /// standard input.
+    pub fn launch_openconnect(&self, spec: &Spec, args: &[String]) -> io::Result<Talking> {
+        match self {
+            Launcher::Real(_) => match self.tool(Stack::Cisco) {
+                Some(tool) => spawn_talking(tool, spec, args.iter().map(OsString::from).collect(), "openconnect"),
+                None => Err(io::Error::new(io::ErrorKind::NotFound, "openconnect is not trusted")),
+            },
+            Launcher::Sim(sim) => Ok(sim.launch_openconnect(args)),
         }
     }
 
@@ -170,7 +185,23 @@ impl Launcher {
         }
     }
 
-    /// What an openfortivpn or a charon taken back after a restart prints
+    /// An openconnect the service did not start (a script's): two would
+    /// fight over the same routes, and the gateway may count both logins.
+    pub fn other_openconnect(&self, ours: &[u32]) -> Option<u32> {
+        match self {
+            Launcher::Real(_) => tunneldeck_sys::processes()
+                .ok()?
+                .into_iter()
+                .find(|p| p.name == "openconnect" && !ours.contains(&p.pid))
+                .map(|p| p.pid),
+            Launcher::Sim(sim) => match sim.foreign_openconnect.load(Ordering::Relaxed) {
+                0 => None,
+                pid => Some(pid),
+            },
+        }
+    }
+
+    /// What an openfortivpn, an openconnect or a charon taken back after a restart prints
     /// from now on.
     pub fn follow_output(&self, output: &Path, log: &Path, log_owner: Option<u32>) -> io::Result<Output> {
         match self {
@@ -313,6 +344,9 @@ fn command(tool: &Tool, dir: &Path) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(&tool.path);
     cmd.env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        // what they print is read: in English (openconnect otherwise takes
+        // the language of the system's preferences)
+        .env("LC_ALL", "C")
         .current_dir(dir)
         // its own group: the tunnel outlives a restart of the service
         .process_group(0)
@@ -336,6 +370,14 @@ fn spawn_openvpn(tool: &Tool, spec: &Spec) -> io::Result<Launched> {
 /// service follows (it never reads what the user can write) and copies into
 /// the user's log; a file, not a pipe, so that it outlives the service.
 fn spawn_forti(tool: &Tool, spec: &Spec) -> io::Result<Talking> {
+    // always a file of the service's: without `-c` it would read one the
+    // user can write
+    spawn_talking(tool, spec, vec!["-c".into(), spec.config.into()], "openfortivpn")
+}
+
+/// openfortivpn and openconnect alike; `spec.socket` is the file for what
+/// it prints.
+fn spawn_talking(tool: &Tool, spec: &Spec, args: Vec<OsString>, name: &'static str) -> io::Result<Talking> {
     let log = open_log(spec.log, spec.log_owner)?;
     let output = fs::OpenOptions::new()
         .write(true)
@@ -344,13 +386,11 @@ fn spawn_forti(tool: &Tool, spec: &Spec) -> io::Result<Talking> {
         .custom_flags(libc::O_NOFOLLOW)
         .open(spec.socket)?;
     let mut cmd = command(tool, spec.dir);
-    // always a file of the service's: without `-c` it would read one the
-    // user can write
-    cmd.arg("-c").arg(spec.config).stdin(Stdio::piped()).stdout(output.try_clone()?).stderr(output);
+    cmd.args(args).stdin(Stdio::piped()).stdout(output.try_clone()?).stderr(output);
     let mut child = cmd.spawn()?;
     let input = child.stdin.take().ok_or_else(|| io::Error::other("no standard input"))?;
     let output = follow(spec.socket, false, Some(log))?;
-    Ok(Talking { launched: reap(child, "openfortivpn")?, input: Box::new(input), output })
+    Ok(Talking { launched: reap(child, name)?, input: Box::new(input), output })
 }
 
 /// What it logs goes to a file only root reads, as openfortivpn's does. The
@@ -435,6 +475,8 @@ pub fn watch(mgr: Arc<crate::session::Manager>, pid: u32, started: u64, name: &'
 pub struct Sim {
     /// A charon of someone else's, as far as the simulation goes.
     pub foreign_charon: AtomicU32,
+    /// The same for openconnect.
+    pub foreign_openconnect: AtomicU32,
     net: Arc<FakeNet>,
     next: AtomicU32,
     live: Mutex<HashMap<u32, SimHandle>>,
@@ -449,7 +491,13 @@ struct SimHandle {
 
 impl Sim {
     pub fn new(net: Arc<FakeNet>) -> Arc<Self> {
-        Arc::new(Self { foreign_charon: AtomicU32::new(0), net, next: AtomicU32::new(0), live: Mutex::new(HashMap::new()) })
+        Arc::new(Self {
+            foreign_charon: AtomicU32::new(0),
+            foreign_openconnect: AtomicU32::new(0),
+            net,
+            next: AtomicU32::new(0),
+            live: Mutex::new(HashMap::new()),
+        })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u32, SimHandle>> {
@@ -490,6 +538,28 @@ impl Sim {
         let name = iface.clone();
         let task = tokio::spawn(async move {
             let why = simulate_forti(theirs, out, &me.net, &name, local).await;
+            me.end(pid);
+            let _ = tx.send(why);
+        });
+        self.lock().insert(pid, SimHandle { management: None, task, iface });
+        Talking { launched: Launched { pid, started: 1, exited }, input: Box::new(ours), output }
+    }
+
+    /// The nonce comes from the hook's command line, as the real one passes
+    /// it to the hook it runs.
+    fn launch_openconnect(self: &Arc<Self>, args: &[String]) -> Talking {
+        let (pid, n, _) = self.next();
+        let iface = format!("utun{}", 100 + n % 900);
+        let local = std::net::Ipv4Addr::new(10, 96, (n % 250) as u8, 2);
+        let script = args.iter().skip_while(|a| *a != "--script").nth(1);
+        let nonce = script.and_then(|s| s.rsplit(' ').next()).unwrap_or_default().to_owned();
+        let (ours, theirs) = tokio::io::duplex(4096);
+        let (out, output) = mpsc::channel(64);
+        let (tx, exited) = oneshot::channel();
+        let me = self.clone();
+        let name = iface.clone();
+        let task = tokio::spawn(async move {
+            let why = simulate_openconnect(theirs, out, &me.net, &name, local, &nonce).await;
             me.end(pid);
             let _ = tx.send(why);
         });
@@ -665,6 +735,63 @@ async fn simulate_forti(
         state.interfaces.push(Interface { name: iface.into(), ipv4: vec![local] });
     }
     say(format!("INFO:   Interface {iface} is UP.\nINFO:   Tunnel is up and running.\n")).await;
+    // until it is stopped, which ends this task
+    std::future::pending().await
+}
+
+/// One simulated openconnect. The cookie "stale" is refused at once;
+/// "expires" connects, then the gateway takes the session back as a
+/// reconnection finds it expired.
+async fn simulate_openconnect(
+    input: DuplexStream,
+    out: mpsc::Sender<Vec<u8>>,
+    net: &FakeNet,
+    iface: &str,
+    local: std::net::Ipv4Addr,
+    nonce: &str,
+) -> String {
+    use tunneldeck_core::openconnect::hook;
+    let say = |s: String| {
+        let out = out.clone();
+        async move { out.send(s.into_bytes()).await.is_ok() }
+    };
+    let env = |reason: &str| {
+        let pairs = [
+            ("reason", reason.to_owned()),
+            ("TUNDEV", iface.to_owned()),
+            ("VPNGATEWAY", "198.51.100.7".to_owned()),
+            ("INTERNAL_IP4_ADDRESS", local.to_string()),
+            ("INTERNAL_IP4_NETMASK", "255.255.240.0".to_owned()),
+            ("INTERNAL_IP4_DNS", "10.96.0.53".to_owned()),
+            ("CISCO_DEF_DOMAIN", "sim.example".to_owned()),
+            ("CISCO_SPLIT_INC", "1".to_owned()),
+            ("CISCO_SPLIT_INC_0_ADDR", "10.96.0.0".to_owned()),
+            ("CISCO_SPLIT_INC_0_MASKLEN", "16".to_owned()),
+        ];
+        hook::line(nonce, pairs.map(|(k, v)| (k.to_owned(), v)))
+    };
+    let mut lines = BufReader::new(input).lines();
+    let Ok(Some(cookie)) = lines.next_line().await else { return "openconnect stopped with status 1".into() };
+    say("Connected to 198.51.100.7:443\nSSL negotiation with vpn.example.com\n".into()).await;
+    if cookie == "stale" {
+        say("Got inappropriate HTTP CONNECT response: HTTP/1.1 401 Unauthorized\nCookie was rejected by server; exiting.\n".into()).await;
+        return "openconnect stopped with status 2".into();
+    }
+    say("Got CONNECT response: HTTP/1.1 200 OK\nCSTP connected. DPD 30, Keepalive 20\n".into()).await;
+    say(format!("Connected as {local}, using SSL, with DTLS in progress\n")).await;
+    // as openconnect makes it, before it runs its script
+    {
+        let mut state = net.state();
+        state.interfaces.retain(|i| i.name != iface);
+        state.interfaces.push(Interface { name: iface.into(), ipv4: Vec::new() });
+    }
+    say(env("connect")).await;
+    if cookie == "expires" {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        say(format!("SSL read error: Error in the pull function.; reconnecting.\n{}", env("attempt-reconnect"))).await;
+        say(format!("Cookie is no longer valid, ending session\n{}", env("disconnect"))).await;
+        return "openconnect stopped with status 1".into();
+    }
     // until it is stopped, which ends this task
     std::future::pending().await
 }

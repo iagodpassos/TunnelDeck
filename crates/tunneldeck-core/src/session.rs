@@ -64,11 +64,16 @@ pub enum SessionState {
     Failed {
         reason: String,
     },
+    /// Over: the gateway no longer takes the session a login got, after it
+    /// was connected. A new login brings it back.
+    Expired {
+        reason: String,
+    },
 }
 
 impl SessionState {
     pub fn is_over(&self) -> bool {
-        matches!(self, SessionState::Failed { .. })
+        matches!(self, SessionState::Failed { .. } | SessionState::Expired { .. })
     }
 }
 

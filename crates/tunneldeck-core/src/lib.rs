@@ -10,6 +10,7 @@ pub mod import;
 pub mod ipc;
 pub mod ipsec;
 pub mod onepassword;
+pub mod openconnect;
 pub mod openvpn;
 pub mod overview;
 pub mod preflight;
