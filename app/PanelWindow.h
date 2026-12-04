@@ -5,6 +5,8 @@
 
 #include <QWidget>
 
+#include <utility>
+
 class QLabel;
 class QListWidget;
 class QPushButton;
@@ -40,6 +42,8 @@ private:
     const ConnectionRow *selected() const;
     void selectionChanged();
     void toggle(const ConnectionRow &row);
+    void fillConnections(const AppState &state);
+    void fillWarnings(const AppState &state);
 
     ServiceInstaller m_installer;
     QLabel *m_service;
@@ -50,4 +54,6 @@ private:
     QList<ConnectionRow> m_rows;
     QLabel *m_warningsTitle;
     QListWidget *m_warnings;
+    // what the list of warnings shows: whether serious, and the text
+    QList<std::pair<bool, QString>> m_warningsShown;
 };

@@ -194,6 +194,44 @@ private slots:
         QCOMPARE(tree->topLevelItem(4)->text(2), u"Reading the credentials…"_s);
     }
 
+    void panelKeepsItsRows()
+    {
+        // read every second while something connects: rebuilt rows would be
+        // new cells each time for the accessibility of macOS
+        PanelWindow panel;
+        auto *tree = panel.findChild<QTreeWidget *>();
+        auto *warnings = panel.findChild<QListWidget *>();
+        panel.setState(m_state);
+        tree->topLevelItem(2)->setSelected(true);
+        QTreeWidgetItem *depot = tree->topLevelItem(2);
+        QListWidgetItem *firstWarning = warnings->item(0);
+        QSignalSpy resets(tree->model(), &QAbstractItemModel::modelReset);
+        QSignalSpy removed(tree->model(), &QAbstractItemModel::rowsRemoved);
+        QSignalSpy inserted(tree->model(), &QAbstractItemModel::rowsInserted);
+        QSignalSpy warningsReset(warnings->model(), &QAbstractItemModel::modelReset);
+
+        AppState later = m_state;
+        later.profiles[2].routes = 5;
+        later.markPending({{u"store"_s, QString()}});
+        panel.setState(later);
+        QCOMPARE(tree->topLevelItem(2), depot);
+        QCOMPARE(depot->text(2), u"Connected (utun9), 5 route(s)"_s);
+        QCOMPARE(tree->topLevelItem(4)->text(2), u"Reading the credentials…"_s);
+        QVERIFY(depot->isSelected());
+        QCOMPARE(warnings->item(0), firstWarning);
+        QVERIFY(resets.isEmpty() && removed.isEmpty() && inserted.isEmpty() && warningsReset.isEmpty());
+
+        // one connection less: the list is made again, the selection kept
+        later.profiles.removeAt(3);
+        later.problems.clear();
+        panel.setState(later);
+        QCOMPARE(tree->topLevelItemCount(), 6);
+        QCOMPARE(tree->selectedItems().size(), 1);
+        QCOMPARE(tree->selectedItems().first()->text(0), u"Depot"_s);
+        QVERIFY(tree->topLevelItem(0)->font(0).bold());
+        QCOMPARE(warnings->count(), 3);
+    }
+
     void trayMenu()
     {
         TrayController tray;

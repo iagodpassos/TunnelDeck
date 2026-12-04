@@ -12,7 +12,26 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+using namespace Qt::StringLiterals;
+
 namespace {
+
+// what tells the rows of the list apart: the profile, or for a connection
+// made outside TunnelDeck, its name and type
+constexpr int KeyRole = Qt::UserRole + 1;
+
+QString rowKey(const ConnectionRow &row)
+{
+    const QString who = row.id.isEmpty() ? u"\x1f"_s + row.name + u'\x1f' + row.stack : row.id;
+    // the primary one is in bold
+    return row.primary ? u'*' + who : who;
+}
+
+void setText(QTreeWidgetItem *item, int column, const QString &text)
+{
+    if (item->text(column) != text)
+        item->setText(column, text);
+}
 
 QString serviceText(const ServiceState &s)
 {
@@ -189,38 +208,74 @@ void PanelWindow::setState(const AppState &state)
     m_install->setText(missing ? tr("Install…") : tr("Update…"));
     m_install->setVisible((missing || mismatched) && ServiceInstaller::isAvailable());
 
-    // the list is rebuilt: the selection is kept by id
-    const ConnectionRow *before = selected();
-    const QString keep = before ? before->id : QString();
-    m_connections->clear();
+    fillConnections(state);
+    fillWarnings(state);
+}
+
+// The state is read again every second while something connects. Rebuilding
+// the list each time would throw away what Qt's bridge to the accessibility
+// of macOS knows of its cells, and fill the log with its complaints while an
+// assistive app reads the window: when the connections are the same, only
+// what is said of them changes.
+void PanelWindow::fillConnections(const AppState &state)
+{
+    const QList<ConnectionRow> rows = state.profiles + state.unmatched;
     m_rows = state.profiles;
-    for (const auto &row : state.profiles + state.unmatched) {
-        auto *item = new QTreeWidgetItem(m_connections, {displayName(row), row.stack, statusText(row)});
-        item->setData(0, Qt::UserRole, row.id);
-        // a failure's reason can be long
-        item->setToolTip(2, statusText(row));
-        if (row.primary) {
-            QFont font = item->font(0);
-            font.setBold(true);
-            item->setFont(0, font);
+    bool same = m_connections->topLevelItemCount() == rows.size();
+    for (qsizetype i = 0; same && i < rows.size(); ++i)
+        same = m_connections->topLevelItem(int(i))->data(0, KeyRole).toString() == rowKey(rows[i]);
+    if (!same) {
+        // the selection is kept by id
+        const QList<QTreeWidgetItem *> chosen = m_connections->selectedItems();
+        const QString keep = chosen.isEmpty() ? QString() : chosen.first()->data(0, Qt::UserRole).toString();
+        m_connections->clear();
+        for (const ConnectionRow &row : rows) {
+            auto *item = new QTreeWidgetItem(m_connections);
+            item->setData(0, Qt::UserRole, row.id);
+            item->setData(0, KeyRole, rowKey(row));
+            if (row.primary) {
+                QFont font = item->font(0);
+                font.setBold(true);
+                item->setFont(0, font);
+            }
+            if (!keep.isEmpty() && row.id == keep)
+                item->setSelected(true);
         }
-        if (!keep.isEmpty() && row.id == keep)
-            item->setSelected(true);
+    }
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        QTreeWidgetItem *item = m_connections->topLevelItem(int(i));
+        const ConnectionRow &row = rows[i];
+        const QString status = statusText(row);
+        setText(item, 0, displayName(row));
+        setText(item, 1, row.stack);
+        setText(item, 2, status);
+        // a failure's reason can be long
+        if (item->toolTip(2) != status)
+            item->setToolTip(2, status);
     }
     selectionChanged();
+}
 
+void PanelWindow::fillWarnings(const AppState &state)
+{
+    QList<std::pair<bool, QString>> shown;
+    for (const QString &problem : state.problems)
+        shown.append({true, problem});
+    for (const Leftover &l : state.leftovers)
+        shown.append({l.blocking, l.text});
+    for (const ConnectionRow &row : state.profiles) {
+        for (const QString &w : row.warnings)
+            shown.append({false, tr("%1: %2", "connection: warning").arg(row.name, w)});
+    }
+    if (shown == m_warningsShown)
+        return;
+    m_warningsShown = shown;
     m_warnings->clear();
     const QIcon serious = style()->standardIcon(QStyle::SP_MessageBoxWarning);
     const QIcon minor = style()->standardIcon(QStyle::SP_MessageBoxInformation);
-    for (const QString &problem : state.problems)
-        new QListWidgetItem(serious, problem, m_warnings);
-    for (const Leftover &l : state.leftovers)
-        new QListWidgetItem(l.blocking ? serious : minor, l.text, m_warnings);
-    for (const ConnectionRow &row : state.profiles) {
-        for (const QString &w : row.warnings)
-            new QListWidgetItem(minor, tr("%1: %2", "connection: warning").arg(row.name, w), m_warnings);
-    }
-    const bool any = m_warnings->count() > 0;
+    for (const auto &[grave, text] : std::as_const(shown))
+        new QListWidgetItem(grave ? serious : minor, text, m_warnings);
+    const bool any = !shown.isEmpty();
     m_warningsTitle->setVisible(any);
     m_warnings->setVisible(any);
 }
@@ -249,6 +304,7 @@ void PanelWindow::setFailed()
     m_rows.clear();
     selectionChanged();
     m_warnings->clear();
+    m_warningsShown.clear();
     m_warningsTitle->hide();
     m_warnings->hide();
     m_install->hide();
