@@ -477,9 +477,9 @@ constexpr int MaxSubmits = 12;
     NSString *state = [result[@"state"] isKindOfClass:NSString.class] ? result[@"state"] : @"";
     NSString *detail = [result[@"detail"] isKindOfClass:NSString.class] ? result[@"detail"] : @"";
     // each change once, not every second
-    NSString *logged = [NSString stringWithFormat:@"%@ %@", host, state];
+    NSString *logged = [NSString stringWithFormat:@"%@: %@ (%@)", host, state, detail];
     if ([state isEqualToString:@"submitted"] || ![logged isEqualToString:_logged])
-        os_log(samlLog(), "page of %{public}@: %{public}@", host, state);
+        os_log(samlLog(), "page of %{public}@", logged);
     _logged = logged;
     if ([state isEqualToString:@"error"]) {
         _fillStopped = YES;
@@ -519,7 +519,8 @@ constexpr int MaxSubmits = 12;
 
 - (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation
 {
-    os_log(samlLog(), "loading %{public}@", webView.URL.host ?: @"");
+    // the path says which step it is; the query, never logged, holds the request
+    os_log(samlLog(), "loading %{public}@%{public}@", webView.URL.host ?: @"", webView.URL.path ?: @"");
     [self stage:SamlBrowser::Stage::Loading detail:QString::fromNSString(webView.URL.host ?: @"")];
 }
 

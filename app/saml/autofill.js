@@ -19,11 +19,14 @@
 //                their phone; detail is the number to type there, if any
 //   "idle"       nothing to do here
 //
-// The rules: fill in only fields that are visible and empty; submit a step
-// when something was filled in, when a filled-in password is waiting, or on
-// the "stay signed in?" page; tick the "don't ask again" boxes; and never
-// switch to another way of signing in, so that a push approval stays the
-// way the user signs in.
+// For "submitted" and "idle", detail says what was found and done, for the
+// log: which fields (never their values), which button, the page's path.
+//
+// The rules: fill in only fields a person could see and type into, and only
+// when empty; submit a step when something was filled in, when a filled-in
+// password is waiting, or on the "stay signed in?" page; tick the "don't ask
+// again" boxes; and never switch to another way of signing in, so that a
+// push approval stays the way the user signs in.
 
 const location = window.location;
 if (location.protocol !== 'https:' || !args.hosts.includes(location.hostname.toLowerCase()))
@@ -62,15 +65,30 @@ const visible = (el) => {
     return el.getClientRects().length > 0;
 };
 
-const find = (selectors) => {
+// A field a person can see and type into. Login pages keep fields out of
+// sight for password managers: Entra has a password on its account page, off
+// screen, and takes a value there for one the browser filled in, which
+// changes how it signs in. Filling only what a person would keeps the steps
+// theirs.
+const typeable = (el) => {
+    if (!visible(el) || el.readOnly || el.closest('[aria-hidden=true]'))
+        return false;
+    const box = el.getBoundingClientRect();
+    return box.width > 1 && box.height > 1 && box.right > 0 && box.bottom > 0
+        && window.getComputedStyle(el).opacity !== '0';
+};
+
+// the element, and the selector that found it
+const lookUp = (selectors, shown = visible) => {
     for (const selector of selectors) {
         for (const el of document.querySelectorAll(selector)) {
-            if (visible(el))
-                return el;
+            if (shown(el))
+                return [el, selector];
         }
     }
-    return null;
+    return [null, ''];
 };
+const find = (selectors) => lookUp(selectors)[0];
 
 // as typing does: frameworks listen for these events, not for the value
 const fill = (el, value) => {
@@ -80,41 +98,62 @@ const fill = (el, value) => {
     el.dispatchEvent(new Event('change', {bubbles: true}));
 };
 
+const text = document.body ? document.body.innerText : '';
 const error = find(ERRORS);
 if (error && error.innerText.trim())
     return {state: 'error', detail: error.innerText.trim().slice(0, 300)};
+// Entra's page for a sign-in it turned down, with no field marked
+const turnedDown = text.match(/AADSTS\d+:[^\n]*/);
+if (turnedDown)
+    return {state: 'error', detail: turnedDown[0].trim().slice(0, 300)};
 
+const done = [];
 let filled = false;
-const user = find(USERNAME);
+const [user, userSelector] = lookUp(USERNAME, typeable);
 if (user && !user.value && args.username) {
     fill(user, args.username);
     filled = true;
+    done.push('account ' + userSelector);
 }
 // the password may be on the same page as the account, already rendered
-const password = find(PASSWORD);
+const [password, passwordSelector] = lookUp(PASSWORD, typeable);
 if (password && !password.value && args.password) {
     fill(password, args.password);
     filled = true;
+    done.push('password ' + passwordSelector);
 }
 
 for (const selector of KEEP) {
     const box = find([selector]);
-    if (box && box.type === 'checkbox' && !box.checked)
+    if (box && box.type === 'checkbox' && !box.checked) {
         box.click();
+        done.push('ticked ' + selector);
+    }
 }
 
-const text = document.body ? document.body.innerText : '';
 const staySignedIn = find(['input[id=KmsiCheckboxField]']) !== null || STAY_SIGNED_IN.test(text);
 const waiting = password !== null && password.value !== '';
-if (args.submit && (filled || waiting || staySignedIn)) {
-    const button = find(SUBMIT);
-    if (button) {
-        button.click();
-        return {state: 'submitted'};
-    }
+const [button, buttonSelector] = lookUp(SUBMIT);
+const where = 'at ' + location.pathname;
+if (args.submit && (filled || waiting || staySignedIn) && button) {
+    if (staySignedIn)
+        done.push('stay signed in');
+    else if (!filled)
+        done.push('password waiting');
+    button.click();
+    done.push('via ' + buttonSelector, where);
+    return {state: 'submitted', detail: done.join(', ')};
 }
 
 const number = find(NUMBER);
 if (number || APPROVE.test(text))
     return {state: 'approve', detail: number ? number.innerText.trim().slice(0, 10) : ''};
-return {state: 'idle'};
+// what the page offers, as it stands
+const seen = [];
+if (user)
+    seen.push('account ' + userSelector + (user.value ? ' (filled)' : ''));
+if (password)
+    seen.push('password ' + passwordSelector + (password.value ? ' (filled)' : ''));
+if (button)
+    seen.push('button ' + buttonSelector);
+return {state: 'idle', detail: done.concat(seen, [where]).join(', ')};

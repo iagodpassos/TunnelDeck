@@ -1,7 +1,8 @@
 // The browser of the SAML login, against a page that goes through the
 // steps of a Microsoft Entra login: account, password, push approval and
-// "stay signed in?". It records what was done to it in the token cookie it
-// sets at the end, the way the gateway would.
+// "stay signed in?". Like Entra, it keeps fields out of sight for password
+// managers. It records what was done to it in the token cookie it sets at
+// the end, the way the gateway would.
 //
 // It needs a real window system: WebKit does not run offscreen.
 
@@ -21,10 +22,13 @@ const auto Page = uR"html(<!doctype html>
 <html><body>
 <div id="account">
   <input type="email" name="loginfmt">
+  <input type="password" name="passwd" id="prefill" tabindex="-1" aria-hidden="true"
+         style="position:fixed; bottom:0; right:0; width:0; height:0; overflow:hidden; opacity:0">
   <input type="submit" value="Next" onclick="next()">
 </div>
 <div id="password" style="display:none">
   <div id="passwordError" style="display:none"></div>
+  <input type="text" name="loginfmt" id="account2" tabindex="-1" style="position:absolute; left:-10000px">
   <input type="password" name="passwd">
   <a id="signInAnotherWay" href="#" onclick="other = true">Sign in another way</a>
   <input type="submit" value="Sign in" onclick="signIn()">
@@ -40,20 +44,23 @@ const auto Page = uR"html(<!doctype html>
   <input type="submit" id="idSIButton9" value="Yes" onclick="stay()">
 </div>
 <script>
-let other = false, signIns = 0, remember = false;
+let other = false, signIns = 0, remember = false, prefill = false;
 const $ = (s) => document.querySelector(s);
 const show = (id) => document.querySelectorAll('body > div').forEach((d) => d.style.display = d.id === id ? '' : 'none');
 function next() {
+  prefill = prefill || $('#prefill').value !== '';
   if ($('input[name=loginfmt]').value === 'user@example.com') show('password');
 }
 function signIn() {
   ++signIns;
   if (signIns > 1) document.cookie = 'acSamlv2Error=sent%20twice; path=/';
-  if ($('input[name=passwd]').value === 'correct horse') {
+  prefill = prefill || $('#account2').value !== '';
+  const password = $('#password input[name=passwd]');
+  if (password.value === 'correct horse') {
     show('approve');
     setTimeout(() => { remember = $('#idChkBx_SAOTCAS_TD').checked; show('stay'); }, 2500);
   } else {
-    $('input[name=passwd]').value = '';
+    password.value = '';
     $('#passwordError').textContent = 'Your account or password is incorrect.';
     $('#passwordError').style.display = '';
   }
@@ -61,7 +68,7 @@ function signIn() {
 function stay() {
   const flag = (b) => b ? 1 : 0;
   document.cookie = 'acSamlv2Token=kmsi' + flag($('#KmsiCheckboxField').checked) + '-remember' + flag(remember)
-    + '-other' + flag(other) + '-signins' + signIns + '; path=/';
+    + '-other' + flag(other) + '-signins' + signIns + '-prefill' + flag(prefill) + '; path=/';
 }
 EXTRA
 </script>
@@ -106,8 +113,9 @@ private slots:
         QSignalSpy stages(browser.get(), &SamlBrowser::stageChanged);
         browser->start(request());
         QVERIFY2(ok.wait(40'000), qPrintable(failed.isEmpty() ? u"no answer"_s : failed[0][0].toString()));
-        // both "don't ask again" boxes ticked, one password, never "another way"
-        QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1");
+        // both "don't ask again" boxes ticked, one password, never "another way",
+        // nothing typed where a person could not
+        QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1-prefill0");
         QVERIFY(failed.isEmpty());
         const auto approve = std::find_if(stages.begin(), stages.end(), [](const QList<QVariant> &s) {
             return s[0].value<SamlBrowser::Stage>() == SamlBrowser::Stage::Approve;
@@ -126,7 +134,7 @@ private slots:
         r.hidden = true;
         browser->start(r);
         QVERIFY2(ok.wait(40'000), qPrintable(failed.isEmpty() ? u"no answer"_s : failed[0][0].toString()));
-        QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1");
+        QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1-prefill0");
     }
 
     void neverSendsAWrongPasswordTwice()
@@ -147,6 +155,22 @@ private slots:
         QTest::qWait(6'000);
         QVERIFY(failed.isEmpty());
         QVERIFY(ok.isEmpty());
+        browser->cancel();
+    }
+
+    void stopsAtEntrasOwnError()
+    {
+        // a page Entra shows when it turns a sign-in down, with nothing marked
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        QSignalSpy stages(browser.get(), &SamlBrowser::stageChanged);
+        browser->start(request(u"document.body.insertAdjacentHTML('afterbegin',"
+                               " '<p>AADSTS90100: login parameter is empty or not valid.</p>');"_s));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            std::any_of(stages.begin(), stages.end(), [](const QList<QVariant> &s) {
+                return s[0].value<SamlBrowser::Stage>() == SamlBrowser::Stage::Stopped
+                    && s[1].toString() == u"AADSTS90100: login parameter is empty or not valid."_s;
+            }),
+            30'000);
         browser->cancel();
     }
 
