@@ -56,10 +56,10 @@ struct ConnectionRow
     bool needsCode() const { return session == u"needs_code"; }
     // on its way up or down
     bool busy() const { return managed && !connected() && !failed(); }
-    // TunnelDeck can connect it (OpenVPN and FortiGate SSL, for now)
+    // TunnelDeck can connect it (all but Cisco, for now)
     bool connectable() const
     {
-        return !id.isEmpty() && (kind == u"openvpn" || kind == u"forti") && !external && !pending
+        return !id.isEmpty() && (kind == u"openvpn" || kind == u"forti" || kind == u"ipsec") && !external && !pending
             && (!managed || failed());
     }
 };

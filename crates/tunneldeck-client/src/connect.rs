@@ -11,6 +11,7 @@ use tunneldeck_core::apply::Routing;
 use tunneldeck_core::cidr::Ipv4Cidr;
 use tunneldeck_core::forti::config::{self as forti, Gateway};
 use tunneldeck_core::ipc::{Request, Response, StackRequest};
+use tunneldeck_core::ipsec::config as ipsec;
 use tunneldeck_core::onepassword::Item;
 use tunneldeck_core::openvpn::config::MAX_CONFIG;
 use tunneldeck_core::profile::{Profile, ProfileSet, StackParams};
@@ -85,7 +86,16 @@ pub fn answer(endpoint: &Endpoint, id: &str, code: &str) -> Result<(), ConnectEr
 /// - `trusted_cert`: SHA-256 digests of certificates to accept when the
 ///   system does not trust the gateway's, `realm` when the gateway has one.
 ///
-/// For both:
+/// For IPsec (IKEv1 with a pre-shared key and XAuth), the proposals in the
+/// profile, and:
+/// - `host`, `host_backup` (tried when `host` does not answer), `username`,
+///   `password`, `psk`;
+/// - `local_id`: the identity of the first round, when it is not the
+///   username;
+/// - `subnet`: the networks behind the gateway, as it was told (the traffic
+///   selectors); `routes` still decide what goes in.
+///
+/// For all:
 /// - `routes`, `routes_exclude`: networks, separated by spaces or commas
 ///   (none is discovery: the tunnel comes up and nothing is applied);
 /// - `dns_servers`, `dns_domain`: the DNS that answers for those domains
@@ -124,6 +134,32 @@ pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Reque
             let password = secret("password").ok_or(ConnectError::Missing("password"))?;
             forti::password(password.expose()).map_err(bad("password"))?;
             StackRequest::Forti { gateway, username: Secret::new(username), password }
+        }
+        StackParams::Ipsec { ike, esp } => {
+            let bad = |field: &'static str| move |e: validate::Invalid| ConnectError::Field { field, reason: e.reason };
+            let optional = |name: &'static str| field(name).filter(|v| !v.is_empty());
+            let gateway = ipsec::Gateway {
+                host: field("host").ok_or(ConnectError::Missing("host"))?,
+                host_backup: optional("host_backup"),
+                local_id: optional("local_id"),
+                subnets: cidrs("subnet", field("subnet"))?,
+                ike: ike.clone(),
+                esp: esp.clone(),
+            };
+            if gateway.subnets.is_empty() {
+                return Err(ConnectError::Missing("subnet"));
+            }
+            if let Some(id) = &gateway.local_id {
+                ipsec::identity("local_id", id).map_err(bad("local_id"))?;
+            }
+            gateway.validate()?;
+            let username = field("username").ok_or(ConnectError::Missing("username"))?;
+            ipsec::identity("username", &username).map_err(bad("username"))?;
+            let password = secret("password").ok_or(ConnectError::Missing("password"))?;
+            ipsec::secret("password", password.expose()).map_err(bad("password"))?;
+            let psk = secret("psk").ok_or(ConnectError::Missing("psk"))?;
+            ipsec::secret("psk", psk.expose()).map_err(bad("psk"))?;
+            StackRequest::Ipsec { gateway, username: Secret::new(username), password, psk }
         }
         _ => return Err(ConnectError::Unsupported(profile.stack().label())),
     };
@@ -294,6 +330,59 @@ mod tests {
         assert!(matches!(request(&set, &set.profiles[0], &item(&[("host", "h.example")])), Err(ConnectError::Missing(_))));
         let bad_cert = item(&[("host", "vpn.example.com"), ("username", "a"), ("password", "p"), ("trusted_cert", "abc")]);
         assert!(matches!(request(&set, &set.profiles[0], &bad_cert), Err(ConnectError::Field { field: "trusted_cert", .. })));
+    }
+
+    #[test]
+    fn builds_an_ipsec_request() {
+        let set: ProfileSet = serde_json::from_str(
+            r#"{"version": 1, "profiles": [{"id": "lab", "name": "Lab", "stack": "ipsec",
+                "ike": "aes256-sha256-modp2048", "esp": "aes256-sha1-modp2048!",
+                "credential": {"source": "1password", "vault": "Work", "item": "VPN Lab"}}]}"#,
+        )
+        .unwrap();
+        let full = item(&[
+            ("host", "vpn.example.com"),
+            ("host_backup", "192.0.2.10"),
+            ("username", " ana "),
+            ("password", " pw "),
+            ("psk", "k3y"),
+            ("local_id", "BRANCH_ID"),
+            ("subnet", "10.70.0.0/16, 10.71.0.0/16"),
+            ("routes", "10.70.0.0/16"),
+        ]);
+        let Request::Connect { routing, stack: StackRequest::Ipsec { gateway, username, password, psk }, .. } =
+            request(&set, &set.profiles[0], &full).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(gateway.host_backup.as_deref(), Some("192.0.2.10"));
+        assert_eq!(gateway.local_id.as_deref(), Some("BRANCH_ID"));
+        assert_eq!(gateway.subnets, ["10.70.0.0/16".parse().unwrap(), "10.71.0.0/16".parse().unwrap()]);
+        assert_eq!((gateway.ike.as_str(), gateway.esp.as_str()), ("aes256-sha256-modp2048", "aes256-sha1-modp2048!"));
+        assert_eq!((username.expose(), password.expose(), psk.expose()), ("ana", " pw ", "k3y"));
+        assert_eq!(routing.routes.len(), 1);
+
+        // empty optional fields are as good as none
+        let minimal = item(&[
+            ("host", "vpn.example.com"),
+            ("host_backup", ""),
+            ("username", "ana"),
+            ("password", "pw"),
+            ("psk", "k3y"),
+            ("subnet", "0.0.0.0/0"),
+        ]);
+        let Request::Connect { stack: StackRequest::Ipsec { gateway, .. }, .. } =
+            request(&set, &set.profiles[0], &minimal).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!((gateway.host_backup, gateway.local_id), (None, None));
+        let no_psk = item(&[("host", "h.example"), ("username", "a"), ("password", "p"), ("subnet", "10.0.0.0/8")]);
+        assert!(matches!(request(&set, &set.profiles[0], &no_psk), Err(ConnectError::Missing("psk"))));
+        let no_subnet = item(&[("host", "h.example"), ("username", "a"), ("password", "p"), ("psk", "k")]);
+        assert!(matches!(request(&set, &set.profiles[0], &no_subnet), Err(ConnectError::Missing("subnet"))));
+        let bad_id = item(&[("host", "h.example"), ("username", "a b"), ("password", "p"), ("psk", "k"), ("subnet", "10.0.0.0/8")]);
+        assert!(matches!(request(&set, &set.profiles[0], &bad_id), Err(ConnectError::Field { field: "username", .. })));
     }
 
     #[test]

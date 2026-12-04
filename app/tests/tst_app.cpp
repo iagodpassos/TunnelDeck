@@ -177,7 +177,11 @@ private slots:
         tree->topLevelItem(5)->setSelected(true); // waiting for a code
         QVERIFY(!connectButton->isEnabled() && disconnectButton->isEnabled());
 
-        for (int i : {1, 3, 6}) { // outside TunnelDeck, IPsec, unknown
+        tree->clearSelection();
+        tree->topLevelItem(3)->setSelected(true); // IPsec
+        QVERIFY(connectButton->isEnabled() && !disconnectButton->isEnabled());
+
+        for (int i : {0, 1, 6}) { // Cisco (not yet), outside TunnelDeck, unknown
             tree->clearSelection();
             tree->topLevelItem(i)->setSelected(true);
             QVERIFY2(!connectButton->isEnabled() && !disconnectButton->isEnabled(), qPrintable(QString::number(i)));
@@ -208,7 +212,8 @@ private slots:
         QVERIFY(tray.menu().actions().at(1)->isSeparator());
         QAction *branch = find(u"Branch && Co (utun8)"_s);
         QVERIFY(branch && branch->isChecked() && !branch->isEnabled());
-        QVERIFY(find(u"Lab"_s) && !find(u"Lab"_s)->isChecked() && !find(u"Lab"_s)->isEnabled());
+        // IPsec, not connected: TunnelDeck connects it
+        QVERIFY(find(u"Lab"_s) && !find(u"Lab"_s)->isChecked() && find(u"Lab"_s)->isEnabled());
         QAction *depot = find(u"Depot (utun9)"_s);
         QVERIFY(depot && depot->isChecked() && depot->isEnabled());
         QAction *store = find(u"Store · Failed"_s);

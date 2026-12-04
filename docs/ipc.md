@@ -130,7 +130,8 @@ id; a profile's `aliases` may name them otherwise):
 | --- | --- |
 | OpenVPN | `ovpn_file` (unless the profile names it), `username`, `password` |
 | FortiGate SSL | `host`, `port` (443 when empty), `username`, `password`, `trusted_cert` (SHA-256 digests of certificates to accept when the system does not trust the gateway's), `realm` |
-| Both | `routes`, `routes_exclude`, `dns_servers`, `dns_domain`: lists, separated by spaces or commas; no `routes` is discovery |
+| IPsec | `host`, `host_backup` (tried when `host` does not answer), `username`, `password`, `psk`, `local_id` (the identity of the first round, when it is not the username), `subnet` (the networks behind the gateway); the proposals are the profile's `ike` and `esp` |
+| All | `routes`, `routes_exclude`, `dns_servers`, `dns_domain`: lists, separated by spaces or commas; no `routes` is discovery |
 
 ### The SAML login
 
