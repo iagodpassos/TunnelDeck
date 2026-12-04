@@ -92,7 +92,9 @@ const SETKEY: &str = "/usr/sbin/setkey";
 /// The SAs and policies, through `setkey`; whether the policies are gone is
 /// then read back (`-DP`, which holds no keys: `-D` would print them). What
 /// `setkey -c` says is not read: it answered "Invalid argument" for policies
-/// it did remove.
+/// it did remove. A policy taken out, by `setkey` or by charon as it stops,
+/// is still listed, marked dead, until the kernel's timer frees it, once a
+/// second (`key_timehandler` in XNU's `key.c`): it is read back for a while.
 pub fn forget_ipsec(kernel: &Kernel) -> Result<()> {
     let io = |source| Error::Io { what: SETKEY, source };
     let mut child = Command::new(SETKEY)
@@ -107,11 +109,16 @@ pub fn forget_ipsec(kernel: &Kernel) -> Result<()> {
         stdin.write_all(kernel.setkey().as_bytes()).map_err(io)?;
     }
     child.wait().map_err(io)?;
-    let out = Command::new(SETKEY).arg("-DP").env_clear().stdin(Stdio::null()).output().map_err(io)?;
-    if kernel.left_in(&String::from_utf8_lossy(&out.stdout)) {
-        return Err(Error::Other { what: "IPsec policies", reason: format!("those of {} are still there", kernel.vip) });
+    for attempt in 0..6 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        let out = Command::new(SETKEY).arg("-DP").env_clear().stdin(Stdio::null()).output().map_err(io)?;
+        if !kernel.left_in(&String::from_utf8_lossy(&out.stdout)) {
+            return Ok(());
+        }
     }
-    Ok(())
+    Err(Error::Other { what: "IPsec policies", reason: format!("those of {} are still there", kernel.vip) })
 }
 
 fn dns_path(key: &str) -> Result<String> {
