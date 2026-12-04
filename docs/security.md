@@ -197,10 +197,10 @@ service, and handles the account's password:
 - The page's cookies are kept per profile in WebKit's data store, so that
   "stay signed in" works. Whoever can read the user's files can read them,
   as with any browser.
-- The session the gateway returns is written to a directory of the user's
-  temporary folder that only the user can enter, readable by its owner only,
-  and deleted after ten minutes or when the app quits. It is the only way to
-  hand it to `openconnect` until the service connects by itself (*planned*).
+- The session the gateway returns goes straight to the service over its
+  socket, and is never written to a file. The login is only started once
+  the service answers, so that it is not wasted (the gateway may count
+  sessions).
 
 ## The 1Password CLI
 

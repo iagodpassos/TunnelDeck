@@ -133,7 +133,8 @@ a complete example: it is checked by the tests of both sides, and
 
 `td_connect(id)` reads the profile's credential (one call to 1Password,
 which may ask for approval) and, for OpenVPN, the `.ovpn` it names, and hands
-them to the service; `td_disconnect(id)` ends a connection or dismisses a
+them to the service (a Cisco profile connects through its SAML login,
+below); `td_disconnect(id)` ends a connection or dismisses a
 failed one; `td_answer(id, code)` gives a connection in `needs_code` its
 one-time code. All block, `td_connect` for minutes if 1Password waits for the
 user, and answer `{"ok": true}` or `{"ok": false, "error": "..."}`. How the
@@ -147,27 +148,30 @@ id; a profile's `aliases` may name them otherwise):
 | OpenVPN | `ovpn_file` (unless the profile names it), `username`, `password` |
 | FortiGate SSL | `host`, `port` (443 when empty), `username`, `password`, `trusted_cert` (SHA-256 digests of certificates to accept when the system does not trust the gateway's), `realm` |
 | IPsec | `host`, `host_backup` (tried when `host` does not answer), `username`, `password`, `psk`, `local_id` (the identity of the first round, when it is not the username), `subnet` (the networks behind the gateway); the proposals are the profile's `ike` and `esp` |
-| All | `routes`, `routes_exclude`, `dns_servers`, `dns_domain`: lists, separated by spaces or commas; no `routes` is discovery |
+| Cisco | `username`, `password` (to fill in the login page) |
+| All | `routes`, `routes_exclude`, `dns_servers`, `dns_domain`: lists, separated by spaces or commas; no `routes` is discovery; for Cisco, no `dns_domain` takes the gateway's domains |
 
 ### The SAML login
 
-A Cisco profile logs in in four calls:
+A Cisco profile connects in four calls:
 
-1. `td_saml_begin(profile_id, &login)` reads the credentials from 1Password
-   and asks the gateway how to log in. It answers
+1. `td_saml_begin(profile_id, &login)` checks that the service answers,
+   reads the profile's item from 1Password (the account and the routes) and
+   asks the gateway how to log in. It answers
    `{"ok": true, "id", "name", "login_url", "final_url", "token_cookie",
-   "error_cookie", "idp_hosts", "user_agent", "username", "has_password",
-   "credentials_problem"}` or `{"ok": false, "error"}`. Without credentials
-   the login still goes on; `credentials_problem` says why the page will not
-   be filled in.
+   "error_cookie", "idp_hosts", "user_agent", "username", "has_password"}`
+   or `{"ok": false, "error"}`.
 2. `td_saml_password(login)` returns the password, to be released with
    `td_secret_free`, which wipes it. It never travels inside the JSON.
 3. The browser loads `login_url` until the gateway sets `token_cookie` (or
    `error_cookie`) for the host of `final_url`.
-4. `td_saml_finish(login, token)` trades the token for the session and saves
-   it for `openconnect --cookie-on-stdin`. It answers `{"ok": true, "host",
-   "fingerprint", "user_agent", "version", "message", "file"}` or
-   `{"ok": false, "error"}`. The file holds the same fields as
-   `openconnect-saml --authenticate json` (`host`, `cookie`, `fingerprint`),
-   plus `useragent` and `version`. `td_saml_cancel(login)` abandons a login
+4. `td_saml_finish(login, token)` trades the token for the session and
+   hands it to the service (protocol 5's `cisco` stack). It answers
+   `{"ok": true, "message"}` (what the gateway said, if anything) or
+   `{"ok": false, "error"}`. `td_saml_cancel(login)` abandons a login
    instead.
+
+The app keeps the login's window hidden until it needs the user: when the
+page shows an error or a number to type on the phone, or when nothing moves
+for 15 seconds while no approval is awaited. A session that ends in
+`expired` is logged in again once, the same way.

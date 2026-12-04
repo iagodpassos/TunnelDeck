@@ -1,8 +1,8 @@
 #pragma once
 
 #include <QByteArray>
+#include <QHash>
 #include <QList>
-#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -36,7 +36,7 @@ struct ConnectionRow
     // a connection of TunnelDeck's service, in any state
     bool managed = false;
     // its state: "starting", "connecting", "connected", "reconnecting",
-    // "needs_code", "disconnecting" or "failed"
+    // "needs_code", "disconnecting", "failed" or "expired"
     QString session;
     // the step while connecting; the reason while reconnecting or once failed
     QString detail;
@@ -48,19 +48,27 @@ struct ConnectionRow
     bool discovery = false;
     // what could not be put in place, for people
     QStringList warnings;
-    // its credentials are being read, before the service has it
+    // its credentials are being read, or its sign-in is under way, before
+    // the service has it
     bool pending = false;
+    // what is under way then, for people; empty while the credentials are
+    // read
+    QString pendingText;
 
     bool connected() const { return external || session == u"connected"; }
-    bool failed() const { return session == u"failed"; }
+    // over, and listed only to say why; an expired one too
+    bool failed() const { return session == u"failed" || expired(); }
+    // the gateway no longer takes the session a sign-in got: signing in
+    // again brings it back
+    bool expired() const { return session == u"expired"; }
     bool needsCode() const { return session == u"needs_code"; }
     // on its way up or down
     bool busy() const { return managed && !connected() && !failed(); }
-    // TunnelDeck can connect it (all but Cisco, for now)
+    // TunnelDeck can connect it: one of its profiles, of a stack it knows
     bool connectable() const
     {
-        return !id.isEmpty() && (kind == u"openvpn" || kind == u"forti" || kind == u"ipsec") && !external && !pending
-            && (!managed || failed());
+        const bool known = kind == u"openvpn" || kind == u"forti" || kind == u"ipsec" || kind == u"cisco";
+        return !id.isEmpty() && known && !external && !pending && (!managed || failed());
     }
 };
 
@@ -85,8 +93,9 @@ struct AppState
 
     static std::optional<AppState> fromJson(const QByteArray &json);
 
-    // marks the connections whose credentials are being read
-    void markPending(const QSet<QString> &ids);
+    // marks the connections on their way to the service, with what is
+    // under way for each
+    void markPending(const QHash<QString, QString> &pending);
 
     bool primaryConnected() const;
     // a connection on its way up or down

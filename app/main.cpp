@@ -6,47 +6,12 @@
 #include "TrayController.h"
 
 #include <QApplication>
-#include <QClipboard>
 #include <QDir>
 #include <QLockFile>
 #include <QMessageBox>
-#include <QPushButton>
 #include <QStandardPaths>
 
 namespace {
-
-void showSignIn(const SamlResult &r)
-{
-    auto *box = new QMessageBox;
-    box->setAttribute(Qt::WA_DeleteOnClose);
-    box->setWindowTitle(QStringLiteral("TunnelDeck"));
-    box->setTextFormat(Qt::PlainText);
-    if (r.ok) {
-        box->setIcon(QMessageBox::Information);
-        box->setText(SamlLogin::tr("Signed in to %1.").arg(r.name));
-        QString details = SamlLogin::tr("The session was saved for openconnect in:\n%1\n\n"
-                                        "Gateway: %2\nCertificate: %3\n\n"
-                                        "The file is deleted in %4 minutes, or when TunnelDeck quits.")
-                              .arg(r.file, r.host, r.fingerprint)
-                              .arg(SamlLogin::KeepMinutes);
-        if (!r.message.isEmpty())
-            details += QStringLiteral("\n\n") + r.message;
-        box->setInformativeText(details);
-        QPushButton *copy = box->addButton(SamlLogin::tr("Copy Path"), QMessageBox::ActionRole);
-        QObject::connect(copy, &QPushButton::clicked, box,
-                         [file = r.file] { QGuiApplication::clipboard()->setText(file); });
-        box->addButton(QMessageBox::Ok);
-    } else {
-        box->setIcon(QMessageBox::Warning);
-        box->setText(r.name.isEmpty() ? SamlLogin::tr("The sign-in failed.")
-                                      : SamlLogin::tr("Signing in to %1 failed.").arg(r.name));
-        box->setInformativeText(r.error);
-        box->addButton(QMessageBox::Ok);
-    }
-    Platform::activate();
-    // not open(): without a parent window there is nothing to be modal to
-    box->show();
-}
 
 void showActionFailure(const QString &name, const QString &error)
 {
@@ -86,15 +51,19 @@ int main(int argc, char **argv)
     TrayController tray;
     SamlLogin signIn;
     CodePrompts codes;
-    tray.setSignInAvailable(SamlLogin::isAvailable());
-    QObject::connect(&tray, &TrayController::signInRequested, &signIn, [&](const QString &id) {
-        signIn.start(id);
-        tray.setSignInBusy(signIn.isBusy());
+    QObject::connect(&backend, &Backend::signInNeeded, &signIn, [&](const QString &id) {
+        if (!SamlLogin::isAvailable())
+            backend.signInFinished(id, QApplication::translate("main", "This system has no browser for the sign-in yet."));
+        else if (!signIn.start(id))
+            backend.signInFinished(id, QApplication::translate("main", "Another sign-in is under way: try again once it is over."));
     });
-    QObject::connect(&signIn, &SamlLogin::finished, &tray, [&](const SamlResult &result) {
-        tray.setSignInBusy(false);
-        showSignIn(result);
+    QObject::connect(&signIn, &SamlLogin::stageChanged, &backend, &Backend::signInStage);
+    QObject::connect(&signIn, &SamlLogin::finished, &backend, [&](const SamlResult &result) {
+        if (!result.message.isEmpty())
+            qInfo("TunnelDeck: the gateway of %s says: %s", qPrintable(result.name), qPrintable(result.message));
+        backend.signInFinished(result.id, result.error);
     });
+    QObject::connect(&tray, &TrayController::signInRequested, &signIn, &SamlLogin::present);
     QObject::connect(&backend, &Backend::stateChanged, &tray, &TrayController::setState);
     QObject::connect(&backend, &Backend::stateChanged, &panel, &PanelWindow::setState);
     QObject::connect(&backend, &Backend::failed, &tray, &TrayController::setFailed);

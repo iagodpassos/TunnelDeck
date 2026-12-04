@@ -54,7 +54,27 @@ void Backend::finish(const QByteArray &json)
         emit failed();
         return;
     }
+    signInAgain();
     publish();
+}
+
+void Backend::signInAgain()
+{
+    for (const ConnectionRow &r : std::as_const(m_last->profiles)) {
+        if (r.kind != u"cisco")
+            continue;
+        const QString before = m_sessions.value(r.id);
+        m_sessions.insert(r.id, r.session);
+        if (r.connected())
+            m_signedInAgain.remove(r.id);
+        // only when it was seen up: one that expired before the app started
+        // waits for the user; and only once, should the sign-in not hold
+        const bool justExpired = r.expired() && !before.isEmpty() && before != u"expired";
+        if (justExpired && !m_signedInAgain.contains(r.id) && !m_pending.contains(r.id)) {
+            m_signedInAgain.insert(r.id);
+            signIn(r.id);
+        }
+    }
 }
 
 void Backend::publish()
@@ -70,7 +90,40 @@ void Backend::publish()
 
 void Backend::connectProfile(const QString &id)
 {
+    if (m_last) {
+        for (const ConnectionRow &r : std::as_const(m_last->profiles)) {
+            if (r.id == id && r.kind == u"cisco") {
+                if (!m_pending.contains(id))
+                    signIn(id);
+                return;
+            }
+        }
+    }
     act(id, true);
+}
+
+void Backend::signIn(const QString &id)
+{
+    m_pending.insert(id, QString());
+    publish();
+    emit signInNeeded(id);
+}
+
+void Backend::signInStage(const QString &id, const QString &text)
+{
+    if (!m_pending.contains(id))
+        return;
+    m_pending.insert(id, text);
+    publish();
+}
+
+void Backend::signInFinished(const QString &id, const QString &error)
+{
+    m_pending.remove(id);
+    if (!error.isEmpty())
+        emit actionFailed(name(id), error);
+    publish();
+    refresh();
 }
 
 void Backend::disconnectProfile(const QString &id)
@@ -82,7 +135,7 @@ void Backend::act(const QString &id, bool connecting)
 {
     if (id.isEmpty() || m_pending.contains(id))
         return;
-    m_pending.insert(id);
+    m_pending.insert(id, QString());
     publish();
     const QByteArray raw = id.toUtf8();
     run(id, [raw, connecting] { return connecting ? td_connect(raw.constData()) : td_disconnect(raw.constData()); });
@@ -116,16 +169,20 @@ void Backend::actionDone(const QString &id, const QByteArray &json)
     m_pending.remove(id);
     const QJsonObject result = QJsonDocument::fromJson(json).object();
     if (!result["ok"_L1].toBool()) {
-        QString name = id;
-        if (m_last) {
-            for (const ConnectionRow &r : std::as_const(m_last->profiles)) {
-                if (r.id == id)
-                    name = r.name;
-            }
-        }
         const QString error = result["error"_L1].toString();
-        emit actionFailed(name, error.isEmpty() ? tr("Unknown error") : error);
+        emit actionFailed(name(id), error.isEmpty() ? tr("Unknown error") : error);
     }
     publish();
     refresh();
+}
+
+QString Backend::name(const QString &id) const
+{
+    if (m_last) {
+        for (const ConnectionRow &r : std::as_const(m_last->profiles)) {
+            if (r.id == id)
+                return r.name;
+        }
+    }
+    return id;
 }

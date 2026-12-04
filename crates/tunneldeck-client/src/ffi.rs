@@ -9,13 +9,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::Serialize;
 use serde_json::json;
+use tunneldeck_core::apply::Routing;
 use tunneldeck_core::cisco;
 use tunneldeck_core::overview::{self, Overview};
-use tunneldeck_core::profile::StackParams;
+use tunneldeck_core::profile::{Profile, StackParams};
 use tunneldeck_core::secret::Secret;
 use zeroize::Zeroize;
 
-use crate::saml::{self, Login};
+use crate::saml::Login;
 use crate::service::{self, Endpoint, Status};
 use crate::{collect, connect, onepassword, paths, store};
 
@@ -140,9 +141,10 @@ unsafe fn borrow<'a>(s: *const c_char) -> Option<&'a str> {
 }
 
 /// A SAML login between [`td_saml_begin`] and [`td_saml_finish`] or
-/// [`td_saml_cancel`].
+/// [`td_saml_cancel`], with what the connection will need once it is over.
 pub struct TdSamlLogin {
-    profile_id: String,
+    profile: Profile,
+    routing: Routing,
     login: Login,
     password: Option<Secret>,
 }
@@ -160,8 +162,6 @@ struct Begun<'a> {
     user_agent: Option<String>,
     username: Option<String>,
     has_password: bool,
-    /// Why the page cannot be filled in for the user.
-    credentials_problem: Option<String>,
 }
 
 fn saml_begin(profile_id: &str) -> Result<(String, TdSamlLogin), String> {
@@ -170,14 +170,16 @@ fn saml_begin(profile_id: &str) -> Result<(String, TdSamlLogin), String> {
     let StackParams::Cisco { server, usergroup, idp_hosts, web_user_agent, .. } = &profile.params else {
         return Err(format!("{} does not log in with SAML", profile.name));
     };
-    // before the gateway hands out a login: approving this may take a while
-    let (username, password, problem) = match onepassword::fetch(&set.settings, &profile.credential) {
-        Ok(item) => {
-            let username = item.resolve("username", &profile.aliases).map(|u| u.expose().to_owned());
-            (username, item.resolve("password", &profile.aliases).cloned(), None)
-        }
-        Err(e) => (None, None, Some(e.to_string())),
-    };
+    // before 1Password asks for anything: the service may not be able to
+    // connect, and the login would be for nothing
+    service::ready(&Endpoint::from_environment()).map_err(|e| e.to_string())?;
+    // before the gateway hands out a login: approving this may take a while;
+    // the item has the routes too
+    let item = onepassword::fetch(&set.settings, &profile.credential).map_err(|e| e.to_string())?;
+    let routing = connect::routing(&set, profile, &item).map_err(|e| e.to_string())?;
+    let username = item.resolve("username", &profile.aliases).map(|u| u.expose().to_owned());
+    let password = item.resolve("password", &profile.aliases).cloned();
+    drop(item);
     let login = Login::begin(server, usergroup).map_err(|e| e.to_string())?;
     let saml = login.saml();
     let begun = Begun {
@@ -192,14 +194,14 @@ fn saml_begin(profile_id: &str) -> Result<(String, TdSamlLogin), String> {
         user_agent: cisco::web_user_agent(web_user_agent.as_deref()),
         has_password: password.is_some(),
         username,
-        credentials_problem: problem,
     };
     let json = serde_json::to_string(&begun).map_err(|e| e.to_string())?;
-    Ok((json, TdSamlLogin { profile_id: profile.id.clone(), login, password }))
+    Ok((json, TdSamlLogin { profile: profile.clone(), routing, login, password }))
 }
 
-/// Starts the SAML login of a profile: reads its credentials from 1Password
-/// and asks the gateway how to log in. Blocks, for minutes if 1Password asks
+/// Starts connecting a Cisco profile, with a SAML login: checks that the
+/// service is there, reads the profile's item from 1Password (the account
+/// and the routes) and asks the gateway how to log in. Blocks, for minutes if 1Password asks
 /// for approval: call it off the main thread.
 ///
 /// Returns a JSON object. When it holds `"ok": true`, `*login` receives the
@@ -246,23 +248,20 @@ pub unsafe extern "C" fn td_saml_password(login: *const TdSamlLogin) -> *mut c_c
 }
 
 fn saml_finish(started: TdSamlLogin, token: &Secret) -> Result<String, String> {
-    let session = started.login.finish(token).map_err(|e| e.to_string())?;
-    let file = saml::export(&started.profile_id, &session).map_err(|e| format!("saving the session: {e}"))?;
-    Ok(json!({
-        "ok": true,
-        "host": session.host,
-        "fingerprint": session.fingerprint,
-        "user_agent": session.user_agent,
-        "version": session.version,
-        "message": session.message,
-        "file": file.display().to_string(),
-    })
-    .to_string())
+    let TdSamlLogin { profile, routing, login, .. } = started;
+    let session = login.finish(token).map_err(|e| e.to_string())?;
+    let message = session.message.clone();
+    let request = connect::cisco_request(&profile, routing, session).map_err(|e| e.to_string())?;
+    let client = service::ready(&Endpoint::from_environment()).map_err(|e| e.to_string())?;
+    connect::send(client, request).map_err(|e| e.to_string())?;
+    Ok(json!({"ok": true, "message": message}).to_string())
 }
 
-/// Trades the token the browser got for the session and saves it for
-/// `openconnect --cookie-on-stdin`. Blocks: call it off the main thread.
-/// Takes `login` whatever the outcome. Returns a JSON object.
+/// Trades the token the browser got for the session and hands it to the
+/// service, which connects. Blocks: call it off the main thread. Takes
+/// `login` whatever the outcome. Returns as [`td_connect`] does, with what
+/// the gateway said, if anything, in `message`; how the connection goes
+/// then shows in [`td_state_json`].
 ///
 /// # Safety
 ///

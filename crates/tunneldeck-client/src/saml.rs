@@ -3,20 +3,13 @@
 //! The HTTP around the login is here; the login page itself is shown by the
 //! app's browser. The protocol is in [`tunneldeck_core::cisco`].
 
-use std::fs;
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Serialize;
 use tunneldeck_core::cisco::{self, ConfigAuthError, InitAnswer, Platform, SamlLogin};
 use tunneldeck_core::secret::Secret;
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::{Agent, ResponseExt};
 use zeroize::Zeroizing;
-
-use crate::{paths, store};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// The answers are a few kilobytes.
@@ -49,7 +42,7 @@ pub struct Login {
     saml: SamlLogin,
 }
 
-/// What `openconnect` needs to open the tunnel.
+/// What openconnect needs to open the tunnel.
 #[derive(Debug)]
 pub struct Session {
     /// The URL to connect to.
@@ -182,51 +175,6 @@ fn computer_name() -> String {
     }
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     String::from_utf8_lossy(&buf[..end]).into_owned()
-}
-
-/// The file [`export`] writes, in the format of `openconnect-saml
-/// --authenticate json` plus what makes openconnect look like the client
-/// that logged in.
-#[derive(Serialize)]
-struct Exported<'a> {
-    host: &'a str,
-    cookie: &'a Secret,
-    fingerprint: &'a str,
-    useragent: &'a str,
-    version: &'a str,
-}
-
-/// Saves a session for `openconnect --cookie-on-stdin` in a directory only
-/// the user can enter, and returns the file.
-pub fn export(profile_id: &str, session: &Session) -> io::Result<PathBuf> {
-    let dir = paths::runtime_dir().ok_or_else(|| io::Error::other("there is no private temporary directory"))?;
-    private_dir(&dir)?;
-    let path = dir.join(format!("{profile_id}.session.json"));
-    let exported = Exported {
-        host: &session.host,
-        cookie: &session.cookie,
-        fingerprint: &session.fingerprint,
-        useragent: &session.user_agent,
-        version: &session.version,
-    };
-    let json = Zeroizing::new(serde_json::to_vec_pretty(&exported).map_err(io::Error::other)?);
-    store::write_private(&path, &json)?;
-    Ok(path)
-}
-
-/// Creates `dir` if needed, and checks that only the user can enter it.
-fn private_dir(dir: &Path) -> io::Result<()> {
-    match fs::DirBuilder::new().mode(0o700).create(dir) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-        _ => {}
-    }
-    let meta = fs::symlink_metadata(dir)?;
-    // SAFETY: getuid has no preconditions.
-    let me = unsafe { libc::getuid() };
-    if !meta.is_dir() || meta.uid() != me || meta.mode() & 0o077 != 0 {
-        return Err(io::Error::other(format!("{} is not a private directory", dir.display())));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -365,35 +313,5 @@ mod tests {
         let (gateway, _requests) = serve(vec![answer("200 OK", "", ""), answer("403 Forbidden", "", "")]);
         let e = Login::begin_at(&format!("http://127.0.0.1:{gateway}/G"), "G", Platform::MAC, "1", false).err().unwrap();
         assert_eq!(e.to_string(), "asking how to log in: http status: 403");
-    }
-
-    #[test]
-    fn exports_privately() {
-        let dir = std::env::temp_dir().join(format!("tunneldeck-saml-{}", std::process::id()));
-        private_dir(&dir).unwrap();
-        private_dir(&dir).unwrap();
-        fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        assert!(private_dir(&dir).is_err());
-        fs::remove_dir(&dir).unwrap();
-
-        let session = Session {
-            host: "https://gw1.vpn.example.com/STAFF".into(),
-            cookie: Secret::new("c@1"),
-            fingerprint: "pin-sha256:abc".into(),
-            user_agent: "AnyConnect Darwin_i386 4.7.00136".into(),
-            version: "4.7.00136".into(),
-            message: String::new(),
-        };
-        let exported = Exported {
-            host: &session.host,
-            cookie: &session.cookie,
-            fingerprint: &session.fingerprint,
-            useragent: &session.user_agent,
-            version: &session.version,
-        };
-        let v: serde_json::Value = serde_json::from_slice(&serde_json::to_vec(&exported).unwrap()).unwrap();
-        assert_eq!(v["cookie"], "c@1");
-        assert_eq!(v["host"], "https://gw1.vpn.example.com/STAFF");
-        assert!(!format!("{session:?}").contains("c@1"));
     }
 }

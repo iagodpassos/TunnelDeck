@@ -116,6 +116,19 @@ private slots:
         QCOMPARE((*approve)[1].toString(), u"42"_s);
     }
 
+    void signsInOutOfSight()
+    {
+        // as the app does it: the window only shows when the user is needed
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        SamlRequest r = request();
+        r.hidden = true;
+        browser->start(r);
+        QVERIFY2(ok.wait(40'000), qPrintable(failed.isEmpty() ? u"no answer"_s : failed[0][0].toString()));
+        QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1");
+    }
+
     void neverSendsAWrongPasswordTwice()
     {
         std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());

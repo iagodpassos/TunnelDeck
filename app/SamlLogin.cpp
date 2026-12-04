@@ -3,11 +3,9 @@
 #include "tunneldeck.h"
 
 #include <QCoreApplication>
-#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QTimer>
 
 #include <chrono>
 #include <utility>
@@ -26,7 +24,7 @@ QByteArray takeString(char *raw)
 QString readError(const QJsonObject &o)
 {
     const QString e = o["error"_L1].toString();
-    return e.isEmpty() ? SamlLogin::tr("The login could not be started.") : e;
+    return e.isEmpty() ? SamlLogin::tr("The sign-in could not be started.") : e;
 }
 
 } // namespace
@@ -35,6 +33,9 @@ SamlLogin::SamlLogin(QObject *parent)
     : QObject(parent)
 {
     m_pool.setMaxThreadCount(1);
+    m_patience.setSingleShot(true);
+    m_patience.setInterval(std::chrono::seconds(PatienceSeconds));
+    connect(&m_patience, &QTimer::timeout, this, &SamlLogin::stuck);
 }
 
 SamlLogin::~SamlLogin()
@@ -46,15 +47,29 @@ SamlLogin::~SamlLogin()
     if (m_browser)
         m_browser->cancel();
     td_saml_cancel(m_login);
-    for (const QString &file : std::as_const(m_files))
-        QFile::remove(file);
 }
 
-void SamlLogin::start(const QString &profileId)
+QString SamlLogin::stageText(SamlBrowser::Stage stage, const QString &detail)
+{
+    switch (stage) {
+    case SamlBrowser::Stage::Loading:
+    case SamlBrowser::Stage::SigningIn:
+        return tr("Signing in…");
+    case SamlBrowser::Stage::Approve:
+        return detail.isEmpty() ? tr("Approve the sign-in on your phone")
+                                : tr("Approve the sign-in on your phone: %1").arg(detail);
+    case SamlBrowser::Stage::Stopped:
+        break;
+    }
+    return tr("The sign-in needs you, in its window");
+}
+
+bool SamlLogin::start(const QString &profileId)
 {
     if (m_busy)
-        return;
+        return false;
     m_busy = true;
+    m_id = profileId;
     m_name.clear();
     const QByteArray id = profileId.toUtf8();
     m_pool.start([this, id] {
@@ -62,6 +77,13 @@ void SamlLogin::start(const QString &profileId)
         const QByteArray json = takeString(td_saml_begin(id.constData(), &login));
         QMetaObject::invokeMethod(this, [this, json, login] { begun(json, login); }, Qt::QueuedConnection);
     });
+    return true;
+}
+
+void SamlLogin::present()
+{
+    if (m_browser)
+        m_browser->present();
 }
 
 void SamlLogin::begun(const QByteArray &json, TdSamlLogin *login)
@@ -81,12 +103,14 @@ void SamlLogin::begun(const QByteArray &json, TdSamlLogin *login)
 
     m_browser = SamlBrowser::create(this);
     if (!m_browser) {
-        fail(tr("This system has no browser for the login yet."));
+        fail(tr("This system has no browser for the sign-in yet."));
         return;
     }
-    connect(m_browser, &SamlBrowser::stageChanged, this, &SamlLogin::stageChanged);
+    connect(m_browser, &SamlBrowser::stageChanged, this, &SamlLogin::stage);
     connect(m_browser, &SamlBrowser::succeeded, this, &SamlLogin::tokenReceived);
     connect(m_browser, &SamlBrowser::failed, this, &SamlLogin::fail);
+    // given up by the user: nothing to report but that it is over
+    connect(m_browser, &SamlBrowser::closed, this, [this] { done({}); });
 
     SamlRequest request;
     request.name = m_name;
@@ -103,20 +127,43 @@ void SamlLogin::begun(const QByteArray &json, TdSamlLogin *login)
     char *password = td_saml_password(m_login);
     request.password = QString::fromUtf8(password);
     td_secret_free(password);
-    if (const QString problem = o["credentials_problem"_L1].toString(); !problem.isEmpty()) {
-        qWarning("TunnelDeck: the login page will not be filled in: %s", qPrintable(problem));
-        // the first line says it; the rest is advice for a terminal
-        request.notice = tr("The account could not be read, so fill in the page yourself. %1")
-                             .arg(problem.section(u'\n', 0, 0).left(200));
-    }
+    request.hidden = true;
+    m_stage = SamlBrowser::Stage::Loading;
+    m_detail.clear();
+    m_patience.start();
+    emit stageChanged(m_id, stageText(m_stage, m_detail));
     m_browser->start(request);
     request.password.fill(QChar(0));
 }
 
+void SamlLogin::stage(SamlBrowser::Stage stage, const QString &detail)
+{
+    // the page reports where it stands every second: only a change counts
+    if (stage == m_stage && detail == m_detail)
+        return;
+    m_stage = stage;
+    m_detail = detail;
+    m_patience.start();
+    emit stageChanged(m_id, stageText(stage, detail));
+    // a number to type on the phone is only on the page
+    if (stage == SamlBrowser::Stage::Stopped || (stage == SamlBrowser::Stage::Approve && !detail.isEmpty()))
+        present();
+}
+
+void SamlLogin::stuck()
+{
+    // the phone is where the user is needed, not the window
+    if (m_stage == SamlBrowser::Stage::Approve && m_detail.isEmpty())
+        return;
+    present();
+}
+
 void SamlLogin::tokenReceived(QByteArray token)
 {
+    m_patience.stop();
     m_browser->deleteLater();
     m_browser = nullptr;
+    emit stageChanged(m_id, tr("Connecting…"));
     TdSamlLogin *login = std::exchange(m_login, nullptr);
     m_pool.start([this, login, token]() mutable {
         const QByteArray json = takeString(td_saml_finish(login, token.constData()));
@@ -128,35 +175,24 @@ void SamlLogin::tokenReceived(QByteArray token)
 
 void SamlLogin::ended(const QByteArray &json)
 {
-    const QJsonObject o = QJsonDocument::fromJson(json).object();
-    if (m_closing) {
-        // only so that the destructor deletes it
-        if (const QString file = o["file"_L1].toString(); !file.isEmpty())
-            m_files.append(file);
+    if (m_closing)
         return;
-    }
+    const QJsonObject o = QJsonDocument::fromJson(json).object();
     if (!o["ok"_L1].toBool()) {
         fail(readError(o));
         return;
     }
-    SamlResult result;
-    result.ok = true;
-    result.name = m_name;
-    result.host = o["host"_L1].toString();
-    result.fingerprint = o["fingerprint"_L1].toString();
-    result.file = o["file"_L1].toString();
-    result.message = o["message"_L1].toString();
-    m_files.append(result.file);
-    QTimer::singleShot(std::chrono::minutes(KeepMinutes), this, [this, file = result.file] {
-        QFile::remove(file);
-        m_files.removeAll(file);
-    });
-    m_busy = false;
-    emit finished(result);
+    done({}, o["message"_L1].toString());
 }
 
 void SamlLogin::fail(const QString &error)
 {
+    done(error.isEmpty() ? tr("The sign-in failed.") : error);
+}
+
+void SamlLogin::done(const QString &error, const QString &message)
+{
+    m_patience.stop();
     if (m_browser) {
         m_browser->cancel();
         m_browser->deleteLater();
@@ -164,8 +200,5 @@ void SamlLogin::fail(const QString &error)
     }
     td_saml_cancel(std::exchange(m_login, nullptr));
     m_busy = false;
-    SamlResult result;
-    result.name = m_name;
-    result.error = error;
-    emit finished(result);
+    emit finished({m_id, m_name, error, message});
 }

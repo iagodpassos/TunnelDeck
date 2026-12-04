@@ -29,8 +29,9 @@ char *td_answer(const char *profile_id, const char *code);
 /* A SAML login in progress. */
 typedef struct TdSamlLogin TdSamlLogin;
 
-/* Starts the SAML login of a profile: reads its credentials from 1Password
- * and asks the gateway how to log in. Blocks, for minutes if 1Password asks
+/* Starts connecting a Cisco profile, with a SAML login: checks that the
+ * service is there, reads the profile's item from 1Password (the account and
+ * the routes) and asks the gateway how to log in. Blocks, for minutes if 1Password asks
  * for approval: call it off the main thread. Returns a JSON object
  * (docs/ipc.md), released with td_string_free. When it holds "ok": true,
  * *login receives the login, to be given to td_saml_finish or
@@ -41,9 +42,11 @@ char *td_saml_begin(const char *profile_id, TdSamlLogin **login);
  * td_secret_free. */
 char *td_saml_password(const TdSamlLogin *login);
 
-/* Trades the token the browser got for the session and saves the session
- * for openconnect. Blocks: call it off the main thread. Takes login whatever
- * the outcome. Returns a JSON object, released with td_string_free. */
+/* Trades the token the browser got for the session and hands it to the
+ * service, which connects. Blocks: call it off the main thread. Takes login
+ * whatever the outcome. Returns as td_connect does, with what the gateway
+ * said, if anything, in "message"; how the connection goes then shows in
+ * td_state_json(). */
 char *td_saml_finish(TdSamlLogin *login, const char *token);
 
 /* Abandons a login. Null is ignored. */

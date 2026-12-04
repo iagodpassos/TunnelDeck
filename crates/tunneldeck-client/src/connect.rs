@@ -1,6 +1,7 @@
 //! Connecting a profile: its credential is read once, with the `.ovpn` it
 //! names for OpenVPN, and sent to the service, which checks everything
-//! again.
+//! again. Cisco profiles sign in through a browser first: the app does it
+//! (see `ffi`), and [`cisco_request`] builds what goes to the service.
 
 use std::fs;
 use std::io::Read;
@@ -13,20 +14,22 @@ use tunneldeck_core::forti::config::{self as forti, Gateway};
 use tunneldeck_core::ipc::{Request, Response, StackRequest};
 use tunneldeck_core::ipsec::config as ipsec;
 use tunneldeck_core::onepassword::Item;
+use tunneldeck_core::openconnect;
 use tunneldeck_core::openvpn::config::MAX_CONFIG;
 use tunneldeck_core::profile::{Profile, ProfileSet, StackParams};
 use tunneldeck_core::secret::Secret;
 use tunneldeck_core::validate;
 
 use crate::onepassword::{self, FetchError};
+use crate::saml::Session;
 use crate::service::{self, Endpoint, ServiceError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
     #[error("no profile {0:?}")]
     NoProfile(String),
-    #[error("TunnelDeck cannot connect {0} profiles yet")]
-    Unsupported(&'static str),
+    #[error("{0} signs in through a browser: connect it from the TunnelDeck app")]
+    SignIn(String),
     #[error(transparent)]
     Fetch(#[from] FetchError),
     #[error("the item has no {0:?} field")]
@@ -46,17 +49,35 @@ pub enum ConnectError {
 /// how the connection goes is in [`service::sessions`].
 pub fn connect(endpoint: &Endpoint, set: &ProfileSet, id: &str) -> Result<(), ConnectError> {
     let profile = set.get(id).ok_or_else(|| ConnectError::NoProfile(id.into()))?;
-    if !matches!(profile.params, StackParams::OpenVpn { .. } | StackParams::Forti {} | StackParams::Ipsec { .. }) {
-        return Err(ConnectError::Unsupported(profile.stack().label()));
+    if let StackParams::Cisco { .. } = profile.params {
+        return Err(ConnectError::SignIn(profile.name.clone()));
     }
     // before 1Password asks for anything: the service may not be able to
-    let mut client = service::ready(endpoint)?;
+    let client = service::ready(endpoint)?;
     let item = onepassword::fetch(&set.settings, &profile.credential)?;
-    let request = request(set, profile, &item)?;
+    send(client, request(set, profile, &item)?)
+}
+
+/// Hands a connection to the service.
+pub fn send(mut client: service::Client, request: Request) -> Result<(), ConnectError> {
     match client.request(request)? {
         Response::Accepted {} => Ok(()),
         _ => Err(ServiceError::Unexpected.into()),
     }
+}
+
+/// The request for a Cisco profile, once its login got a session.
+pub fn cisco_request(profile: &Profile, routing: Routing, session: Session) -> Result<Request, ConnectError> {
+    let gateway = openconnect::Gateway {
+        url: session.host,
+        fingerprint: session.fingerprint,
+        user_agent: session.user_agent,
+        version: session.version,
+    };
+    gateway.validate()?;
+    openconnect::cookie(session.cookie.expose())?;
+    let stack = StackRequest::Cisco { gateway, cookie: session.cookie };
+    Ok(Request::Connect { profile: profile.id.clone(), name: profile.name.clone(), routing, stack })
 }
 
 pub fn disconnect(endpoint: &Endpoint, id: &str) -> Result<(), ServiceError> {
@@ -95,11 +116,7 @@ pub fn answer(endpoint: &Endpoint, id: &str, code: &str) -> Result<(), ConnectEr
 /// - `subnet`: the networks behind the gateway, as it was told (the traffic
 ///   selectors); `routes` still decide what goes in.
 ///
-/// For all:
-/// - `routes`, `routes_exclude`: networks, separated by spaces or commas
-///   (none is discovery: the tunnel comes up and nothing is applied);
-/// - `dns_servers`, `dns_domain`: the DNS that answers for those domains
-///   only; without servers, the ones the server pushes.
+/// For all, see [`routing`].
 pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Request, ConnectError> {
     let field = |name: &'static str| item.resolve(name, &profile.aliases).map(|s| s.expose().trim().to_owned());
     let secret = |name: &'static str| item.resolve(name, &profile.aliases).cloned();
@@ -161,8 +178,20 @@ pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Reque
             ipsec::secret("psk", psk.expose()).map_err(bad("psk"))?;
             StackRequest::Ipsec { gateway, username: Secret::new(username), password, psk }
         }
-        _ => return Err(ConnectError::Unsupported(profile.stack().label())),
+        StackParams::Cisco { .. } => return Err(ConnectError::SignIn(profile.name.clone())),
     };
+    let routing = routing(set, profile, item)?;
+    Ok(Request::Connect { profile: profile.id.clone(), name: profile.name.clone(), routing, stack })
+}
+
+/// What goes through the tunnel, from the item, for every stack:
+/// - `routes`, `routes_exclude`: networks, separated by spaces or commas
+///   (none is discovery: the tunnel comes up and nothing is applied);
+/// - `dns_servers`, `dns_domain`: the DNS that answers for those domains
+///   only; without servers, the ones the server pushes (and for Cisco,
+///   without domains, the gateway's).
+pub fn routing(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Routing, ConnectError> {
+    let field = |name: &'static str| item.resolve(name, &profile.aliases).map(|s| s.expose().trim().to_owned());
     let routing = Routing {
         routes: cidrs("routes", field("routes"))?,
         exclude: cidrs("routes_exclude", field("routes_exclude"))?,
@@ -171,7 +200,7 @@ pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Reque
         always_local: set.settings.always_local_hosts.clone(),
     };
     routing.validate().map_err(|e| ConnectError::Field { field: "routes", reason: e.to_string() })?;
-    Ok(Request::Connect { profile: profile.id.clone(), name: profile.name.clone(), routing, stack })
+    Ok(routing)
 }
 
 /// The 1Password item keeps the path as text: `~` was never expanded.
@@ -402,7 +431,41 @@ mod tests {
         for id in ["lab", "beta"] {
             assert!(matches!(connect(&nowhere, &set, id), Err(ConnectError::Service(_))), "{id}");
         }
-        assert!(matches!(connect(&nowhere, &set, "head"), Err(ConnectError::Unsupported(_))));
+        // the app signs in first
+        assert!(matches!(connect(&nowhere, &set, "head"), Err(ConnectError::SignIn(_))));
+    }
+
+    #[test]
+    fn builds_a_cisco_request_from_the_session() {
+        let set: ProfileSet = serde_json::from_str(
+            r#"{"version": 1, "profiles": [
+                {"id": "head", "name": "Head", "stack": "cisco", "server": "vpn.example.com", "usergroup": "STAFF",
+                 "aliases": {"routes": "subnet"},
+                 "credential": {"source": "1password", "vault": "Work", "item": "VPN Head"}}]}"#,
+        )
+        .unwrap();
+        let profile = &set.profiles[0];
+        let routing = routing(&set, profile, &item(&[("subnet", "10.10.0.0/16, 10.20.0.0/16")])).unwrap();
+        assert_eq!(routing.routes, ["10.10.0.0/16".parse().unwrap(), "10.20.0.0/16".parse().unwrap()]);
+        assert!(routing.dns_domains.is_empty());
+        let session = |cookie: &str, host: &str| Session {
+            host: host.into(),
+            cookie: Secret::new(cookie),
+            fingerprint: "0123456789abcdef0123456789abcdef01234567".into(),
+            user_agent: "AnyConnect Darwin_i386 4.7.00136".into(),
+            version: "4.7.00136".into(),
+            message: String::new(),
+        };
+        let Request::Connect { profile: id, stack, .. } =
+            cisco_request(profile, routing.clone(), session("c00kie", "https://gw1.vpn.example.com/STAFF")).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(id, "head");
+        let StackRequest::Cisco { gateway, cookie } = stack else { panic!() };
+        assert_eq!((gateway.url.as_str(), cookie.expose()), ("https://gw1.vpn.example.com/STAFF", "c00kie"));
+        assert!(cisco_request(profile, routing.clone(), session("two words", "https://gw1.vpn.example.com/STAFF")).is_err());
+        assert!(cisco_request(profile, routing, session("c00kie", "http://gw1.vpn.example.com/STAFF")).is_err());
     }
 
     #[test]

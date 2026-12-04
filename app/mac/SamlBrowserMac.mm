@@ -14,6 +14,7 @@ class SamlBrowserMac;
 - (instancetype)initWithOwner:(SamlBrowserMac *)owner;
 - (void)startWith:(const SamlRequest &)request title:(NSString *)title script:(NSString *)script;
 - (void)setStatus:(NSString *)text;
+// Shows the window, at once in front of the other apps'.
 - (void)present;
 // Ends the login without reporting anything.
 - (void)close;
@@ -40,6 +41,8 @@ public:
         request.password.fill(QChar(0));
         request.password.clear();
     }
+
+    void present() override { [m_controller present]; }
 
     void cancel() override
     {
@@ -73,6 +76,14 @@ public:
         QMetaObject::invokeMethod(this, [this, reason] {
             cancel();
             emit failed(reason);
+        }, Qt::QueuedConnection);
+    }
+
+    void reportClosed()
+    {
+        QMetaObject::invokeMethod(this, [this] {
+            cancel();
+            emit closed();
         }, Qt::QueuedConnection);
     }
 
@@ -230,6 +241,9 @@ constexpr int MaxSubmits = 12;
     _notice = request.notice.toNSString();
 
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
+    // out of sight, the page would be slowed down and the push it waits for
+    // with it
+    config.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
     config.websiteDataStore = request.storeId.isEmpty()
         ? [WKWebsiteDataStore nonPersistentDataStore]
         : [WKWebsiteDataStore dataStoreForIdentifier:storeIdentifier(request.storeId)];
@@ -269,7 +283,8 @@ constexpr int MaxSubmits = 12;
     _window.initialFirstResponder = _webView;
     [_window makeFirstResponder:_webView];
     [self setStatus:_notice];
-    [self present];
+    if (!request.hidden)
+        [self present];
 
     // before anything else sees the key, the way a menu would
     __weak TDSamlController *weakSelf = self;
@@ -552,7 +567,12 @@ constexpr int MaxSubmits = 12;
 
 - (void)windowWillClose:(NSNotification *)notification
 {
-    [self fail:SamlBrowser::tr("The sign-in window was closed.")];
+    if (_done)
+        return;
+    _done = YES;
+    os_log(samlLog(), "sign-in window closed");
+    if (_owner)
+        _owner->reportClosed();
 }
 
 @end

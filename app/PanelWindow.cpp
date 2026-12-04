@@ -117,7 +117,7 @@ QString PanelWindow::displayName(const ConnectionRow &row)
 QString PanelWindow::statusText(const ConnectionRow &row)
 {
     if (row.pending)
-        return tr("Reading the credentials…");
+        return row.pendingText.isEmpty() ? tr("Reading the credentials…") : row.pendingText;
     if (row.external)
         return row.iface.isEmpty() ? tr("Connected outside TunnelDeck")
                                    : tr("Connected outside TunnelDeck (%1)").arg(row.iface);
@@ -142,6 +142,8 @@ QString PanelWindow::statusText(const ConnectionRow &row)
         return tr("Waiting for the one-time code…");
     if (row.session == u"disconnecting")
         return tr("Disconnecting…");
+    if (row.expired())
+        return tr("Expired: %1").arg(row.detail);
     if (row.failed())
         return tr("Failed: %1").arg(row.detail);
     return row.session;
@@ -165,7 +167,7 @@ void PanelWindow::selectionChanged()
     const ConnectionRow *row = selected();
     m_connect->setEnabled(row && row->connectable());
     m_disconnect->setEnabled(row && row->managed && !row->pending);
-    // a failed connection is only there to be read
+    // a failed or expired connection is only there to be read
     m_disconnect->setText(row && row->failed() ? tr("Dismiss") : tr("Disconnect"));
 }
 

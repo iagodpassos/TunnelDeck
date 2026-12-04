@@ -1,6 +1,7 @@
 #include "AppState.h"
 #include "CodeDialog.h"
 #include "PanelWindow.h"
+#include "SamlLogin.h"
 #include "TrayController.h"
 #include "TrayIcon.h"
 
@@ -94,7 +95,7 @@ private slots:
         s.profiles.removeLast(); // the failed connection
         QVERIFY(!s.needsAttention());
         QVERIFY(!s.anyBusy());
-        s.markPending({u"depot"_s});
+        s.markPending({{u"depot"_s, QString()}});
         QVERIFY(s.anyBusy() && s.profiles[2].pending);
     }
 
@@ -181,14 +182,14 @@ private slots:
         tree->topLevelItem(3)->setSelected(true); // IPsec
         QVERIFY(connectButton->isEnabled() && !disconnectButton->isEnabled());
 
-        for (int i : {0, 1, 6}) { // Cisco (not yet), outside TunnelDeck, unknown
+        for (int i : {0, 1, 6}) { // Cisco and another, both outside TunnelDeck, unknown
             tree->clearSelection();
             tree->topLevelItem(i)->setSelected(true);
             QVERIFY2(!connectButton->isEnabled() && !disconnectButton->isEnabled(), qPrintable(QString::number(i)));
         }
 
         AppState pending = m_state;
-        pending.markPending({u"store"_s});
+        pending.markPending({{u"store"_s, QString()}});
         panel.setState(pending);
         QCOMPARE(tree->topLevelItem(4)->text(2), u"Reading the credentials…"_s);
     }
@@ -239,7 +240,7 @@ private slots:
         QVERIFY(!find(u"Sign In"_s));
 
         AppState pending = m_state;
-        pending.markPending({u"store"_s});
+        pending.markPending({{u"store"_s, QString()}});
         tray.setState(pending);
         QAction *waiting = find(u"Store · Reading the credentials"_s);
         QVERIFY(waiting && !waiting->isEnabled());
@@ -249,30 +250,51 @@ private slots:
         QVERIFY(!find(u"Lab"_s));
     }
 
-    void trayOffersTheSignIn()
+    void signsInToCisco()
     {
-        TrayController tray;
-        tray.setSignInAvailable(true);
-        tray.setState(m_state);
-        QAction *signIn = nullptr;
-        for (QAction *a : tray.menu().actions()) {
-            if (a->text().startsWith(u"Sign In"_s)) {
-                QVERIFY2(!signIn, "only the Cisco profile can sign in");
-                signIn = a;
-            }
-        }
-        QVERIFY(signIn);
-        QCOMPARE(signIn->text(), u"Sign In to Head Office and Save the Session…"_s);
-        QSignalSpy requested(&tray, &TrayController::signInRequested);
-        signIn->trigger();
-        QCOMPARE(requested.size(), 1);
-        QCOMPARE(requested[0][0].toString(), u"head-office"_s);
+        // the Cisco profile, once disconnected, and expired
+        AppState state = m_state;
+        ConnectionRow &head = state.profiles[0];
+        head.external = false;
+        QVERIFY(head.connectable());
+        head.managed = true;
+        head.session = u"expired"_s;
+        head.detail = u"the gateway no longer takes the session: sign in again"_s;
+        QVERIFY(head.failed() && head.expired() && head.connectable() && !head.busy());
+        QCOMPARE(PanelWindow::statusText(head), u"Expired: the gateway no longer takes the session: sign in again"_s);
 
-        tray.setSignInBusy(true);
-        for (QAction *a : tray.menu().actions()) {
-            if (a->text().startsWith(u"Sign In"_s))
-                QVERIFY(!a->isEnabled());
-        }
+        TrayController tray;
+        const auto find = [&tray](const QString &text) -> QAction * {
+            for (QAction *a : tray.menu().actions()) {
+                if (a->text().startsWith(text))
+                    return a;
+            }
+            return nullptr;
+        };
+        tray.setState(state);
+        QAction *expired = find(u"Head Office · Expired"_s);
+        QVERIFY(expired && expired->isEnabled());
+        QSignalSpy connects(&tray, &TrayController::connectRequested);
+        expired->trigger();
+        QCOMPARE(connects.size(), 1);
+
+        // reading the credentials: nothing to show yet
+        state.markPending({{u"head-office"_s, QString()}});
+        tray.setState(state);
+        QAction *reading = find(u"Head Office · Reading the credentials"_s);
+        QVERIFY(reading && !reading->isEnabled());
+        // its window, out of sight, can be brought up
+        state.markPending({{u"head-office"_s, SamlLogin::stageText(SamlBrowser::Stage::Approve, {})}});
+        QCOMPARE(PanelWindow::statusText(state.profiles[0]), u"Approve the sign-in on your phone"_s);
+        tray.setState(state);
+        QAction *approve = find(u"Head Office · Approve the sign-in on your phone"_s);
+        QVERIFY(approve && approve->isEnabled());
+        QSignalSpy shown(&tray, &TrayController::signInRequested);
+        approve->trigger();
+        QCOMPARE(shown.size(), 1);
+        QCOMPARE(shown[0][0].toString(), u"head-office"_s);
+        QCOMPARE(connects.size(), 1);
+        QCOMPARE(SamlLogin::stageText(SamlBrowser::Stage::Approve, u"42"_s), u"Approve the sign-in on your phone: 42"_s);
     }
 
     void codeDialog()

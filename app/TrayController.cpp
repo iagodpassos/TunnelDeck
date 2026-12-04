@@ -53,18 +53,6 @@ void TrayController::update(std::optional<AppState> state)
     changed();
 }
 
-void TrayController::setSignInAvailable(bool available)
-{
-    m_signInAvailable = available;
-    changed();
-}
-
-void TrayController::setSignInBusy(bool busy)
-{
-    m_signInBusy = busy;
-    changed();
-}
-
 void TrayController::changed()
 {
     if (m_menu.isVisible())
@@ -101,7 +89,6 @@ void TrayController::rebuild()
             for (const ConnectionRow &row : std::as_const(m_state->unmatched))
                 addConnection(row);
         }
-        addSignIns();
         if (const auto n = m_state->leftovers.size() + m_state->problems.size(); n > 0) {
             m_menu.addSeparator();
             connect(m_menu.addAction(tr("Warnings: %1").arg(n)), &QAction::triggered, this,
@@ -115,33 +102,15 @@ void TrayController::rebuild()
     connect(m_menu.addAction(tr("Quit")), &QAction::triggered, this, &TrayController::quitRequested);
 }
 
-void TrayController::addSignIns()
-{
-    if (!m_signInAvailable)
-        return;
-    bool first = true;
-    for (const ConnectionRow &row : std::as_const(m_state->profiles)) {
-        if (row.kind != u"cisco")
-            continue;
-        if (std::exchange(first, false))
-            m_menu.addSeparator();
-        // until TunnelDeck connects by itself, the login alone can be tried:
-        // the session it saves is for openconnect
-        QString text = tr("Sign In to %1 and Save the Session…").arg(PanelWindow::displayName(row));
-        text.replace(u'&', QStringLiteral("&&"));
-        QAction *action = m_menu.addAction(text);
-        action->setEnabled(!m_signInBusy);
-        connect(action, &QAction::triggered, this, [this, id = row.id] { emit signInRequested(id); });
-    }
-}
-
 void TrayController::addConnection(const ConnectionRow &row)
 {
     QString text = PanelWindow::displayName(row);
     if ((row.managed && !row.connected()) || row.pending) {
         // where it stands, when it is not simply up
         // the reason is in the window: too long for a menu
-        const QString state = row.failed() && !row.pending ? tr("Failed") : PanelWindow::statusText(row);
+        QString state = PanelWindow::statusText(row);
+        if (row.failed() && !row.pending)
+            state = row.expired() ? tr("Expired") : tr("Failed");
         text = tr("%1 · %2", "connection · state").arg(text, state);
     } else if (!row.iface.isEmpty()) {
         text = tr("%1 (%2)", "connection (interface)").arg(text, row.iface);
@@ -154,10 +123,14 @@ void TrayController::addConnection(const ConnectionRow &row)
     action->setChecked(row.connected());
     // what others connected is only shown; a failed connection is tried again
     const bool disconnects = row.managed && !row.failed();
-    action->setEnabled(!row.pending && (disconnects || row.connectable()));
-    connect(action, &QAction::triggered, this, [this, id = row.id, disconnects, code = row.needsCode()] {
+    // a sign-in under way, out of sight: its window, should the user want it
+    const bool signIn = row.pending && row.kind == u"cisco" && !row.pendingText.isEmpty();
+    action->setEnabled(signIn || (!row.pending && (disconnects || row.connectable())));
+    connect(action, &QAction::triggered, this, [this, id = row.id, disconnects, signIn, code = row.needsCode()] {
         // the check mark must keep telling the truth
-        if (code)
+        if (signIn)
+            emit signInRequested(id);
+        else if (code)
             emit codeRequested(id);
         else if (disconnects)
             emit disconnectRequested(id);

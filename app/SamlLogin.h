@@ -3,31 +3,29 @@
 #include "SamlBrowser.h"
 
 #include <QObject>
-#include <QStringList>
 #include <QThreadPool>
+#include <QTimer>
 
 struct TdSamlLogin;
 
 struct SamlResult
 {
-    bool ok = false;
+    QString id;
     // the profile's
     QString name;
+    // empty when the service took the connection, or when the user closed
+    // the window
     QString error;
-    // the gateway to connect to and its certificate
-    QString host;
-    QString fingerprint;
-    // the session, for openconnect --cookie-on-stdin
-    QString file;
     // what the gateway said, if anything
     QString message;
 };
 
-// Signs in to a Cisco profile in the app's browser and saves the session
-// for openconnect: the proof of the login before TunnelDeck connects by
-// itself.
+// Connects a Cisco profile: signs in in the app's browser, then hands the
+// session to the service.
 //
-// The session file is deleted after a few minutes, and when the app quits.
+// The window stays out of sight while the page is filled in for the user.
+// It shows when the user is needed: an error on the page, a number to type
+// on the phone, or nothing moving for a while when no approval is awaited.
 class SamlLogin : public QObject
 {
     Q_OBJECT
@@ -39,27 +37,41 @@ public:
     static bool isAvailable() { return SamlBrowser::isSupported(); }
     bool isBusy() const { return m_busy; }
 
-    // Ignored while a login is under way.
-    void start(const QString &profileId);
+    // False while another login is under way.
+    bool start(const QString &profileId);
 
-    // How long the session file is kept.
-    static constexpr int KeepMinutes = 10;
+    // Where a login stands, for the connection's row.
+    static QString stageText(SamlBrowser::Stage stage, const QString &detail);
+
+    // How long the window stays out of sight while nothing moves.
+    static constexpr int PatienceSeconds = 15;
+
+public slots:
+    // Shows the login's window, if it has one yet.
+    void present();
 
 signals:
-    void stageChanged(SamlBrowser::Stage stage, const QString &detail);
+    void stageChanged(const QString &profileId, const QString &text);
     void finished(const SamlResult &result);
 
 private:
     void begun(const QByteArray &json, TdSamlLogin *login);
+    void stage(SamlBrowser::Stage stage, const QString &detail);
+    void stuck();
     void tokenReceived(QByteArray token);
     void ended(const QByteArray &json);
     void fail(const QString &error);
+    // ends the login and reports it
+    void done(const QString &error, const QString &message = {});
 
     QThreadPool m_pool;
     SamlBrowser *m_browser = nullptr;
     TdSamlLogin *m_login = nullptr;
+    QString m_id;
     QString m_name;
-    QStringList m_files;
+    QTimer m_patience;
+    SamlBrowser::Stage m_stage = SamlBrowser::Stage::Loading;
+    QString m_detail;
     bool m_busy = false;
     bool m_closing = false;
 };

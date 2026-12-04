@@ -27,6 +27,9 @@ struct SamlRequest
     QString password;
     // shown above the page until something more pressing replaces it
     QString notice;
+    // the window stays out of sight until present(), or until the page
+    // shows an error; the page still loads and is filled in
+    bool hidden = false;
     // only for tests: loaded in place of loginUrl, with it as the base URL
     QString testHtml;
 };
@@ -59,9 +62,11 @@ public:
     static SamlBrowser *create(QObject *parent = nullptr);
 
     // Opens the window and starts the login. Reports once, through
-    // succeeded() or failed().
+    // succeeded(), failed() or closed().
     virtual void start(SamlRequest request) = 0;
-    // Closes the window; failed() is not emitted.
+    // Shows the window in front of the other apps'.
+    virtual void present() = 0;
+    // Closes the window; nothing is emitted.
     virtual void cancel() = 0;
 
     // The script that fills in the page, from the resources.
@@ -72,6 +77,8 @@ signals:
     // the caller wipes the token once it is used
     void succeeded(const QByteArray &token);
     void failed(const QString &reason);
+    // the user closed the window: the login is given up
+    void closed();
 
 protected:
     using QObject::QObject;

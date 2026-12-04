@@ -82,10 +82,12 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
     return s;
 }
 
-void AppState::markPending(const QSet<QString> &ids)
+void AppState::markPending(const QHash<QString, QString> &pending)
 {
-    for (ConnectionRow &r : profiles)
-        r.pending = ids.contains(r.id);
+    for (ConnectionRow &r : profiles) {
+        r.pending = pending.contains(r.id);
+        r.pendingText = pending.value(r.id);
+    }
 }
 
 bool AppState::primaryConnected() const
