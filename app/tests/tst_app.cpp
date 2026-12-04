@@ -81,8 +81,8 @@ private slots:
 
     void summarizesTheState()
     {
-        QVERIFY(m_state.primaryConnected());
-        QCOMPARE(m_state.othersConnected(), 3);
+        // the primary, two more and one of the scripts'
+        QCOMPARE(m_state.connectedCount(), 4);
         QVERIFY(m_state.needsAttention());
         QVERIFY(m_state.anyBusy()); // waiting for a code
         AppState s = m_state;

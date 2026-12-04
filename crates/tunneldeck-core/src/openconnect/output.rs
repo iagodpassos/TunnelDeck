@@ -15,10 +15,11 @@ pub enum Line {
     Other,
 }
 
-const ERRORS: [&str; 7] = [
+// Not "Server certificate verify failed": with no trust store it comes
+// every time, before the pin is checked.
+const ERRORS: [&str; 6] = [
     "Failed to ",
     "getaddrinfo failed",
-    "Server certificate verify failed",
     "Server SSL certificate didn't match",
     "SSL connection failure",
     "Got inappropriate HTTP CONNECT response",
@@ -57,6 +58,7 @@ mod tests {
         assert_eq!(parse("Failed to connect to 127.0.0.1:9: Connection refused"), Line::Error("Failed to connect to 127.0.0.1:9: Connection refused".into()));
         assert_eq!(parse("Creating SSL connection failed"), Line::Error("Creating SSL connection failed".into()));
         assert_eq!(parse("Unknown error; exiting."), Line::Other);
+        assert_eq!(parse("Server certificate verify failed: signer not found"), Line::Other);
         assert_eq!(parse("Connected as 10.70.3.4, using SSL, with DTLS in progress"), Line::Other);
         assert_eq!(parse("User cancelled (SIGINT/SIGTERM); exiting."), Line::Other);
     }

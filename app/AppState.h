@@ -97,11 +97,10 @@ struct AppState
     // under way for each
     void markPending(const QHash<QString, QString> &pending);
 
-    bool primaryConnected() const;
+    // how many are up, the primary's included
+    int connectedCount() const;
     // a connection on its way up or down
     bool anyBusy() const;
-    // connections besides the primary
-    int othersConnected() const;
     // whether something needs the user's attention
     bool needsAttention() const;
 };

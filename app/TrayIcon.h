@@ -11,8 +11,8 @@ enum class Kind {
     Attention, // a filled shield with an exclamation mark
 };
 
-// `others` is how many connections there are besides the primary; from one
-// on, the number is shown next to the shield.
-QIcon make(Kind kind, int others = 0);
+// `count` is how many connections are up; from one on, the number is shown
+// next to the shield.
+QIcon make(Kind kind, int count = 0);
 
 } // namespace TrayIcon

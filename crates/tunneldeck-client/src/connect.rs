@@ -189,7 +189,8 @@ pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Reque
 ///   (none is discovery: the tunnel comes up and nothing is applied);
 /// - `dns_servers`, `dns_domain`: the DNS that answers for those domains
 ///   only; without servers, the ones the server pushes (and for Cisco,
-///   without domains, the gateway's).
+///   without domains, the gateway's). The domains are searched too, as the
+///   scripts had them, but for Cisco: its script searched nothing.
 pub fn routing(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Routing, ConnectError> {
     let field = |name: &'static str| item.resolve(name, &profile.aliases).map(|s| s.expose().trim().to_owned());
     let routing = Routing {
@@ -197,6 +198,7 @@ pub fn routing(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Routi
         exclude: cidrs("routes_exclude", field("routes_exclude"))?,
         dns_servers: addrs("dns_servers", field("dns_servers"))?,
         dns_domains: domains("dns_domain", field("dns_domain"))?,
+        dns_match_only: matches!(profile.params, StackParams::Cisco { .. }),
         always_local: set.settings.always_local_hosts.clone(),
     };
     routing.validate().map_err(|e| ConnectError::Field { field: "routes", reason: e.to_string() })?;
@@ -311,6 +313,7 @@ mod tests {
         assert_eq!(routing.exclude, [cidr("10.50.9.0/24")]);
         assert_eq!(routing.dns_servers, [Ipv4Addr::new(10, 50, 0, 53)]);
         assert_eq!(routing.dns_domains, ["corp.example"]);
+        assert!(!routing.dns_match_only);
         assert_eq!(routing.always_local, [Ipv4Addr::new(192, 0, 2, 53)]);
 
         // no routes is discovery; no credentials is fine for the client
@@ -448,6 +451,8 @@ mod tests {
         let routing = routing(&set, profile, &item(&[("subnet", "10.10.0.0/16, 10.20.0.0/16")])).unwrap();
         assert_eq!(routing.routes, ["10.10.0.0/16".parse().unwrap(), "10.20.0.0/16".parse().unwrap()]);
         assert!(routing.dns_domains.is_empty());
+        // as its script had it: short names stay home
+        assert!(routing.dns_match_only);
         let session = |cookie: &str, host: &str| Session {
             host: host.into(),
             cookie: Secret::new(cookie),

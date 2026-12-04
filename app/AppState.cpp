@@ -90,16 +90,10 @@ void AppState::markPending(const QHash<QString, QString> &pending)
     }
 }
 
-bool AppState::primaryConnected() const
-{
-    return std::any_of(profiles.begin(), profiles.end(),
-                       [](const ConnectionRow &r) { return r.primary && r.connected(); });
-}
-
-int AppState::othersConnected() const
+int AppState::connectedCount() const
 {
     const auto count = std::count_if(profiles.begin(), profiles.end(), [](const ConnectionRow &r) {
-        return !r.primary && r.connected();
+        return r.connected();
     });
     return int(count + unmatched.size());
 }

@@ -127,14 +127,17 @@ fn dns_dict(dns: &DnsSetting) -> Result<CFDictionary> {
         CFArray::from_CFTypes(&items).as_CFType()
     };
     let servers: Vec<String> = dns.servers.iter().map(ToString::to_string).collect();
-    let pairs: [(CFString, CFType); 4] = [
+    let mut pairs: Vec<(CFString, CFType)> = vec![
         (CFString::new("ServerAddresses"), strings(&servers)),
         // a resolver for these domains only; the rest of the DNS is untouched
         (CFString::new("SupplementalMatchDomains"), strings(&dns.domains)),
-        (CFString::new("SearchDomains"), strings(&dns.domains)),
         // who owns it, for the audit to tell a live entry from a dead one
         (CFString::new("TunnelDeckInterface"), CFString::new(iface_name(&dns.iface)?).as_CFType()),
     ];
+    if !dns.match_only {
+        // the system's search list takes them in
+        pairs.push((CFString::new("SearchDomains"), strings(&dns.domains)));
+    }
     Ok(CFDictionary::from_CFType_pairs(&pairs).to_untyped())
 }
 
@@ -174,6 +177,7 @@ mod tests {
             key: "tunneldeck-acme".into(),
             servers: vec!["10.0.0.53".parse().unwrap()],
             domains: vec!["corp.example".into(), "lab.example".into()],
+            match_only: false,
             iface: "utun9".into(),
         };
         assert_eq!(dns_path(&dns.key).unwrap(), "State:/Network/Service/tunneldeck-acme/DNS");
@@ -184,7 +188,13 @@ mod tests {
         let dict: CFDictionary = unsafe { CFDictionary::wrap_under_get_rule(dict.as_concrete_TypeRef()) };
         assert_eq!(super::super::dns::strings(&dict, "ServerAddresses"), ["10.0.0.53"]);
         assert_eq!(super::super::dns::strings(&dict, "SupplementalMatchDomains"), ["corp.example", "lab.example"]);
+        assert_eq!(super::super::dns::strings(&dict, "SearchDomains"), ["corp.example", "lab.example"]);
         assert_eq!(super::super::dns::strings(&dict, "TunnelDeckInterface"), ["utun9"]);
+        let only = dns_dict(&DnsSetting { match_only: true, ..dns.clone() }).unwrap();
+        // SAFETY: as above.
+        let only: CFDictionary = unsafe { CFDictionary::wrap_under_get_rule(only.as_concrete_TypeRef()) };
+        assert_eq!(super::super::dns::strings(&only, "SupplementalMatchDomains"), ["corp.example", "lab.example"]);
+        assert!(super::super::dns::strings(&only, "SearchDomains").is_empty());
         assert!(dns_dict(&DnsSetting { iface: "utun9\n".into(), ..dns }).is_err());
     }
 }

@@ -59,9 +59,9 @@ QPixmap draw(TrayIcon::Kind kind, const QString &count, const QColor &color, int
 
 } // namespace
 
-QIcon TrayIcon::make(Kind kind, int others)
+QIcon TrayIcon::make(Kind kind, int connected)
 {
-    const QString count = others > 0 ? QString::number(others) : QString();
+    const QString count = connected > 0 ? QString::number(connected) : QString();
 #ifdef Q_OS_MACOS
     // a template image: macOS picks the color
     const QColor color = Qt::black;

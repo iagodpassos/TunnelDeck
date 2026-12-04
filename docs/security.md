@@ -167,7 +167,8 @@ alongside one the service did not start (a script's):
   English, and no translation catalog (the Homebrew prefix's, the user's to
   write) is loaded into a process running as root.
 - What it prints goes to a file only root reads, followed and copied into
-  the user's log, as with openfortivpn.
+  the user's log, as with openfortivpn, but for the hook's lines: the
+  nonce stays with root.
 - It is stopped with SIGTERM, which makes it log out first: the gateway
   counts open sessions.
 - Homebrew's GnuTLS reads `etc/gnutls/config` in the prefix, which the user

@@ -41,15 +41,15 @@ void TrayController::update(std::optional<AppState> state)
     m_state = std::move(state);
 
     auto kind = TrayIcon::Kind::Idle;
-    int others = 0;
+    int count = 0;
     if (!m_state || m_state->needsAttention()) {
         kind = TrayIcon::Kind::Attention;
     } else {
-        others = m_state->othersConnected();
-        if (others > 0 || m_state->primaryConnected())
+        count = m_state->connectedCount();
+        if (count > 0)
             kind = TrayIcon::Kind::Connected;
     }
-    m_icon.setIcon(TrayIcon::make(kind, others));
+    m_icon.setIcon(TrayIcon::make(kind, count));
     changed();
 }
 

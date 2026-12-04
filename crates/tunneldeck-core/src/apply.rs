@@ -39,6 +39,10 @@ pub struct Routing {
     /// on the physical network.
     #[serde(default)]
     pub dns_domains: Vec<String>,
+    /// The domains only send their own names to the tunnel's DNS: they are
+    /// not searched, so a short name never goes there.
+    #[serde(default)]
+    pub dns_match_only: bool,
     /// Hosts that never go through a tunnel (the settings').
     #[serde(default)]
     pub always_local: Vec<Ipv4Addr>,
@@ -85,6 +89,9 @@ pub struct DnsSetting {
     pub key: String,
     pub servers: Vec<Ipv4Addr>,
     pub domains: Vec<String>,
+    /// Not searched as well.
+    #[serde(default)]
+    pub match_only: bool,
     /// The tunnel, to tell a live entry from one left behind.
     pub iface: String,
 }
@@ -278,6 +285,7 @@ pub fn connect(
                 key: dns_key(id),
                 servers: dns_servers.to_vec(),
                 domains: routing.dns_domains.clone(),
+                match_only: routing.dns_match_only,
                 iface: iface.into(),
             }));
             actions.push(Action::FlushDnsCache);
@@ -375,6 +383,7 @@ mod tests {
             exclude: vec![cidr("10.20.5.5/32")],
             dns_servers: vec![],
             dns_domains: vec!["corp.example".into()],
+            dns_match_only: false,
             always_local: vec![ip("192.168.0.9"), ip("203.0.113.7")],
         }
     }
@@ -421,11 +430,15 @@ mod tests {
                     key: "tunneldeck-acme".into(),
                     servers: vec![ip("10.20.0.10"), ip("172.31.0.2")],
                     domains: vec!["corp.example".into()],
+                    match_only: false,
                     iface: "utun9".into(),
                 }),
                 Action::FlushDnsCache,
             ]
         );
+        let only = Routing { dns_match_only: true, ..routing() };
+        let (actions, _) = connect("acme", &only, &[ip("10.20.0.10")], "utun9", &table);
+        assert!(actions.iter().any(|a| matches!(a, Action::SetDns(d) if d.match_only)));
     }
 
     #[test]

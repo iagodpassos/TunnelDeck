@@ -89,6 +89,9 @@ from the start ends in `failed`.
   so that `pushed` shows what the server offers.
 - `dns_servers` empty takes the ones the server pushes; for Cisco,
   `dns_domains` empty takes its domains too.
+- `dns_match_only` (default false) keeps the domains out of the system's
+  search list: only names in them go to the tunnel's DNS, a short name
+  never does. The app sets it for Cisco profiles.
 - `state` is `starting`, `connecting` (with `step`, openvpn's name for it,
   or the closest one for other stacks), `connected`, `reconnecting` (with
   `reason`), `needs_code` (with `until`, in seconds since the epoch),

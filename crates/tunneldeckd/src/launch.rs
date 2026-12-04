@@ -423,12 +423,61 @@ pub fn silent() -> Output {
     rx
 }
 
+/// What of a program's output goes to the user's log: all of it but the
+/// lines of the openconnect hook, which carry the session's nonce.
+#[derive(Default)]
+struct Censor {
+    held: Vec<u8>,
+    at: At,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum At {
+    #[default]
+    Start,
+    Shown,
+    Hidden,
+}
+
+impl Censor {
+    fn pass(&mut self, chunk: &[u8]) -> Vec<u8> {
+        let mark = tunneldeck_core::openconnect::hook::MARK.as_bytes();
+        let mut data = std::mem::take(&mut self.held);
+        data.extend_from_slice(chunk);
+        let mut out = Vec::new();
+        let mut rest = &data[..];
+        while !rest.is_empty() {
+            let (line, complete) = match rest.iter().position(|&b| b == b'\n') {
+                Some(i) => (&rest[..=i], true),
+                None => (rest, false),
+            };
+            rest = &rest[line.len()..];
+            if self.at == At::Start && !complete && line.len() < mark.len() && mark.starts_with(line) {
+                // too short yet to tell
+                self.held = line.to_vec();
+                break;
+            }
+            if self.at == At::Start {
+                self.at = if line.starts_with(mark) { At::Hidden } else { At::Shown };
+            }
+            if self.at == At::Shown {
+                out.extend_from_slice(line);
+            }
+            if complete {
+                self.at = At::Start;
+            }
+        }
+        out
+    }
+}
+
 /// Reads a file as it grows, copying it into `copy`, until the reader is
 /// dropped.
 fn follow(path: &Path, from_end: bool, copy: Option<fs::File>) -> io::Result<Output> {
     let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
     let mut file = tokio::fs::File::from_std(file);
     let mut copy = copy.map(tokio::fs::File::from_std);
+    let mut censor = Censor::default();
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
         if from_end && file.seek(io::SeekFrom::End(0)).await.is_err() {
@@ -441,7 +490,7 @@ fn follow(path: &Path, from_end: bool, copy: Option<fs::File>) -> io::Result<Out
                 Ok(0) => tokio::time::sleep(Duration::from_millis(150)).await,
                 Ok(n) => {
                     if let Some(copy) = copy.as_mut() {
-                        let _ = copy.write_all(&buf[..n]).await;
+                        let _ = copy.write_all(&censor.pass(&buf[..n])).await;
                         let _ = copy.flush().await;
                     }
                     if tx.send(buf[..n].to_vec()).await.is_err() {
@@ -822,6 +871,25 @@ mod tests {
         assert!(open_log(&path, None).is_err());
         assert!(!dir.join("elsewhere").exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_the_hooks_lines_out_of_the_log() {
+        let mut c = Censor::default();
+        let hook = format!("{} 00ff {{\"reason\":\"connect\"}}\n", tunneldeck_core::openconnect::hook::MARK);
+        let text = format!("Connected\n{hook}Configured\n");
+        assert_eq!(c.pass(text.as_bytes()), b"Connected\nConfigured\n");
+        // cut anywhere, even inside the mark
+        let mut out = Vec::new();
+        for piece in text.as_bytes().chunks(3) {
+            out.extend(c.pass(piece));
+        }
+        assert_eq!(out, b"Connected\nConfigured\n");
+        // a prompt with no line end yet shows at once; the mark counts only at a line's start
+        assert_eq!(c.pass(b"Token: "), b"Token: ");
+        assert_eq!(c.pass(hook.as_bytes()), hook.as_bytes());
+        assert_eq!(c.pass(b"TUNNEL"), b"");
+        assert_eq!(c.pass(b"S up\n"), b"TUNNELS up\n");
     }
 
     #[test]
