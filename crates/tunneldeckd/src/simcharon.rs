@@ -3,7 +3,8 @@
 //!
 //! A gateway named `down.*` never answers. The password "wrong" is refused;
 //! "code" makes the gateway ask for a one-time code, which must be "123456"
-//! and is read from a file, as the patched charon does.
+//! and is read from a file, as the patched charon does; with "late" charon
+//! has given up on the login by the time the code comes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
@@ -222,7 +223,7 @@ impl Charon {
             let st = self.lock();
             (st.username.clone().unwrap_or_default(), st.password.clone().unwrap_or_default())
         };
-        if password == "code" {
+        if password == "code" || password == "late" {
             self.say(&format!(
                 "xauth-totp: OTP challenge detected (prompt: Email Code), waiting for {} (up to 90s)",
                 self.otp.display()
@@ -245,6 +246,10 @@ impl Charon {
                 Some(c) if c != "123456" => {
                     self.say(&format!("XAuth authentication of '{user}' (myself) failed")).await;
                     return self.gone(&conn);
+                }
+                Some(_) if password == "late" => {
+                    self.say("peer did not initiate expected exchange, reestablishing IKE_SA").await;
+                    return self.say(&format!("initiating Aggressive Mode IKE_SA {conn}[2] to {host}")).await;
                 }
                 Some(_) => {}
             }

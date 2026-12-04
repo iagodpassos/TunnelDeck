@@ -26,8 +26,9 @@ const CODE_WAIT: Duration = Duration::from_secs(85);
 /// How often the SAs are looked at while none is up.
 const LOOK: Duration = Duration::from_secs(1);
 /// Looks that found no SA before the attempt counts as over. charon skips
-/// an SA it is busy with, so one miss means little.
+/// an SA it is busy with, so a miss only counts once it has been quiet.
 const MISSES: u32 = 3;
+const QUIET: Duration = Duration::from_secs(2);
 /// For a tunnel that went down to come back on its own.
 const BACK: Duration = Duration::from_secs(30);
 
@@ -66,6 +67,8 @@ struct Ipsec {
     /// What went wrong last, said when the attempt turns out to be over.
     last_error: Option<String>,
     misses: u32,
+    /// When charon last logged something: busy, then.
+    last_output: Option<Instant>,
     /// Since when the tunnel is down, while it may come back.
     down_since: Option<Instant>,
     reconciled: Option<Instant>,
@@ -132,6 +135,7 @@ impl Session {
                         break End::Stop;
                     }
                     st.code_file = Some(path);
+                    st.misses = 0;
                     self.set_state(SessionState::Connecting { step: "AUTH".into() });
                 }
                 why = &mut *exited => break End::Exited(why.unwrap_or_else(|_| "charon ended".into())),
@@ -232,6 +236,7 @@ impl Session {
 
     /// `false` to stop.
     async fn on_ipsec_output(&mut self, bytes: &[u8], vici: &mut Client, st: &mut Ipsec) -> bool {
+        st.last_output = Some(Instant::now());
         st.partial.extend_from_slice(bytes);
         while let Some(i) = st.partial.iter().position(|&b| b == b'\n') {
             let line: Vec<u8> = st.partial.drain(..=i).collect();
@@ -256,6 +261,15 @@ impl Session {
             }
             IpsecLine::CodeTimedOut => {
                 self.fail("no code came in time");
+                return false;
+            }
+            // it would start over, and the gateway send another code
+            IpsecLine::LoginTimedOut if !self.connected => {
+                self.fail(if st.code_file.is_some() {
+                    "the code came too late: charon gave up on the login"
+                } else {
+                    "the gateway did not finish the login in time"
+                });
                 return false;
             }
             IpsecLine::Tun(name) => self.device = Some(name),
@@ -319,8 +333,9 @@ impl Session {
             }
             return true;
         }
-        // charon holds the SA while it waits for the code: it would look gone
-        if st.code_until.is_some() {
+        // charon holds the SA while it waits for the code, and until it reads
+        // the file (every 2 s, removing it): it would look gone
+        if st.code_until.is_some() || st.code_file.as_deref().is_some_and(Path::exists) {
             return true;
         }
         let sas = match vici.list_sas().await {
@@ -342,7 +357,12 @@ impl Session {
             }
             return true;
         }
-        st.misses = if ours.is_empty() { st.misses + 1 } else { 0 };
+        let busy = st.last_output.is_some_and(|t| t.elapsed() < QUIET);
+        st.misses = match (ours.is_empty(), busy) {
+            (false, _) => 0,
+            (true, true) => st.misses,
+            (true, false) => st.misses + 1,
+        };
         if st.misses >= MISSES {
             let why = st.last_error.take();
             self.fail(why.unwrap_or_else(|| {
@@ -493,6 +513,15 @@ mod tests {
         let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
         assert!(failure(&s).contains("pre-shared key"), "{s:?}");
         assert!(f.mgr.journal.load_all().is_empty());
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+
+        // a charon with the 30 s it has by default starts over meanwhile
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "late")).unwrap();
+        until(&f.mgr, "acme", |s| matches!(state(s), Some(SessionState::NeedsCode { .. }))).await;
+        f.mgr.answer("acme", Secret::new("123456")).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
+        assert_eq!(failure(&s), "the code came too late: charon gave up on the login");
     }
 
     #[tokio::test]

@@ -46,7 +46,7 @@ pub enum ConnectError {
 /// how the connection goes is in [`service::sessions`].
 pub fn connect(endpoint: &Endpoint, set: &ProfileSet, id: &str) -> Result<(), ConnectError> {
     let profile = set.get(id).ok_or_else(|| ConnectError::NoProfile(id.into()))?;
-    if !matches!(profile.params, StackParams::OpenVpn { .. } | StackParams::Forti {}) {
+    if !matches!(profile.params, StackParams::OpenVpn { .. } | StackParams::Forti {} | StackParams::Ipsec { .. }) {
         return Err(ConnectError::Unsupported(profile.stack().label()));
     }
     // before 1Password asks for anything: the service may not be able to
@@ -383,6 +383,26 @@ mod tests {
         assert!(matches!(request(&set, &set.profiles[0], &no_subnet), Err(ConnectError::Missing("subnet"))));
         let bad_id = item(&[("host", "h.example"), ("username", "a b"), ("password", "p"), ("psk", "k"), ("subnet", "10.0.0.0/8")]);
         assert!(matches!(request(&set, &set.profiles[0], &bad_id), Err(ConnectError::Field { field: "username", .. })));
+    }
+
+    #[test]
+    fn refuses_only_what_it_cannot_connect_before_asking_1password() {
+        let set: ProfileSet = serde_json::from_str(
+            r#"{"version": 1, "profiles": [
+                {"id": "lab", "name": "Lab", "stack": "ipsec", "ike": "aes256-sha256-modp2048", "esp": "aes256-sha256",
+                 "credential": {"source": "1password", "vault": "Work", "item": "VPN Lab"}},
+                {"id": "beta", "name": "Beta", "stack": "forti",
+                 "credential": {"source": "1password", "vault": "Work", "item": "VPN Beta"}},
+                {"id": "head", "name": "Head", "stack": "cisco", "server": "vpn.example.com", "usergroup": "STAFF",
+                 "credential": {"source": "1password", "vault": "Work", "item": "VPN Head"}}]}"#,
+        )
+        .unwrap();
+        // no service there: what gets past the check stops at it, before 1Password
+        let nowhere = Endpoint::dev(std::env::temp_dir().join("td-no-service.sock"));
+        for id in ["lab", "beta"] {
+            assert!(matches!(connect(&nowhere, &set, id), Err(ConnectError::Service(_))), "{id}");
+        }
+        assert!(matches!(connect(&nowhere, &set, "head"), Err(ConnectError::Unsupported(_))));
     }
 
     #[test]

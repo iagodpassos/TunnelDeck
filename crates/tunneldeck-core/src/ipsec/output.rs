@@ -14,6 +14,9 @@ pub enum Line {
     CodeAsked,
     /// It waited for the code in vain.
     CodeTimedOut,
+    /// It gave up on a login that did not finish in time (30 s after the
+    /// first round, unless built with more), and starts over.
+    LoginTimedOut,
     Tun(String),
     VirtualIp(Ipv4Addr),
     /// The gateway never answered: charon gave up on the IKE_SA. Not "giving
@@ -44,6 +47,9 @@ pub fn parse(line: &str) -> Line {
     }
     if msg.starts_with("xauth-totp: timeout waiting") {
         return Line::CodeTimedOut;
+    }
+    if msg.starts_with("peer did not initiate expected exchange") {
+        return Line::LoginTimedOut;
     }
     if let Some(name) = msg.strip_prefix("created TUN device: ") {
         return Line::Tun(name.trim().to_owned());
@@ -86,6 +92,10 @@ mod tests {
             Line::CodeAsked
         );
         assert_eq!(parse("Dec  3 20:15:50 12[IKE] xauth-totp: timeout waiting for /etc/ipsec.otp"), Line::CodeTimedOut);
+        assert_eq!(
+            parse("Dec  4 14:11:32 09[JOB] peer did not initiate expected exchange, reestablishing IKE_SA"),
+            Line::LoginTimedOut
+        );
         assert_eq!(parse("Dec  3 20:16:00 08[IKE] establishing IKE_SA failed, peer not responding"), Line::NoAnswer);
         assert_eq!(parse("Dec  3 20:16:00 08[IKE] giving up after 5 retransmits"), Line::Other);
         assert_eq!(parse("Dec  3 20:16:00 08[IKE] XAuth authentication of 'ana' (myself) failed"), Line::Other);
