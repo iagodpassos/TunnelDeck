@@ -59,7 +59,7 @@ pub struct Talking {
 
 pub enum Launcher {
     /// The programs trusted when the service was installed.
-    Real(Tools),
+    Real(Box<Tools>),
     Sim(Arc<Sim>),
 }
 
@@ -77,6 +77,7 @@ impl Launcher {
         match (self, stack) {
             (Launcher::Real(tools), Stack::OpenVpn) => tools.openvpn.as_ref(),
             (Launcher::Real(tools), Stack::Forti) => tools.openfortivpn.as_ref(),
+            (Launcher::Real(tools), Stack::Ipsec) => tools.charon.as_ref(),
             _ => None,
         }
     }

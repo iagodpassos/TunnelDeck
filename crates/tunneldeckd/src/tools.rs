@@ -27,6 +27,10 @@ const OPENVPN: [&str; 2] = ["/usr/sbin/openvpn", "/usr/bin/openvpn"];
 const OPENFORTIVPN: [&str; 2] = ["/opt/homebrew/bin/openfortivpn", "/usr/local/bin/openfortivpn"];
 #[cfg(not(target_os = "macos"))]
 const OPENFORTIVPN: [&str; 2] = ["/usr/bin/openfortivpn", "/usr/sbin/openfortivpn"];
+#[cfg(target_os = "macos")]
+const CHARON: [&str; 2] = ["/opt/homebrew/opt/strongswan/libexec/ipsec/charon", "/usr/local/opt/strongswan/libexec/ipsec/charon"];
+#[cfg(not(target_os = "macos"))]
+const CHARON: [&str; 2] = ["/usr/lib/ipsec/charon", "/usr/libexec/ipsec/charon"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +39,9 @@ pub struct Tools {
     pub openvpn: Option<Tool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub openfortivpn: Option<Tool>,
+    /// strongSwan's daemon, with the plugins it loads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charon: Option<Tool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,10 +82,17 @@ fn resolve(name: &str, loader: &Path, program: &Path, rpaths: &[PathBuf]) -> Opt
 impl Tool {
     /// Finds everything `program` loads and hashes it.
     pub fn describe(program: &Path) -> Result<Tool, String> {
+        Self::describe_with(program, &[])
+    }
+
+    /// The same, with libraries it opens by itself (charon's plugins), and
+    /// what those load.
+    pub fn describe_with(program: &Path, opened: &[PathBuf]) -> Result<Tool, String> {
         let path = fs::canonicalize(program).map_err(|e| format!("{}: {e}", program.display()))?;
         let mut files = BTreeMap::new();
         let mut rpaths: Vec<PathBuf> = Vec::new();
         let mut queue = VecDeque::from([path.clone()]);
+        queue.extend(opened.iter().cloned());
         while let Some(file) = queue.pop_front() {
             if files.contains_key(&file) {
                 continue;
@@ -149,7 +163,32 @@ pub fn describe_installed() -> Tools {
             }
         })
     };
-    Tools { openvpn: find("openvpn", &OPENVPN), openfortivpn: find("openfortivpn", &OPENFORTIVPN) }
+    Tools {
+        openvpn: find("openvpn", &OPENVPN),
+        openfortivpn: find("openfortivpn", &OPENFORTIVPN),
+        charon: CHARON.iter().map(Path::new).find(|p| p.exists()).and_then(|p| match describe_charon(p) {
+            Ok(tool) => Some(tool),
+            Err(e) => {
+                eprintln!("charon: {e}");
+                None
+            }
+        }),
+    }
+}
+
+/// charon opens its plugins from `lib/ipsec/plugins` beside it: only those
+/// the service's configuration names, each of which must be there.
+fn describe_charon(program: &Path) -> Result<Tool, String> {
+    let real = fs::canonicalize(program).map_err(|e| format!("{}: {e}", program.display()))?;
+    // <prefix>/libexec/ipsec/charon
+    let prefix = real.ancestors().nth(3).ok_or_else(|| format!("{}: no prefix", real.display()))?;
+    let dir = prefix.join("lib/ipsec/plugins");
+    let plugins: Vec<PathBuf> =
+        tunneldeck_core::ipsec::config::PLUGINS.iter().map(|p| dir.join(format!("libstrongswan-{p}.so"))).collect();
+    if let Some(missing) = plugins.iter().find(|p| !p.exists()) {
+        return Err(format!("{} is missing", missing.display()));
+    }
+    Tool::describe_with(&real, &plugins)
 }
 
 #[cfg(test)]
@@ -166,6 +205,22 @@ mod tests {
         let mut changed = tool.clone();
         changed.files.insert("/bin/ls".into(), "0".repeat(64));
         assert!(changed.verify().is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn describes_charon_with_its_plugins() {
+        // only where strongSwan is installed
+        let Some(charon) = CHARON.iter().map(Path::new).find(|p| p.exists()) else { return };
+        let tool = describe_charon(charon).unwrap();
+        for plugin in tunneldeck_core::ipsec::config::PLUGINS {
+            let name = format!("libstrongswan-{plugin}.so");
+            assert!(tool.files.keys().any(|f| f.ends_with(&name)), "{name}");
+        }
+        assert!(tool.files.keys().any(|f| f.to_string_lossy().contains("libcharon")));
+        assert!(!tool.files.keys().any(|f| f.ends_with("libstrongswan-stroke.so")));
+        assert!(tool.version.is_some());
+        tool.verify().unwrap();
     }
 
     #[test]

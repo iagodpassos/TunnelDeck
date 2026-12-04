@@ -12,8 +12,8 @@ bytes of JSON. The client sends requests and the service answers each one, in
 order, with the same `id`. The types are in `tunneldeck-core/src/ipc.rs`.
 
 ```json
-{"id": 1, "request": {"op": "hello", "protocol": 3, "client": "tunneldeck-client 0.1.0"}}
-{"id": 1, "response": {"result": "hello", "protocol": 3, "version": "0.1.0", "authorized": true}}
+{"id": 1, "request": {"op": "hello", "protocol": 4, "client": "tunneldeck-client 0.1.0"}}
+{"id": 1, "response": {"result": "hello", "protocol": 4, "version": "0.1.0", "authorized": true}}
 
 {"id": 2, "request": {"op": "status"}}
 {"id": 2, "response": {"result": "status", "version": "0.1.0", "pid": 123, "uptime_secs": 60, "dev": false}}
@@ -54,6 +54,21 @@ waits in `needs_code` until `until`, and `answer` gives it:
             "trusted_certs": ["0123...cdef"]}, "username": "ana", "password": "..."}}}
 {"id": 7, "request": {"op": "answer", "profile": "beta", "code": "123456"}}
 {"id": 7, "response": {"result": "accepted"}}
+```
+
+Protocol 4 adds IPsec: IKEv1 in aggressive mode with a pre-shared key and
+XAuth, as FortiGate does it. The service runs a charon of its own and loads
+the connection and the secrets into it over VICI; nothing reaches charon as
+text. `subnets` are the remote traffic selectors; the routes still decide
+what goes in. `host_backup` is tried when `host` does not answer. Proposals
+end in `!` to keep to them; without it charon's defaults follow. A one-time
+code, when the gateway asks for one, is answered as in protocol 3.
+
+```json
+{"id": 8, "request": {"op": "connect", "profile": "gamma", "name": "Gamma", "routing": {"routes": ["10.80.0.0/16"]},
+  "stack": {"kind": "ipsec", "gateway": {"host": "vpn.example.com", "host_backup": "192.0.2.10", "local_id": "BRANCH",
+            "subnets": ["10.80.0.0/16"], "ike": "aes256-sha256-modp2048", "esp": "aes256-sha1-modp2048!"},
+            "username": "ana", "password": "...", "psk": "..."}}}
 ```
 
 - `routes` empty is discovery: the tunnel comes up and nothing is applied,

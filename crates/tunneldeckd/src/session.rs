@@ -139,6 +139,9 @@ impl Manager {
                 forti::config::password(password.expose()).map_err(|e| refused(&e))?;
                 (Prepared::Forti(Zeroizing::new(text)), Stack::Forti, Vec::new(), Some(username), Some(password))
             }
+            StackRequest::Ipsec { .. } => {
+                return Err(ConnectError::Unavailable("this service does not connect IPsec yet".into()));
+            }
         };
         self.launcher.check(kind).map_err(ConnectError::Unavailable)?;
 

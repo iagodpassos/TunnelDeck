@@ -16,7 +16,8 @@ use crate::session::SessionInfo;
 
 /// 2: connections (`connect`, `disconnect`, `sessions`).
 /// 3: FortiGate SSL, and one-time codes (`answer`).
-pub const PROTOCOL_VERSION: u32 = 3;
+/// 4: IPsec (IKEv1, pre-shared key and XAuth).
+pub const PROTOCOL_VERSION: u32 = 4;
 pub const MAX_FRAME: usize = 1 << 20;
 
 /// Where the installed service listens. Its directory belongs to root.
@@ -72,6 +73,14 @@ pub enum StackRequest {
         gateway: Gateway,
         username: Secret,
         password: Secret,
+    },
+    /// IKEv1 through the service's own charon, which gets the connection
+    /// and the secrets over VICI.
+    Ipsec {
+        gateway: crate::ipsec::config::Gateway,
+        username: Secret,
+        password: Secret,
+        psk: Secret,
     },
 }
 
@@ -246,6 +255,27 @@ mod tests {
         // nothing the service would put in openfortivpn's file unchecked
         let extra = br#"{"id":3,"request":{"op":"connect","profile":"a","name":"A","routing":{"routes":[]},
             "stack":{"kind":"forti","gateway":{"host":"h","port":1,"pppd":"/tmp/sh"},"username":"u","password":"p"}}}"#;
+        assert!(decode::<RequestFrame>(extra).is_err());
+    }
+
+    #[test]
+    fn ipsec_wire_format() {
+        let req: RequestFrame = decode(
+            br#"{"id":5,"request":{"op":"connect","profile":"lab","name":"Lab","routing":{"routes":[]},
+                "stack":{"kind":"ipsec","gateway":{"host":"vpn.example.com","host_backup":"192.0.2.10",
+                "subnets":["0.0.0.0/0"],"ike":"aes256-sha256-modp2048","esp":"aes256-sha1!"},
+                "username":"ana","password":"pw","psk":"k3y"}}}"#,
+        )
+        .unwrap();
+        let Request::Connect { stack: StackRequest::Ipsec { gateway, psk, .. }, .. } = &req.request else {
+            panic!("{req:?}")
+        };
+        assert_eq!(gateway.host_backup.as_deref(), Some("192.0.2.10"));
+        assert_eq!(psk.expose(), "k3y");
+        assert!(!format!("{req:?}").contains("k3y"));
+        let extra = br#"{"id":5,"request":{"op":"connect","profile":"a","name":"A","routing":{"routes":[]},
+            "stack":{"kind":"ipsec","gateway":{"host":"h","subnets":[],"ike":"a","esp":"b","updown":"/tmp/x"},
+            "username":"u","password":"p","psk":"k"}}}"#;
         assert!(decode::<RequestFrame>(extra).is_err());
     }
 
