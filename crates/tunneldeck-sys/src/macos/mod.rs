@@ -15,7 +15,7 @@ mod routes;
 
 #[cfg(target_os = "macos")]
 pub use {
-    apply::execute,
+    apply::{execute, forget_ipsec},
     dns::{dns_keys, resolv_conf_head, resolvers},
     peer::Peer,
     processes::{process_started, processes},

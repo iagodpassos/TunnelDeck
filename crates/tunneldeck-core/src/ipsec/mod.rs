@@ -2,5 +2,6 @@
 //! charon of the service's own, driven over VICI.
 
 pub mod config;
+pub mod kernel;
 pub mod output;
 pub mod sa;

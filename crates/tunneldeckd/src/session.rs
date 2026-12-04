@@ -192,6 +192,7 @@ impl Manager {
             routing,
             applied: Default::default(),
             pushed: None,
+            ipsec: None,
         };
         let ends = Ends { info: info_tx, stop: stop_rx, answers: answer_rx };
         let session = Session::new(self.clone(), generation, entry, ends, username, password);
@@ -811,6 +812,9 @@ impl Session {
     async fn finish(&mut self) {
         self.connected = false;
         self.teardown().await;
+        if let Some(kernel) = self.entry.ipsec.take() {
+            self.forget_ipsec(kernel).await;
+        }
         let id = self.entry.id.clone();
         let _ = fs::remove_dir_all(self.mgr.layout.session_dir(&id));
         let _ = fs::remove_file(&self.entry.socket);

@@ -17,6 +17,9 @@ pub struct Sa {
     pub installed: bool,
     /// What the gateway put behind the tunnel, as negotiated.
     pub remote_ts: Vec<Ipv4Cidr>,
+    /// Where IKE runs: this machine's address and the gateway's.
+    pub local_host: Option<Ipv4Addr>,
+    pub remote_host: Option<Ipv4Addr>,
 }
 
 impl Sa {
@@ -51,6 +54,8 @@ fn sa(conn: &str, ike: &Message) -> Sa {
         conn: conn.to_owned(),
         established: ike.text("state") == Some("ESTABLISHED"),
         vips: ike.texts("local-vips").iter().filter_map(|v| v.parse().ok()).collect(),
+        local_host: ike.text("local-host").and_then(|h| h.parse().ok()),
+        remote_host: ike.text("remote-host").and_then(|h| h.parse().ok()),
         ..Sa::default()
     };
     for (_, child) in ike.section_of("child-sas").map(|c| c.entries().collect::<Vec<_>>()).unwrap_or_default() {
@@ -90,6 +95,8 @@ mod tests {
             "acme",
             Message::new()
                 .with("state", "ESTABLISHED")
+                .with("local-host", "192.0.2.10")
+                .with("remote-host", "198.51.100.1")
                 .list("local-vips", ["10.99.250.1", "fd00::1"])
                 .section(
                     "child-sas",
@@ -105,6 +112,7 @@ mod tests {
         assert_eq!(sa.conn, "acme");
         assert!(sa.established && sa.installed);
         assert_eq!(sa.vips, [Ipv4Addr::new(10, 99, 250, 1)]);
+        assert_eq!((sa.local_host, sa.remote_host), (Some(Ipv4Addr::new(192, 0, 2, 10)), Some(Ipv4Addr::new(198, 51, 100, 1))));
         assert_eq!(sa.remote_ts, ["10.20.0.0/16".parse().unwrap(), "192.0.2.0/24".parse().unwrap()]);
         assert!(!sa.pushed().redirect_gateway);
 

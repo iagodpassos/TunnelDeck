@@ -107,6 +107,8 @@ impl Charon {
     fn sa(&self, conn: &str, installed: bool) -> Message {
         let mut ike = Message::new()
             .with("state", if installed { "ESTABLISHED" } else { "CONNECTING" })
+            .with("local-host", "192.0.2.10")
+            .with("remote-host", "198.51.100.1")
             .list("local-vips", if installed { vec![self.local.to_string()] } else { vec![] });
         if installed {
             let subnets = self.lock().conns.get(conn).map(|c| c.subnets.clone()).unwrap_or_default();

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use tunneldeck_core::ipsec::config::{self as ipsec_config, Gateway};
+use tunneldeck_core::ipsec::kernel::Kernel;
 use tunneldeck_core::ipsec::output::{self as ipsec_out, Line as IpsecLine};
 use tunneldeck_core::ipsec::sa::{self, Sa};
 use tunneldeck_core::validate::Invalid;
@@ -227,6 +228,13 @@ impl Session {
         if let Some(ip) = sa.vips.first() {
             st.local = Some(*ip);
         }
+        let kernel = Kernel::of(sa);
+        if kernel.is_some() && kernel != self.entry.ipsec {
+            self.entry.ipsec = kernel;
+            if let Err(e) = self.save() {
+                eprintln!("{}: journal: {e}", self.entry.id);
+            }
+        }
         let pushed = sa.pushed();
         self.entry.pushed = Some(pushed.clone());
         self.info.send_modify(|i| i.pushed = Some(pushed));
@@ -418,6 +426,27 @@ impl Session {
         end
     }
 
+    /// What charon left in the kernel, once it is gone: one that stops
+    /// removes it, one that is killed does not. Never while it, or another
+    /// charon, runs: what is there then is theirs.
+    pub(super) async fn forget_ipsec(&mut self, kernel: Kernel) {
+        let id = self.entry.id.clone();
+        if let (Some(pid), Some(started)) = (self.entry.pid, self.entry.started)
+            && self.mgr.launcher.alive(pid, started)
+        {
+            eprintln!("{id}: charon is still running, its SAs are left to it");
+            return;
+        }
+        if let Some(pid) = self.mgr.launcher.other_charon() {
+            eprintln!("{id}: another charon (pid {pid}) is running, the kernel's SAs are left alone");
+            return;
+        }
+        let net = self.mgr.net.clone();
+        if let Err(e) = blocking(move || net.forget_ipsec(&kernel)).await {
+            eprintln!("{id}: IPsec in the kernel: {e}");
+        }
+    }
+
     /// The routes first, then the SAs through VICI (the gateway hears of
     /// it), then charon itself, which takes its interface with it.
     async fn stop_charon(&mut self, vici: &mut Client, st: &Ipsec, exited: &mut oneshot::Receiver<String>) {
@@ -547,6 +576,35 @@ mod tests {
         assert!(failure(&s).contains("pre-shared key"), "{s:?}");
         assert_eq!(f.net.state().done.len(), done);
         assert!(f.mgr.journal.load_all().is_empty());
+    }
+
+    #[tokio::test]
+    async fn removes_what_a_killed_charon_left_in_the_kernel() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "pw")).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        let entry = f.mgr.journal.load_all().remove(0);
+        let kernel = entry.ipsec.clone().unwrap();
+        assert_eq!((kernel.local, kernel.remote), ("192.0.2.10".parse().unwrap(), "198.51.100.1".parse().unwrap()));
+        assert_eq!(kernel.remote_ts, ["10.50.0.0/16".parse().unwrap()]);
+        assert!(s.iface.is_some());
+        // kill -9
+        f.mgr.launcher.kill(entry.pid.unwrap(), entry.started.unwrap());
+        let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
+        assert!(matches!(s.state, SessionState::Failed { .. }), "{:?}", s.state);
+        assert_eq!(f.net.state().ipsec_forgotten, std::slice::from_ref(&kernel));
+        assert!(f.mgr.journal.load_all().is_empty());
+        f.mgr.disconnect("acme").unwrap();
+
+        // the scripts' charon came up meanwhile: what is in the kernel may be its
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "pw")).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        let entry = f.mgr.journal.load_all().remove(0);
+        let Launcher::Sim(sim) = &f.mgr.launcher else { unreachable!() };
+        sim.foreign_charon.store(4242, std::sync::atomic::Ordering::Relaxed);
+        f.mgr.launcher.kill(entry.pid.unwrap(), entry.started.unwrap());
+        until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await;
+        assert_eq!(f.net.state().ipsec_forgotten.len(), 1);
     }
 
     #[tokio::test]

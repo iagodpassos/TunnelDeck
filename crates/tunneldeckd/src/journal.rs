@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tunneldeck_core::apply::{Applied, Routing};
+use tunneldeck_core::ipsec::kernel::Kernel;
 use tunneldeck_core::openvpn::push::Pushed;
 use tunneldeck_core::profile::Stack;
 use tunneldeck_core::validate;
@@ -33,6 +34,9 @@ pub struct Entry {
     /// What the server offered, to show again after a restart.
     #[serde(default)]
     pub pushed: Option<Pushed>,
+    /// What charon put in the kernel, to remove should it be killed.
+    #[serde(default)]
+    pub ipsec: Option<Kernel>,
 }
 
 pub struct Journal {
@@ -104,6 +108,7 @@ mod tests {
             routing: Routing::default(),
             applied: Applied { iface: Some("utun9".into()), ..Default::default() },
             pushed: None,
+            ipsec: None,
         }
     }
 

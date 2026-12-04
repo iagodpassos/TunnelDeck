@@ -137,7 +137,13 @@ at a time, and never the one the scripts start:
 - What it logs goes to a file only root reads, followed and copied into the
   user's log, as with openfortivpn.
 - It is stopped through VICI (the gateway hears of it) and then by a
-  signal; it takes its SAs, policies and interface with it.
+  signal; it takes its SAs, policies and interface with it. One that is
+  killed leaves the SAs and policies in the kernel: the service removes
+  those of the tunnel with `/usr/sbin/setkey`, by the hosts, the virtual
+  address and the remote networks it recorded in the journal (never a
+  flush), and only when no charon runs, since what is there could then be
+  another's. It checks the policies are gone by listing them (`-DP`), never
+  the SAs, whose listing holds their keys.
 
 **The installation itself** runs a script from the app, which the user can
 write to, with an administrator's password. A malicious program could change

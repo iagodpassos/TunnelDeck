@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use tunneldeck_core::apply::{Action, DnsSetting};
+use tunneldeck_core::ipsec::kernel::Kernel;
 use tunneldeck_core::routes::{Gateway, Route, RouteFlags, RouteSnapshot};
 use tunneldeck_core::system::Interface;
 
@@ -18,6 +19,8 @@ pub trait Net: Send + Sync {
     fn interfaces(&self) -> Result<Vec<Interface>>;
     /// Deleting something that is already gone succeeds.
     fn execute(&self, action: &Action) -> Result<()>;
+    /// Removes what a charon that did not stop left in the kernel.
+    fn forget_ipsec(&self, kernel: &Kernel) -> Result<()>;
 }
 
 /// The machine's own network configuration.
@@ -35,6 +38,10 @@ impl Net for System {
     fn execute(&self, action: &Action) -> Result<()> {
         crate::platform::execute(action)
     }
+
+    fn forget_ipsec(&self, kernel: &Kernel) -> Result<()> {
+        crate::platform::forget_ipsec(kernel)
+    }
 }
 
 /// A routing table and DNS entries in memory.
@@ -50,6 +57,8 @@ pub struct FakeState {
     pub dns: BTreeMap<String, DnsSetting>,
     /// Every step carried out, in order.
     pub done: Vec<Action>,
+    /// What was removed of an IPsec tunnel's, in the kernel.
+    pub ipsec_forgotten: Vec<Kernel>,
 }
 
 impl FakeNet {
@@ -105,6 +114,11 @@ impl Net for FakeNet {
             Action::FlushDnsCache => {}
         }
         s.done.push(action.clone());
+        Ok(())
+    }
+
+    fn forget_ipsec(&self, kernel: &Kernel) -> Result<()> {
+        self.state().ipsec_forgotten.push(kernel.clone());
         Ok(())
     }
 }

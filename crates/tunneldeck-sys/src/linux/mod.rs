@@ -12,6 +12,11 @@ pub fn execute(_action: &tunneldeck_core::apply::Action) -> Result<()> {
     Err(Error::Unsupported("changing routes and DNS"))
 }
 
+/// Comes with IPsec on Linux (XFRM).
+pub fn forget_ipsec(_kernel: &tunneldeck_core::ipsec::kernel::Kernel) -> Result<()> {
+    Err(Error::Unsupported("IPsec"))
+}
+
 /// When a process started, in clock ticks since boot (`/proc/<pid>/stat`).
 pub fn process_started(pid: u32) -> Option<u64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;

@@ -1,5 +1,6 @@
 //! Changing the routes and DNS, as root.
 
+use std::io::Write;
 use std::process::{Command, Stdio};
 
 use core_foundation::array::CFArray;
@@ -7,6 +8,7 @@ use core_foundation::base::{CFType, TCFType};
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::CFString;
 use tunneldeck_core::apply::{Action, DNS_KEY_PREFIX, DnsSetting};
+use tunneldeck_core::ipsec::kernel::Kernel;
 use tunneldeck_core::validate;
 
 use super::dns::{PREFIX, SUFFIX, store};
@@ -66,6 +68,33 @@ fn route(args: &[String], deleting: bool) -> Result<()> {
     }
     let reason = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("failed").to_owned();
     Err(Error::Other { what: "route", reason })
+}
+
+const SETKEY: &str = "/usr/sbin/setkey";
+
+/// The SAs and policies, through `setkey`; whether the policies are gone is
+/// then read back (`-DP`, which holds no keys: `-D` would print them). What
+/// `setkey -c` says is not read: it answered "Invalid argument" for policies
+/// it did remove.
+pub fn forget_ipsec(kernel: &Kernel) -> Result<()> {
+    let io = |source| Error::Io { what: SETKEY, source };
+    let mut child = Command::new(SETKEY)
+        .arg("-c")
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(io)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(kernel.setkey().as_bytes()).map_err(io)?;
+    }
+    child.wait().map_err(io)?;
+    let out = Command::new(SETKEY).arg("-DP").env_clear().stdin(Stdio::null()).output().map_err(io)?;
+    if kernel.left_in(&String::from_utf8_lossy(&out.stdout)) {
+        return Err(Error::Other { what: "IPsec policies", reason: format!("those of {} are still there", kernel.vip) });
+    }
+    Ok(())
 }
 
 fn dns_path(key: &str) -> Result<String> {
