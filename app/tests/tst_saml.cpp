@@ -137,6 +137,17 @@ private slots:
         QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1-prefill0");
     }
 
+    void submitsTheAccountAgain()
+    {
+        // Entra drops a click that comes while it still sets the page up
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        browser->start(request(u"let nexts = 0; const ready = next; next = () => { if (++nexts > 1) ready(); };"_s));
+        QVERIFY2(ok.wait(40'000), qPrintable(failed.isEmpty() ? u"no answer"_s : failed[0][0].toString()));
+        QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1-prefill0");
+    }
+
     void neverSendsAWrongPasswordTwice()
     {
         std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());

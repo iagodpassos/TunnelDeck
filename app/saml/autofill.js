@@ -24,9 +24,9 @@
 //
 // The rules: fill in only fields a person could see and type into, and only
 // when empty; submit a step when something was filled in, when a filled-in
-// password is waiting, or on the "stay signed in?" page; tick the "don't ask
-// again" boxes; and never switch to another way of signing in, so that a
-// push approval stays the way the user signs in.
+// password or the account is waiting, or on the "stay signed in?" page; tick
+// the "don't ask again" boxes; and never switch to another way of signing in,
+// so that a push approval stays the way the user signs in.
 
 const location = window.location;
 if (location.protocol !== 'https:' || !args.hosts.includes(location.hostname.toLowerCase()))
@@ -132,14 +132,19 @@ for (const selector of KEEP) {
 }
 
 const staySignedIn = find(['input[id=KmsiCheckboxField]']) !== null || STAY_SIGNED_IN.test(text);
-const waiting = password !== null && password.value !== '';
+const passwordWaiting = password !== null && password.value !== '';
+// The account is in, but the page did not move on: Entra drops a click that
+// comes while it still sets the page up. Only the account, as it was filled
+// in: never what the user may be typing there.
+const accountWaiting = user !== null && password === null && args.username !== ''
+    && user.value.trim().toLowerCase() === args.username.trim().toLowerCase();
 const [button, buttonSelector] = lookUp(SUBMIT);
 const where = 'at ' + location.pathname;
-if (args.submit && (filled || waiting || staySignedIn) && button) {
+if (args.submit && (filled || passwordWaiting || accountWaiting || staySignedIn) && button) {
     if (staySignedIn)
         done.push('stay signed in');
     else if (!filled)
-        done.push('password waiting');
+        done.push(passwordWaiting ? 'password waiting' : 'account waiting');
     button.click();
     done.push('via ' + buttonSelector, where);
     return {state: 'submitted', detail: done.join(', ')};
