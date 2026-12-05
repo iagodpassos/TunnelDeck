@@ -131,7 +131,7 @@ void SamlLogin::begun(const QByteArray &json, TdSamlLogin *login)
     m_stage = SamlBrowser::Stage::Loading;
     m_detail.clear();
     m_patience.start();
-    emit stageChanged(m_id, stageText(m_stage, m_detail));
+    emit stageChanged(m_id, stageText(m_stage, m_detail), {}, false);
     m_browser->start(request);
     request.password.fill(QChar(0));
 }
@@ -144,7 +144,9 @@ void SamlLogin::stage(SamlBrowser::Stage stage, const QString &detail)
     m_stage = stage;
     m_detail = detail;
     m_patience.start();
-    emit stageChanged(m_id, stageText(stage, detail));
+    const bool approving = stage == SamlBrowser::Stage::Approve;
+    emit stageChanged(m_id, stageText(stage, detail), approving ? detail : QString(),
+                      approving || stage == SamlBrowser::Stage::Stopped);
     // a number to type on the phone is only on the page
     if (stage == SamlBrowser::Stage::Stopped || (stage == SamlBrowser::Stage::Approve && !detail.isEmpty()))
         present();
@@ -163,7 +165,7 @@ void SamlLogin::tokenReceived(QByteArray token)
     m_patience.stop();
     m_browser->deleteLater();
     m_browser = nullptr;
-    emit stageChanged(m_id, tr("Connecting…"));
+    emit stageChanged(m_id, tr("Connecting…"), {}, false);
     TdSamlLogin *login = std::exchange(m_login, nullptr);
     m_pool.start([this, login, token]() mutable {
         const QByteArray json = takeString(td_saml_finish(login, token.constData()));

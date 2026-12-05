@@ -1,31 +1,45 @@
 # Everything but main(), shared with the tests.
 qt_add_library(app_core STATIC
+  Activity.cpp Activity.h
   AppState.cpp AppState.h
   CodeDialog.cpp CodeDialog.h
   Backend.cpp Backend.h
-  PanelWindow.cpp PanelWindow.h
+  ConnectionList.cpp ConnectionList.h
+  ConnectionPage.cpp ConnectionPage.h
+  Describe.cpp Describe.h
+  HealthPage.cpp HealthPage.h
+  LogView.cpp LogView.h
+  MainWindow.cpp MainWindow.h
+  Notices.cpp Notices.h
+  Notifier.h
   Platform.h
+  QuickPanel.cpp QuickPanel.h
   SamlBrowser.cpp SamlBrowser.h
   SamlLogin.cpp SamlLogin.h
   ServiceInstaller.cpp ServiceInstaller.h
+  ServiceText.cpp ServiceText.h
   TrayController.cpp TrayController.h
+  Translations.cpp Translations.h
   TrayIcon.cpp TrayIcon.h
+  ui/Icons.cpp ui/Icons.h
+  ui/Theme.cpp ui/Theme.h
+  ui/Widgets.cpp ui/Widgets.h
 )
 qt_add_resources(app_core saml
   PREFIX /saml
   BASE saml
   FILES saml/autofill.js)
 if(APPLE)
-  target_sources(app_core PRIVATE mac/Platform.mm mac/SamlBrowserMac.mm)
-  set_source_files_properties(mac/Platform.mm mac/SamlBrowserMac.mm
+  target_sources(app_core PRIVATE mac/Notifier.mm mac/Platform.mm mac/SamlBrowserMac.mm)
+  set_source_files_properties(mac/Notifier.mm mac/Platform.mm mac/SamlBrowserMac.mm
     PROPERTIES COMPILE_OPTIONS -fobjc-arc)
   # besides AppKit and WebKit, what the Rust crates use: a static library
   # does not carry its own dependencies, and Corrosion only knows those of std
   target_link_libraries(app_core PRIVATE
-    "-framework AppKit" "-framework WebKit" "-framework CoreFoundation"
+    "-framework AppKit" "-framework WebKit" "-framework CoreFoundation" "-framework UserNotifications"
     "-framework Security" "-framework SystemConfiguration")
 else()
-  target_sources(app_core PRIVATE linux/Platform.cpp linux/SamlBrowser.cpp)
+  target_sources(app_core PRIVATE linux/Notifier.cpp linux/Platform.cpp linux/SamlBrowser.cpp)
 endif()
 target_include_directories(app_core
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
@@ -34,10 +48,30 @@ target_compile_definitions(app_core PUBLIC
   TUNNELDECK_VERSION="${PROJECT_VERSION}"
   QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
 target_compile_options(app_core PRIVATE -Wall -Wextra)
-target_link_libraries(app_core PUBLIC Qt6::Widgets PRIVATE tunneldeck_client)
+target_link_libraries(app_core PUBLIC Qt6::Widgets PRIVATE Qt6::Svg tunneldeck_client)
 
 qt_add_executable(TunnelDeck main.cpp)
 target_link_libraries(TunnelDeck PRIVATE app_core)
+
+# English in the code, Brazilian Portuguese by the system's language. The
+# English file only has the plural forms. Kept in app_core, which the tests
+# link too. Update the files with `cmake --build build --target update_translations`.
+get_target_property(core_sources app_core SOURCES)
+list(FILTER core_sources INCLUDE REGEX "^[^/].*\\.(cpp|h|mm)$")
+qt_add_translations(app_core
+  TS_FILES i18n/tunneldeck_pt_BR.ts i18n/tunneldeck_en.ts
+  RESOURCE_PREFIX /i18n
+  SOURCES ${core_sources} main.cpp
+  LUPDATE_OPTIONS -no-obsolete -locations none)
+# Qt's own words (OK, Cancel, Copy...): from the bundle on macOS, from the
+# system on Linux
+set(qt_translations "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_TRANSLATIONS}")
+if(APPLE AND EXISTS "${qt_translations}/qtbase_pt_BR.qm")
+  qt_add_resources(app_core qtbase
+    PREFIX /i18n
+    BASE "${qt_translations}"
+    FILES "${qt_translations}/qtbase_pt_BR.qm")
+endif()
 
 if(APPLE)
   set_target_properties(TunnelDeck PROPERTIES

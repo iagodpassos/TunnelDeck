@@ -1,8 +1,11 @@
 #include "Backend.h"
 #include "CodeDialog.h"
-#include "PanelWindow.h"
+#include "MainWindow.h"
+#include "Notifier.h"
 #include "Platform.h"
 #include "SamlLogin.h"
+#include "ServiceText.h"
+#include "Translations.h"
 #include "TrayController.h"
 
 #include <QApplication>
@@ -21,7 +24,7 @@ void showActionFailure(const QString &name, const QString &error)
     box->setTextFormat(Qt::PlainText);
     box->setIcon(QMessageBox::Warning);
     box->setText(QApplication::translate("main", "%1 could not be connected or disconnected.").arg(name));
-    box->setInformativeText(error);
+    box->setInformativeText(ServiceText::translate(error));
     box->addButton(QMessageBox::Ok);
     Platform::activate();
     box->show();
@@ -34,6 +37,7 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("TunnelDeck"));
     QApplication::setApplicationVersion(QStringLiteral(TUNNELDECK_VERSION));
+    Translations::install();
     Platform::becomeTrayApp();
 
     // a second instance would only add a second icon
@@ -47,10 +51,12 @@ int main(int argc, char **argv)
     }
 
     Backend backend;
-    PanelWindow panel;
+    MainWindow panel;
     TrayController tray;
     SamlLogin signIn;
     CodePrompts codes;
+    Notices notices;
+    Notifier notifier;
     QObject::connect(&backend, &Backend::signInNeeded, &signIn, [&](const QString &id) {
         if (!SamlLogin::isAvailable())
             backend.signInFinished(id, QApplication::translate("main", "This system has no browser for the sign-in yet."));
@@ -64,23 +70,59 @@ int main(int argc, char **argv)
         backend.signInFinished(result.id, result.error);
     });
     QObject::connect(&tray, &TrayController::signInRequested, &signIn, &SamlLogin::present);
+    QObject::connect(&panel, &MainWindow::signInRequested, &signIn, &SamlLogin::present);
     QObject::connect(&backend, &Backend::stateChanged, &tray, &TrayController::setState);
-    QObject::connect(&backend, &Backend::stateChanged, &panel, &PanelWindow::setState);
+    QObject::connect(&backend, &Backend::stateChanged, &panel, &MainWindow::setState);
     QObject::connect(&backend, &Backend::failed, &tray, &TrayController::setFailed);
-    QObject::connect(&backend, &Backend::failed, &panel, &PanelWindow::setFailed);
+    QObject::connect(&backend, &Backend::failed, &panel, &MainWindow::setFailed);
     QObject::connect(&tray, &TrayController::refreshRequested, &backend, &Backend::refresh);
-    QObject::connect(&panel, &PanelWindow::refreshRequested, &backend, &Backend::refresh);
-    QObject::connect(&tray, &TrayController::panelRequested, &panel, &PanelWindow::present);
+    QObject::connect(&panel, &MainWindow::refreshRequested, &backend, &Backend::refresh);
+    QObject::connect(&panel, &MainWindow::serviceInstalled, &backend, &Backend::expectService);
+    QObject::connect(&tray, &TrayController::panelRequested, &panel, &MainWindow::present);
+    QObject::connect(&tray, &TrayController::connectionRequested, &panel, [&panel](const QString &key) {
+        panel.showConnection(key);
+        panel.present();
+    });
+    QObject::connect(&tray, &TrayController::healthRequested, &panel, [&panel] {
+        panel.showHealth();
+        panel.present();
+    });
+    QObject::connect(&tray, &TrayController::installRequested, &panel, [&panel] {
+        panel.showHealth();
+        panel.present();
+        panel.installService();
+    });
     QObject::connect(&tray, &TrayController::quitRequested, &app, &QApplication::quit);
     QObject::connect(&tray, &TrayController::connectRequested, &backend, &Backend::connectProfile);
     QObject::connect(&tray, &TrayController::disconnectRequested, &backend, &Backend::disconnectProfile);
-    QObject::connect(&panel, &PanelWindow::connectRequested, &backend, &Backend::connectProfile);
-    QObject::connect(&panel, &PanelWindow::disconnectRequested, &backend, &Backend::disconnectProfile);
+    QObject::connect(&panel, &MainWindow::connectRequested, &backend, &Backend::connectProfile);
+    QObject::connect(&panel, &MainWindow::disconnectRequested, &backend, &Backend::disconnectProfile);
     QObject::connect(&backend, &Backend::actionFailed, &app, &showActionFailure);
     QObject::connect(&backend, &Backend::stateChanged, &codes, &CodePrompts::setState);
     QObject::connect(&codes, &CodePrompts::answered, &backend, &Backend::answer);
     QObject::connect(&codes, &CodePrompts::cancelled, &backend, &Backend::disconnectProfile);
     QObject::connect(&tray, &TrayController::codeRequested, &codes, &CodePrompts::present);
+    QObject::connect(&panel, &MainWindow::codeRequested, &codes, &CodePrompts::present);
+
+    // what the user should hear of while looking elsewhere
+    QObject::connect(&backend, &Backend::stateChanged, &notifier,
+                     [&](const AppState &state) { notifier.apply(notices.update(state)); });
+    QObject::connect(&notifier, &Notifier::fallback, &tray, &TrayController::showMessage);
+    QObject::connect(&tray, &TrayController::messageClicked, &notifier, &Notifier::fallbackClicked);
+    QObject::connect(&notifier, &Notifier::clicked, &panel, [&](const QString &key, const QString &id, int action) {
+        switch (Notice::Action(action)) {
+        case Notice::Action::Code:
+            codes.present(id);
+            break;
+        case Notice::Action::SignIn:
+            signIn.present();
+            break;
+        case Notice::Action::Open:
+            panel.showConnection(key);
+            panel.present();
+            break;
+        }
+    });
 
     // GNOME has no tray without an extension: the window is the app there
     const bool hasTray = QSystemTrayIcon::isSystemTrayAvailable();

@@ -1,0 +1,168 @@
+#include "ServiceText.h"
+
+#include <QCoreApplication>
+#include <QHash>
+#include <QList>
+#include <QRegularExpression>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+// As the Rust code writes them, `{}` turned into %1, %2... in order. The
+// more specific first: the first that matches wins.
+const char *const Texts[] = {
+    // the service's sessions
+    QT_TRANSLATE_NOOP("ServiceText", "the server refused the username or password"),
+    QT_TRANSLATE_NOOP("ServiceText", "the server asks for a username and password, and none came"),
+    QT_TRANSLATE_NOOP("ServiceText", "the server asks for a one-time code, which TunnelDeck does not answer for OpenVPN yet"),
+    QT_TRANSLATE_NOOP("ServiceText", "the username or password has a line break"),
+    QT_TRANSLATE_NOOP("ServiceText", "a credential with a line break or NUL cannot be sent"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway refused the username, password or code"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway ended the login: check the username, password and pre-shared key"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway did not finish the login in time"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway did not answer"),
+    QT_TRANSLATE_NOOP("ServiceText", "neither gateway answered"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway ended the session"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway no longer takes the session: sign in again"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway refused the session: sign in again"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway keeps asking for a client certificate"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway's certificate is not trusted: if this is the right gateway, put %1 in the item's trusted_cert field"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway's certificate is not trusted"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway refused the login: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "the code came too late: charon gave up on the login"),
+    QT_TRANSLATE_NOOP("ServiceText", "no code came in time"),
+    QT_TRANSLATE_NOOP("ServiceText", "a code is already on its way"),
+    QT_TRANSLATE_NOOP("ServiceText", "the tunnel went down and did not come back"),
+    QT_TRANSLATE_NOOP("ServiceText", "the tunnel went down"),
+    QT_TRANSLATE_NOOP("ServiceText", "the route did not come back"),
+    QT_TRANSLATE_NOOP("ServiceText", "lost the connection to the gateway"),
+    QT_TRANSLATE_NOOP("ServiceText", "connection lost"),
+    QT_TRANSLATE_NOOP("ServiceText", "connected, but the tunnel's interface could not be found"),
+    QT_TRANSLATE_NOOP("ServiceText", "openconnect gave no interface or address for the tunnel"),
+    QT_TRANSLATE_NOOP("ServiceText", "the service restarted while it was connecting: connect again"),
+    QT_TRANSLATE_NOOP("ServiceText", "openvpn asked for the password again after the service restarted: connect again"),
+    QT_TRANSLATE_NOOP("ServiceText", "openvpn stopped: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "lost contact with openvpn"),
+    QT_TRANSLATE_NOOP("ServiceText", "lost track of charon"),
+    QT_TRANSLATE_NOOP("ServiceText", "lost track of what %1 prints"),
+    QT_TRANSLATE_NOOP("ServiceText", "could not give openconnect the session"),
+    QT_TRANSLATE_NOOP("ServiceText", "could not give openfortivpn the password"),
+    QT_TRANSLATE_NOOP("ServiceText", "could not give openfortivpn the code"),
+    QT_TRANSLATE_NOOP("ServiceText", "could not give charon the code: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "charon refused a secret: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "charon refused the connection: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "charon would not start the connection: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "another charon is running (pid %1), perhaps strongSwan started by a script: stop it first"),
+    QT_TRANSLATE_NOOP("ServiceText", "another openconnect is running (pid %1), perhaps started by a script: stop it first"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 is connected over IPsec: one IPsec connection at a time"),
+    QT_TRANSLATE_NOOP("ServiceText", "at most %1 connections at once"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 is already connected or busy"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 is not waiting for a code"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 is not connected"),
+    QT_TRANSLATE_NOOP("ServiceText", "cannot configure %1: %2"),
+    QT_TRANSLATE_NOOP("ServiceText", "cannot read the routing table: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "cannot start %1: %2"),
+    QT_TRANSLATE_NOOP("ServiceText", "no answer in %1 s"),
+    QT_TRANSLATE_NOOP("ServiceText", "no reason given"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 stopped with status %2"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 ended at once"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 was killed"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 stopped"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 ended"),
+    // what a connection could not put in place
+    QT_TRANSLATE_NOOP("ServiceText", "no DNS server for the tunnel's domains: their names will not resolve"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 already goes through %2, and stays there"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 could not be kept local: no gateway"),
+    // what dead tunnels left behind
+    QT_TRANSLATE_NOOP("ServiceText", "a resolver is bound to %1, which is gone"),
+    QT_TRANSLATE_NOOP("ServiceText", "session file of %1 points to %2, which is gone"),
+    QT_TRANSLATE_NOOP("ServiceText", "a nameserver was prepended to resolv.conf"),
+    QT_TRANSLATE_NOOP("ServiceText", "orphan pppd: %1 running for %2 openfortivpn"),
+    // the app's side: the credentials and the service
+    QT_TRANSLATE_NOOP("ServiceText", "the 1Password CLI (op) was not found"),
+    QT_TRANSLATE_NOOP("ServiceText", "running op: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "the item has no %1 field"),
+    QT_TRANSLATE_NOOP("ServiceText", "the item's %1 field: %2"),
+    QT_TRANSLATE_NOOP("ServiceText", "the service is not running: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "the service refused: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "talking to the service: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "unexpected answer from the service"),
+    QT_TRANSLATE_NOOP("ServiceText", "the installed service (%1) is another version: update it"),
+    QT_TRANSLATE_NOOP("ServiceText", "this copy of TunnelDeck is not registered with the service: update it"),
+};
+
+struct Pattern
+{
+    QRegularExpression re;
+    const char *source;
+};
+
+const QList<Pattern> &patterns()
+{
+    static const QList<Pattern> all = [] {
+        QList<Pattern> out;
+        static const QRegularExpression slot(uR"(\\%(\d))"_s);
+        for (const char *t : Texts) {
+            QString re = QRegularExpression::escape(QString::fromUtf8(t));
+            re.replace(slot, u"(.+?)"_s);
+            out.append({QRegularExpression(u'^' + re + u'$', QRegularExpression::DotMatchesEverythingOption), t});
+        }
+        return out;
+    }();
+    return all;
+}
+
+QString fill(const QString &text, const QStringList &args)
+{
+    switch (args.size()) {
+    case 0:
+        return text;
+    case 1:
+        return text.arg(args[0]);
+    case 2:
+        return text.arg(args[0], args[1]);
+    default:
+        return text.arg(args[0], args[1], args[2]);
+    }
+}
+
+} // namespace
+
+QString ServiceText::translate(const QString &text)
+{
+    if (text.isEmpty())
+        return text;
+    for (const Pattern &p : patterns()) {
+        const QRegularExpressionMatch m = p.re.match(text);
+        if (!m.hasMatch())
+            continue;
+        QStringList args;
+        for (int i = 1; i <= m.lastCapturedIndex(); ++i)
+            // what is filled in can be a message of its own
+            args.append(translate(m.captured(i)));
+        return fill(QCoreApplication::translate("ServiceText", p.source), args);
+    }
+    return text;
+}
+
+QString ServiceText::step(const QString &step)
+{
+    static const QHash<QString, const char *> steps{
+        {u"CONNECTING"_s, QT_TRANSLATE_NOOP("ServiceText", "reaching the server")},
+        {u"CONNECT"_s, QT_TRANSLATE_NOOP("ServiceText", "reaching the server")},
+        {u"TCP_CONNECT"_s, QT_TRANSLATE_NOOP("ServiceText", "reaching the server")},
+        {u"RESOLVE"_s, QT_TRANSLATE_NOOP("ServiceText", "looking up the server")},
+        {u"WAIT"_s, QT_TRANSLATE_NOOP("ServiceText", "waiting for the server")},
+        {u"AUTH"_s, QT_TRANSLATE_NOOP("ServiceText", "signing in")},
+        {u"AUTH_PENDING"_s, QT_TRANSLATE_NOOP("ServiceText", "waiting for the sign-in")},
+        {u"GET_CONFIG"_s, QT_TRANSLATE_NOOP("ServiceText", "getting the settings")},
+        {u"ASSIGN_IP"_s, QT_TRANSLATE_NOOP("ServiceText", "setting up the interface")},
+        {u"ADD_ROUTES"_s, QT_TRANSLATE_NOOP("ServiceText", "adding the routes")},
+    };
+    if (const auto it = steps.constFind(step.toUpper()); it != steps.constEnd())
+        return QCoreApplication::translate("ServiceText", *it);
+    QString words = step.toLower();
+    words.replace(u'_', u' ');
+    return words;
+}

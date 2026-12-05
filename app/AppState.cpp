@@ -1,5 +1,7 @@
 #include "AppState.h"
 
+#include "ServiceText.h"
+
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -10,6 +12,14 @@
 using namespace Qt::StringLiterals;
 
 namespace {
+
+QStringList strings(const QJsonValue &v)
+{
+    QStringList out;
+    for (const QJsonValue item : v.toArray())
+        out.append(item.toString());
+    return out;
+}
 
 ServiceState readService(const QJsonObject &o)
 {
@@ -22,7 +32,7 @@ ServiceState readService(const QJsonObject &o)
     ServiceState s;
     s.kind = kinds.value(o["state"_L1].toString(), ServiceState::Kind::Failed);
     s.version = o["version"_L1].toString();
-    s.reason = o["reason"_L1].toString();
+    s.reason = ServiceText::translate(o["reason"_L1].toString());
     s.dev = o["dev"_L1].toBool();
     return s;
 }
@@ -54,12 +64,23 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
         if (row.managed) {
             const QJsonObject session = o["session"_L1].toObject();
             row.session = session["state"_L1].toString();
-            row.detail = session[row.session == "connecting"_L1 ? "step"_L1 : "reason"_L1].toString();
+            // the step stays as it is: Describe puts it into words
+            row.detail = row.session == "connecting"_L1 ? session["step"_L1].toString()
+                                                         : ServiceText::translate(session["reason"_L1].toString());
             row.codeUntil = session["until"_L1].toInteger();
-            row.routes = int(session["routes"_L1].toArray().size());
+            row.since = session["since"_L1].toInteger();
+            row.routes = strings(session["routes"_L1]);
+            row.dnsDomains = strings(session["dns_domains"_L1]);
+            const QJsonObject pushed = session["pushed"_L1].toObject();
+            row.offeredRoutes = strings(pushed["routes"_L1]);
+            row.offeredDns = strings(pushed["dns"_L1]);
+            row.offeredDomains = strings(pushed["domains"_L1]);
+            row.offeredEverything = pushed["redirect_gateway"_L1].toBool();
+            for (const QJsonValue d : session["dropped"_L1].toArray())
+                row.dropped.append(d.toObject()["directive"_L1].toString());
             row.discovery = session["discovery"_L1].toBool();
             for (const QJsonValue w : o["warnings"_L1].toArray())
-                row.warnings.append(w.toString());
+                row.warnings.append(ServiceText::translate(w.toString()));
         }
         s.profiles.append(row);
     }
@@ -75,19 +96,31 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
     }
     for (const QJsonValue v : root["dirt"_L1].toArray()) {
         const QJsonObject o = v.toObject();
-        s.leftovers.append({o["text"_L1].toString(), o["blocking"_L1].toBool()});
+        s.leftovers.append({ServiceText::translate(o["text"_L1].toString()), o["blocking"_L1].toBool()});
     }
     for (const QJsonValue v : root["problems"_L1].toArray())
-        s.problems.append(v.toString());
+        s.problems.append(ServiceText::translate(v.toString()));
     return s;
 }
 
-void AppState::markPending(const QHash<QString, QString> &pending)
+void AppState::markPending(const QHash<QString, Pending> &pending)
 {
     for (ConnectionRow &r : profiles) {
-        r.pending = pending.contains(r.id);
-        r.pendingText = pending.value(r.id);
+        const auto it = pending.constFind(r.id);
+        r.pending = it != pending.constEnd();
+        r.pendingText = r.pending ? it->text : QString();
+        r.approveNumber = r.pending ? it->number : QString();
+        r.pendingNeedsUser = r.pending && it->needsUser;
     }
+}
+
+const ConnectionRow *AppState::find(const QString &id) const
+{
+    for (const ConnectionRow &r : profiles) {
+        if (!id.isEmpty() && r.id == id)
+            return &r;
+    }
+    return nullptr;
 }
 
 int AppState::connectedCount() const
@@ -102,6 +135,19 @@ bool AppState::anyBusy() const
 {
     return std::any_of(profiles.begin(), profiles.end(),
                        [](const ConnectionRow &r) { return r.busy() || r.pending; });
+}
+
+int AppState::waitingForUser() const
+{
+    return int(std::count_if(profiles.begin(), profiles.end(), [](const ConnectionRow &r) {
+        return r.needsCode() || r.pendingNeedsUser;
+    }));
+}
+
+int AppState::failedCount() const
+{
+    return int(std::count_if(profiles.begin(), profiles.end(),
+                             [](const ConnectionRow &r) { return r.failed() && !r.pending; }));
 }
 
 bool AppState::needsAttention() const

@@ -42,8 +42,20 @@ struct ConnectionRow
     QString detail;
     // while it needs a one-time code: until when, in seconds since the epoch
     qint64 codeUntil = 0;
+    // when its state last changed, in seconds since the epoch
+    qint64 since = 0;
     // installed through the tunnel
-    int routes = 0;
+    QStringList routes;
+    // the domains its DNS answers for
+    QStringList dnsDomains;
+    // what the server offered, of which only the profile's own is taken
+    QStringList offeredRoutes;
+    QStringList offeredDns;
+    QStringList offeredDomains;
+    // the server wanted all the traffic: never followed
+    bool offeredEverything = false;
+    // directives left out of its configuration file
+    QStringList dropped;
     // up only to see what the server offers: nothing applied
     bool discovery = false;
     // what could not be put in place, for people
@@ -54,6 +66,10 @@ struct ConnectionRow
     // what is under way then, for people; empty while the credentials are
     // read
     QString pendingText;
+    // the number to type on the phone, while a sign-in waits for it
+    QString approveNumber;
+    // the sign-in waits for the user: on the phone or in its window
+    bool pendingNeedsUser = false;
 
     bool connected() const { return external || session == u"connected"; }
     // over, and listed only to say why; an expired one too
@@ -70,6 +86,17 @@ struct ConnectionRow
         const bool known = kind == u"openvpn" || kind == u"forti" || kind == u"ipsec" || kind == u"cisco";
         return !id.isEmpty() && known && !external && !pending && (!managed || failed());
     }
+};
+
+// What is under way for a connection before the service has it.
+struct Pending
+{
+    // for people; empty while the credentials are read
+    QString text;
+    // to type on the phone
+    QString number;
+    // waiting for the user
+    bool needsUser = false;
 };
 
 struct Leftover
@@ -95,7 +122,10 @@ struct AppState
 
     // marks the connections on their way to the service, with what is
     // under way for each
-    void markPending(const QHash<QString, QString> &pending);
+    void markPending(const QHash<QString, Pending> &pending);
+
+    // the profile's connection, if any
+    const ConnectionRow *find(const QString &id) const;
 
     // how many are up, the primary's included
     int connectedCount() const;
@@ -103,4 +133,8 @@ struct AppState
     bool anyBusy() const;
     // whether something needs the user's attention
     bool needsAttention() const;
+    // how many wait for the user: a code, an approval
+    int waitingForUser() const;
+    // how many failed or expired
+    int failedCount() const;
 };

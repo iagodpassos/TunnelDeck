@@ -50,13 +50,31 @@
           "corp.example"
         ],
         "discovery": false,
-        "pushed": null,
+        "pushed": {
+          "routes": [
+            "10.50.0.0/16",
+            "10.70.0.0/16"
+          ],
+          "dns": [
+            "10.50.0.53"
+          ],
+          "domains": [
+            "corp.example"
+          ],
+          "redirect_gateway": true
+        },
         "warnings": [
           {
             "kind": "no_dns_servers"
           }
         ],
-        "dropped": []
+        "dropped": [
+          {
+            "line": 7,
+            "directive": "route-delay",
+            "reason": "routing"
+          }
+        ]
       },
       "warnings": [
         "no DNS server for the tunnel's domains: their names will not resolve"

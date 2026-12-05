@@ -1,0 +1,975 @@
+#include "Widgets.h"
+
+#include <QEvent>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QStyle>
+
+#include <algorithm>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QColor mix(const QColor &a, const QColor &b, qreal t)
+{
+    const auto lerp = [t](float x, float y) { return x + (y - x) * float(t); };
+    QColor out;
+    out.setRgbF(lerp(a.redF(), b.redF()), lerp(a.greenF(), b.greenF()), lerp(a.blueF(), b.blueF()),
+                lerp(a.alphaF(), b.alphaF()));
+    return out;
+}
+
+QColor withAlpha(QColor c, qreal alpha)
+{
+    c.setAlphaF(float(alpha));
+    return c;
+}
+
+bool breathes(Theme::Tone tone)
+{
+    return tone == Theme::Tone::Busy || tone == Theme::Tone::Input || tone == Theme::Tone::Again;
+}
+
+} // namespace
+
+QColor Ui::accent(const QWidget *widget)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    const QColor c = (widget ? widget->palette() : QPalette()).color(QPalette::Accent);
+    if (c.isValid() && c.saturation() > 40)
+        return c;
+#endif
+    return Theme::surfaces(Theme::isDark(widget)).accent;
+}
+
+void Ui::paintAvatar(QPainter &p, const QRectF &box, const QString &initials, const QString &key, bool ghost,
+                     bool dark)
+{
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    const Theme::Surfaces &s = Theme::surfaces(dark);
+    const QRectF r = box.adjusted(0.5, 0.5, -0.5, -0.5);
+    const qreal side = box.width();
+    const qreal radius = side * 0.29;
+    QColor letters = Qt::white;
+    if (ghost) {
+        p.setPen(QPen(s.line, 1));
+        p.setBrush(s.sunken);
+        letters = s.text3;
+    } else {
+        const auto [from, to] = Theme::identity(key);
+        QLinearGradient g(r.topLeft(), r.bottomRight());
+        g.setColorAt(0, from);
+        g.setColorAt(1, to);
+        p.setBrush(g);
+        p.setPen(QPen(QColor(255, 255, 255, 60), 0.8));
+    }
+    p.drawRoundedRect(r, radius, radius);
+    QFont f = Theme::font(1.0, QFont::Bold);
+    f.setPixelSize(qMax(9, qRound(side * 0.37)));
+    p.setFont(f);
+    p.setPen(letters);
+    p.drawText(box, Qt::AlignCenter, initials);
+    p.restore();
+}
+
+// ---- Text
+
+Ui::Text::Text(const QString &text, Ink ink, QWidget *parent)
+    : QLabel(parent)
+    , m_ink(ink)
+{
+    setTextFormat(Qt::PlainText);
+    setText(text);
+    apply();
+}
+
+Ui::Text::Text(const QString &text, qreal scale, int weight, Ink ink, QWidget *parent)
+    : Text(text, ink, parent)
+{
+    setFont(Theme::font(scale, weight));
+}
+
+void Ui::Text::setInk(Ink ink)
+{
+    m_ink = ink;
+    apply();
+}
+
+void Ui::Text::setTone(Theme::Tone tone)
+{
+    m_ink = Ink::Tone;
+    m_tone = tone;
+    apply();
+}
+
+void Ui::Text::setTextIfChanged(const QString &text)
+{
+    if (QLabel::text() != text)
+        setText(text);
+}
+
+void Ui::Text::changeEvent(QEvent *event)
+{
+    QLabel::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ThemeChange)
+        apply();
+}
+
+void Ui::Text::apply()
+{
+    const bool dark = Theme::isDark(this);
+    const Theme::Surfaces &s = Theme::surfaces(dark);
+    QColor color;
+    switch (m_ink) {
+    case Ink::Primary:
+        color = s.text;
+        break;
+    case Ink::Secondary:
+        color = s.text2;
+        break;
+    case Ink::Faint:
+        color = s.text3;
+        break;
+    case Ink::Tone:
+        color = Theme::ink(m_tone, dark);
+        break;
+    case Ink::Accent:
+        color = accent(this);
+        break;
+    }
+    // setting it changes the palette again: only a real change goes on
+    if (palette().color(QPalette::WindowText) == color && palette().isBrushSet(QPalette::Active, QPalette::WindowText))
+        return;
+    QPalette p = palette();
+    p.setColor(QPalette::WindowText, color);
+    setPalette(p);
+}
+
+// ---- Avatar
+
+Ui::Avatar::Avatar(int size, QWidget *parent)
+    : QWidget(parent)
+    , m_size(size)
+{
+    setFixedSize(size, size);
+}
+
+void Ui::Avatar::set(const QString &initials, const QString &key, bool ghost)
+{
+    if (initials == m_initials && key == m_key && ghost == m_ghost)
+        return;
+    m_initials = initials;
+    m_key = key;
+    m_ghost = ghost;
+    setAccessibleName(initials);
+    update();
+}
+
+void Ui::Avatar::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    paintAvatar(p, QRectF(rect()), m_initials, m_key, m_ghost, Theme::isDark(this));
+}
+
+// ---- Pill
+
+Ui::Pill::Pill(QWidget *parent)
+    : QWidget(parent)
+{
+    setFont(Theme::font(0.92, QFont::DemiBold));
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_breath.setStartValue(1.0);
+    m_breath.setKeyValueAt(0.5, 0.3);
+    m_breath.setEndValue(1.0);
+    m_breath.setDuration(1400);
+    m_breath.setLoopCount(-1);
+    connect(&m_breath, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
+}
+
+void Ui::Pill::set(Theme::Tone tone, const QString &text)
+{
+    if (tone == m_tone && text == m_text)
+        return;
+    const bool resized = text != m_text;
+    m_tone = tone;
+    m_text = text;
+    setAccessibleName(text);
+    if (resized)
+        updateGeometry();
+    animate();
+    update();
+}
+
+QSize Ui::Pill::sizeHint() const
+{
+    const QFontMetrics fm(font());
+    return {9 + 7 + 6 + fm.horizontalAdvance(m_text) + 10, qMax(22, fm.height() + 6)};
+}
+
+void Ui::Pill::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool dark = Theme::isDark(this);
+    const QRectF r = QRectF(rect());
+    p.setPen(Qt::NoPen);
+    p.setBrush(Theme::tint(m_tone, dark));
+    p.drawRoundedRect(r, r.height() / 2, r.height() / 2);
+    QColor dot = Theme::fill(m_tone, dark);
+    if (m_breath.state() == QAbstractAnimation::Running)
+        dot.setAlphaF(float(m_breath.currentValue().toReal()));
+    p.setBrush(dot);
+    p.drawEllipse(QPointF(9 + 3.5, r.center().y()), 3.5, 3.5);
+    p.setPen(Theme::ink(m_tone, dark));
+    p.drawText(r.adjusted(9 + 7 + 6, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, m_text);
+}
+
+void Ui::Pill::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    animate();
+}
+
+void Ui::Pill::hideEvent(QHideEvent *event)
+{
+    QWidget::hideEvent(event);
+    m_breath.stop();
+}
+
+void Ui::Pill::animate()
+{
+    if (breathes(m_tone) && isVisible()) {
+        if (m_breath.state() != QAbstractAnimation::Running)
+            m_breath.start();
+    } else {
+        m_breath.stop();
+    }
+}
+
+// ---- Dot
+
+Ui::Dot::Dot(QWidget *parent)
+    : QWidget(parent)
+{
+    setFixedSize(10, 10);
+}
+
+void Ui::Dot::set(Theme::Tone tone, bool hollow)
+{
+    if (tone == m_tone && hollow == m_hollow)
+        return;
+    m_tone = tone;
+    m_hollow = hollow;
+    update();
+}
+
+void Ui::Dot::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QColor c = Theme::fill(m_tone, Theme::isDark(this));
+    const QPointF center = QRectF(rect()).center();
+    if (m_hollow) {
+        p.setPen(QPen(c, 1.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(center, 3.3, 3.3);
+    } else {
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawEllipse(center, 4, 4);
+    }
+}
+
+// ---- Switch
+
+Ui::Switch::Switch(QWidget *parent)
+    : QAbstractButton(parent)
+{
+    setCheckable(true);
+    setCursor(Qt::PointingHandCursor);
+    setFixedSize(sizeHint());
+    m_motion.setDuration(160);
+    m_motion.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&m_motion, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        m_position = v.toReal();
+        update();
+    });
+}
+
+void Ui::Switch::setBusy(bool busy)
+{
+    if (busy == m_busy)
+        return;
+    m_busy = busy;
+    update();
+}
+
+void Ui::Switch::setCheckedQuietly(bool on)
+{
+    if (on == isChecked())
+        return;
+    {
+        const QSignalBlocker blocker(this);
+        setChecked(on);
+    }
+    m_motion.stop();
+    m_position = on ? 1 : 0;
+    update();
+}
+
+void Ui::Switch::nextCheckState()
+{
+    QAbstractButton::nextCheckState();
+}
+
+void Ui::Switch::checkStateSet()
+{
+    slide();
+}
+
+void Ui::Switch::slide()
+{
+    m_motion.stop();
+    m_motion.setStartValue(m_position);
+    m_motion.setEndValue(isChecked() ? 1.0 : 0.0);
+    m_motion.start();
+}
+
+void Ui::Switch::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool dark = Theme::isDark(this);
+    const Theme::Surfaces &s = Theme::surfaces(dark);
+    if (!isEnabled())
+        p.setOpacity(0.45);
+    const QRectF track = QRectF(rect()).adjusted(1, 1, -1, -1);
+    const QColor off = dark ? QColor(0x3a3a3f) : QColor(0xe1e1e6);
+    QColor on = accent(this);
+    if (m_busy)
+        on = mix(on, off, 0.45);
+    p.setPen(Qt::NoPen);
+    p.setBrush(mix(off, on, m_position));
+    p.drawRoundedRect(track, track.height() / 2, track.height() / 2);
+    if (hasFocus()) {
+        p.setPen(QPen(withAlpha(accent(this), 0.5), 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(track.adjusted(-0.5, -0.5, 0.5, 0.5), track.height() / 2, track.height() / 2);
+    }
+    const qreal d = track.height() - 4;
+    const qreal x = track.left() + 2 + m_position * (track.width() - d - 4);
+    const QRectF knob(x, track.top() + 2, d, d);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0, 0, 0, dark ? 90 : 45));
+    p.drawEllipse(knob.translated(0, 0.6).adjusted(-0.3, -0.3, 0.3, 0.3));
+    p.setBrush(Qt::white);
+    p.drawEllipse(knob);
+    Q_UNUSED(s)
+}
+
+// ---- Ring
+
+Ui::Ring::Ring(int size, QWidget *parent)
+    : QWidget(parent)
+    , m_size(size)
+{
+    setFixedSize(size, size);
+}
+
+void Ui::Ring::set(qint64 left, qint64 total, const QString &text)
+{
+    m_fraction = total > 0 ? std::clamp(qreal(left) / qreal(total), 0.0, 1.0) : 0;
+    m_text = text;
+    setAccessibleName(text);
+    update();
+}
+
+void Ui::Ring::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool dark = Theme::isDark(this);
+    const qreal width = qMax(2.0, m_size * 0.09);
+    const QRectF r = QRectF(rect()).adjusted(width / 2 + 0.5, width / 2 + 0.5, -width / 2 - 0.5, -width / 2 - 0.5);
+    p.setPen(QPen(Theme::tint(Theme::Tone::Input, dark), width));
+    p.drawEllipse(r);
+    QPen arc(Theme::fill(Theme::Tone::Input, dark), width);
+    arc.setCapStyle(Qt::RoundCap);
+    p.setPen(arc);
+    p.drawArc(r, 90 * 16, -qRound(m_fraction * 360 * 16));
+    if (!m_text.isEmpty()) {
+        QFont f = Theme::font(1.0, QFont::Bold);
+        f.setPixelSize(qMax(8, qRound(m_size * 0.27)));
+        p.setFont(f);
+        p.setPen(Theme::ink(Theme::Tone::Input, dark));
+        p.drawText(rect(), Qt::AlignCenter, m_text);
+    }
+}
+
+// ---- ActivityBar
+
+Ui::ActivityBar::ActivityBar(QWidget *parent)
+    : QWidget(parent)
+{
+    setFixedHeight(3);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_sweep.setStartValue(-0.4);
+    m_sweep.setEndValue(1.0);
+    m_sweep.setDuration(1400);
+    m_sweep.setEasingCurve(QEasingCurve::InOutSine);
+    m_sweep.setLoopCount(-1);
+    connect(&m_sweep, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
+}
+
+void Ui::ActivityBar::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool dark = Theme::isDark(this);
+    const QRectF r = QRectF(rect());
+    QPainterPath clip;
+    clip.addRoundedRect(r, 1.5, 1.5);
+    p.setClipPath(clip);
+    p.fillRect(r, Theme::tint(Theme::Tone::Busy, dark));
+    const qreal at = m_sweep.currentValue().isValid() ? m_sweep.currentValue().toReal() : 0.0;
+    const QRectF moving(r.left() + at * r.width(), r.top(), r.width() * 0.4, r.height());
+    p.setPen(Qt::NoPen);
+    p.setBrush(Theme::fill(Theme::Tone::Busy, dark));
+    p.drawRoundedRect(moving, 1.5, 1.5);
+}
+
+void Ui::ActivityBar::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    m_sweep.start();
+}
+
+void Ui::ActivityBar::hideEvent(QHideEvent *event)
+{
+    QWidget::hideEvent(event);
+    m_sweep.stop();
+}
+
+// ---- Chip
+
+Ui::Chip::Chip(QWidget *parent)
+    : QWidget(parent)
+{
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+}
+
+void Ui::Chip::set(std::optional<Icons::Name> icon, const QString &text, bool mono)
+{
+    if (icon == m_icon && text == m_text && mono == m_mono)
+        return;
+    m_icon = icon;
+    m_text = text;
+    m_mono = mono;
+    setFont(mono ? Theme::mono(0.9) : Theme::font(0.88));
+    setAccessibleName(text);
+    updateGeometry();
+    update();
+}
+
+QSize Ui::Chip::sizeHint() const
+{
+    const QFontMetrics fm(font());
+    const int icon = m_icon ? 12 + 5 : 0;
+    return {7 + icon + fm.horizontalAdvance(m_text) + 8, qMax(20, fm.height() + 6)};
+}
+
+void Ui::Chip::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool dark = Theme::isDark(this);
+    const Theme::Surfaces &s = Theme::surfaces(dark);
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    p.setPen(QPen(s.line, 1));
+    p.setBrush(s.sunken);
+    p.drawRoundedRect(r, 6, 6);
+    qreal x = 7;
+    const QColor ink = m_mono ? s.text : s.text2;
+    if (m_icon) {
+        const QPixmap pm = Icons::pixmap(*m_icon, s.text2, 12, devicePixelRatioF());
+        p.drawPixmap(QPointF(x, (height() - 12) / 2.0), pm);
+        x += 12 + 5;
+    }
+    p.setPen(ink);
+    p.drawText(QRectF(x, 0, width() - x, height()), Qt::AlignVCenter | Qt::AlignLeft, m_text);
+}
+
+// ---- Button
+
+Ui::Button::Button(const QString &text, Kind kind, QWidget *parent)
+    : QPushButton(text, parent)
+    , m_kind(kind)
+{
+    setFont(Theme::font(0.96, QFont::Medium));
+    setCursor(Qt::PointingHandCursor);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+}
+
+void Ui::Button::setKind(Kind kind)
+{
+    if (kind == m_kind)
+        return;
+    m_kind = kind;
+    update();
+}
+
+void Ui::Button::setTone(std::optional<Theme::Tone> tone)
+{
+    if (tone == m_tone)
+        return;
+    m_tone = tone;
+    update();
+}
+
+void Ui::Button::setGlyph(std::optional<Icons::Name> glyph)
+{
+    m_glyph = glyph;
+    updateGeometry();
+    update();
+}
+
+void Ui::Button::setLarge(bool large)
+{
+    m_large = large;
+    setFont(Theme::font(large ? 1.0 : 0.96, QFont::Medium));
+    updateGeometry();
+}
+
+QSize Ui::Button::sizeHint() const
+{
+    const QFontMetrics fm(font());
+    const int pad = m_kind == Kind::Link ? 6 : (m_large ? 16 : 11);
+    const int glyph = m_glyph ? 14 + (text().isEmpty() ? 0 : 6) : 0;
+    const int h = m_large ? qMax(32, fm.height() + 14) : qMax(26, fm.height() + 9);
+    const int w = text().isEmpty() ? h : pad * 2 + glyph + fm.horizontalAdvance(text());
+    return {w, h};
+}
+
+QColor Ui::Button::ink() const
+{
+    const bool dark = Theme::isDark(this);
+    const Theme::Surfaces &s = Theme::surfaces(dark);
+    switch (m_kind) {
+    case Kind::Primary:
+        return Qt::white;
+    case Kind::Plain:
+        return s.text;
+    case Kind::Tinted:
+        return m_tone ? Theme::ink(*m_tone, dark) : accent(this);
+    case Kind::Link:
+        return m_tone ? Theme::ink(*m_tone, dark) : s.text2;
+    }
+    return s.text;
+}
+
+void Ui::Button::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool dark = Theme::isDark(this);
+    const Theme::Surfaces &s = Theme::surfaces(dark);
+    if (!isEnabled())
+        p.setOpacity(0.4);
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const qreal radius = m_large ? 8 : 7;
+    QColor bg;
+    QPen edge = Qt::NoPen;
+    switch (m_kind) {
+    case Kind::Primary:
+        bg = accent(this);
+        if (m_hover && isEnabled())
+            bg = bg.lighter(108);
+        break;
+    case Kind::Plain:
+        bg = m_hover && isEnabled() ? mix(s.card, s.text, dark ? 0.06 : 0.03) : s.card;
+        edge = QPen(s.line, 1);
+        break;
+    case Kind::Tinted: {
+        const QColor base = m_tone ? Theme::fill(*m_tone, dark) : accent(this);
+        bg = withAlpha(base, (dark ? 0.22 : 0.13) + (m_hover && isEnabled() ? 0.06 : 0));
+        break;
+    }
+    case Kind::Link:
+        bg = m_hover && isEnabled() ? s.hover : QColor(Qt::transparent);
+        break;
+    }
+    if (isDown())
+        bg = mix(bg, dark ? QColor(Qt::white) : QColor(Qt::black), 0.08);
+    p.setPen(edge);
+    p.setBrush(bg);
+    p.drawRoundedRect(r, radius, radius);
+    if (hasFocus() && focusPolicy() != Qt::NoFocus) {
+        p.setPen(QPen(withAlpha(accent(this), 0.55), 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(r.adjusted(1, 1, -1, -1), radius - 1, radius - 1);
+    }
+
+    const QColor color = ink();
+    const QFontMetrics fm(font());
+    const int glyph = m_glyph ? 14 : 0;
+    const int gap = m_glyph && !text().isEmpty() ? 6 : 0;
+    const qreal content = glyph + gap + fm.horizontalAdvance(text());
+    qreal x = (width() - content) / 2.0;
+    if (m_glyph) {
+        p.drawPixmap(QPointF(x, (height() - 14) / 2.0), Icons::pixmap(*m_glyph, color, 14, devicePixelRatioF()));
+        x += glyph + gap;
+    }
+    p.setPen(color);
+    p.drawText(QRectF(x, 0, width() - x, height()), Qt::AlignVCenter | Qt::AlignLeft, text());
+}
+
+void Ui::Button::enterEvent(QEnterEvent *event)
+{
+    QPushButton::enterEvent(event);
+    m_hover = true;
+    update();
+}
+
+void Ui::Button::leaveEvent(QEvent *event)
+{
+    QPushButton::leaveEvent(event);
+    m_hover = false;
+    update();
+}
+
+// ---- IconButton
+
+Ui::IconButton::IconButton(Icons::Name glyph, const QString &tip, QWidget *parent)
+    : QAbstractButton(parent)
+    , m_glyph(glyph)
+{
+    setToolTip(tip);
+    setAccessibleName(tip);
+    setCursor(Qt::PointingHandCursor);
+    setFixedSize(sizeHint());
+}
+
+void Ui::IconButton::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool dark = Theme::isDark(this);
+    const Theme::Surfaces &s = Theme::surfaces(dark);
+    if (m_hover || isDown() || hasFocus()) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(isDown() ? mix(s.hover, s.text, 0.06) : s.hover);
+        p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 7, 7);
+    }
+    p.drawPixmap(QPointF((width() - 15) / 2.0, (height() - 15) / 2.0),
+                 Icons::pixmap(m_glyph, isChecked() ? accent(this) : s.text2, 15, devicePixelRatioF()));
+}
+
+void Ui::IconButton::enterEvent(QEnterEvent *event)
+{
+    QAbstractButton::enterEvent(event);
+    m_hover = true;
+    update();
+}
+
+void Ui::IconButton::leaveEvent(QEvent *event)
+{
+    QAbstractButton::leaveEvent(event);
+    m_hover = false;
+    update();
+}
+
+// ---- Segmented
+
+Ui::Segmented::Segmented(const QStringList &labels, QWidget *parent)
+    : QWidget(parent)
+    , m_labels(labels)
+{
+    setFont(Theme::font(0.95));
+    setFocusPolicy(Qt::TabFocus);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    setAccessibleName(labels.value(0));
+}
+
+void Ui::Segmented::setCurrent(int index)
+{
+    if (index == m_current || index < 0 || index >= m_labels.size())
+        return;
+    m_current = index;
+    setAccessibleName(m_labels[index]);
+    update();
+    emit currentChanged(index);
+}
+
+void Ui::Segmented::setLabel(int index, const QString &label)
+{
+    if (index < 0 || index >= m_labels.size() || m_labels[index] == label)
+        return;
+    m_labels[index] = label;
+    updateGeometry();
+    update();
+}
+
+QList<QRectF> Ui::Segmented::segments() const
+{
+    QFont bold = font();
+    bold.setWeight(QFont::DemiBold);
+    const QFontMetrics fm(bold);
+    QList<QRectF> out;
+    qreal x = 2;
+    for (const QString &label : m_labels) {
+        const qreal w = fm.horizontalAdvance(label) + 28;
+        out.append(QRectF(x, 2, w, height() - 4));
+        x += w + 2;
+    }
+    return out;
+}
+
+QSize Ui::Segmented::sizeHint() const
+{
+    QFont bold = font();
+    bold.setWeight(QFont::DemiBold);
+    const QFontMetrics fm(bold);
+    int w = 2;
+    for (const QString &label : m_labels)
+        w += fm.horizontalAdvance(label) + 28 + 2;
+    return {w, qMax(28, fm.height() + 12)};
+}
+
+void Ui::Segmented::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool dark = Theme::isDark(this);
+    const Theme::Surfaces &s = Theme::surfaces(dark);
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    p.setPen(QPen(s.line, 1));
+    p.setBrush(s.sunken);
+    p.drawRoundedRect(r, 8, 8);
+    const QList<QRectF> parts = segments();
+    for (int i = 0; i < parts.size(); ++i) {
+        QFont f = font();
+        if (i == m_current) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0, 0, 0, dark ? 70 : 22));
+            p.drawRoundedRect(parts[i].translated(0, 0.8), 6, 6);
+            p.setPen(QPen(s.line, 1));
+            p.setBrush(dark ? QColor(0x3a3a3f) : s.card);
+            p.drawRoundedRect(parts[i], 6, 6);
+            f.setWeight(QFont::DemiBold);
+        }
+        p.setFont(f);
+        p.setPen(i == m_current ? s.text : s.text2);
+        p.drawText(parts[i], Qt::AlignCenter, m_labels[i]);
+    }
+    if (hasFocus()) {
+        p.setPen(QPen(withAlpha(accent(this), 0.55), 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 7, 7);
+    }
+}
+
+void Ui::Segmented::mousePressEvent(QMouseEvent *event)
+{
+    const QList<QRectF> parts = segments();
+    for (int i = 0; i < parts.size(); ++i) {
+        if (parts[i].contains(event->position()))
+            setCurrent(i);
+    }
+}
+
+void Ui::Segmented::keyPressEvent(QKeyEvent *event)
+{
+    if (event->key() == Qt::Key_Left)
+        setCurrent(m_current - 1);
+    else if (event->key() == Qt::Key_Right)
+        setCurrent(m_current + 1);
+    else
+        QWidget::keyPressEvent(event);
+}
+
+// ---- Card
+
+Ui::Card::Card(QWidget *parent)
+    : QWidget(parent)
+{
+}
+
+void Ui::Card::setClickable(bool clickable)
+{
+    m_clickable = clickable;
+    setCursor(clickable ? Qt::PointingHandCursor : Qt::ArrowCursor);
+}
+
+void Ui::Card::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (m_clickable && event->button() == Qt::LeftButton && rect().contains(event->position().toPoint()))
+        emit clicked();
+    QWidget::mouseReleaseEvent(event);
+}
+
+void Ui::Card::enterEvent(QEnterEvent *event)
+{
+    QWidget::enterEvent(event);
+    if (m_clickable) {
+        m_hover = true;
+        update();
+    }
+}
+
+void Ui::Card::leaveEvent(QEvent *event)
+{
+    QWidget::leaveEvent(event);
+    m_hover = false;
+    update();
+}
+
+void Ui::Card::setWash(const QString &key, qreal strength)
+{
+    if (key == m_wash && strength == m_strength)
+        return;
+    m_wash = key;
+    m_strength = strength;
+    update();
+}
+
+void Ui::Card::setGlow(std::optional<Theme::Tone> tone)
+{
+    if (tone == m_glow)
+        return;
+    m_glow = tone;
+    update();
+}
+
+void Ui::Card::setToneFill(std::optional<Theme::Tone> tone)
+{
+    if (tone == m_toneFill)
+        return;
+    m_toneFill = tone;
+    update();
+}
+
+void Ui::Card::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool dark = Theme::isDark(this);
+    const Theme::Surfaces &s = Theme::surfaces(dark);
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    QPainterPath shape;
+    shape.addRoundedRect(r, m_radius, m_radius);
+
+    if (m_flat && !m_toneFill && m_wash.isEmpty()) {
+        if (m_hover)
+            p.fillPath(shape, s.hover);
+        return;
+    }
+    QColor base = m_sunken ? s.sunken : s.card;
+    QPen edge(s.line, 1);
+    if (m_toneFill) {
+        const QColor tone = Theme::fill(*m_toneFill, dark);
+        base = mix(base, tone, dark ? 0.16 : 0.10);
+        edge = QPen(withAlpha(tone, 0.35), 1);
+    }
+    if (m_hover)
+        base = mix(base, s.text, dark ? 0.05 : 0.025);
+    if (!m_wash.isEmpty()) {
+        const auto [a, b] = Theme::identity(m_wash);
+        QLinearGradient g(r.topLeft(), r.bottomRight());
+        g.setColorAt(0, mix(base, a, m_strength * (dark ? 1.3 : 1.0)));
+        g.setColorAt(1, mix(base, b, m_strength * (dark ? 1.0 : 0.75)));
+        p.fillPath(shape, g);
+    } else {
+        p.fillPath(shape, base);
+    }
+    if (m_glow) {
+        p.save();
+        p.setClipPath(shape);
+        const QPointF center(r.right() - r.width() * 0.08, r.top() - r.height() * 0.15);
+        QRadialGradient g(center, qMax(r.height() * 1.3, 140.0));
+        g.setColorAt(0, withAlpha(Theme::fill(*m_glow, dark), dark ? 0.30 : 0.24));
+        g.setColorAt(1, withAlpha(Theme::fill(*m_glow, dark), 0));
+        p.fillRect(r, g);
+        p.restore();
+    }
+    p.setPen(edge);
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(shape);
+}
+
+// ---- FlowLayout
+
+Ui::FlowLayout::FlowLayout(QWidget *parent, int spacing)
+    : QLayout(parent)
+    , m_gap(spacing)
+{
+    setContentsMargins(0, 0, 0, 0);
+}
+
+Ui::FlowLayout::~FlowLayout()
+{
+    while (QLayoutItem *item = takeAt(0))
+        delete item;
+}
+
+void Ui::FlowLayout::addItem(QLayoutItem *item)
+{
+    m_items.append(item);
+}
+
+QLayoutItem *Ui::FlowLayout::takeAt(int index)
+{
+    return index >= 0 && index < m_items.size() ? m_items.takeAt(index) : nullptr;
+}
+
+QSize Ui::FlowLayout::minimumSize() const
+{
+    QSize size;
+    for (const QLayoutItem *item : m_items)
+        size = size.expandedTo(item->minimumSize());
+    const QMargins m = contentsMargins();
+    return size + QSize(m.left() + m.right(), m.top() + m.bottom());
+}
+
+void Ui::FlowLayout::setGeometry(const QRect &rect)
+{
+    QLayout::setGeometry(rect);
+    arrange(rect, true);
+}
+
+int Ui::FlowLayout::arrange(const QRect &rect, bool apply) const
+{
+    const QRect area = rect.marginsRemoved(contentsMargins());
+    int x = area.x();
+    int y = area.y();
+    int line = 0;
+    for (QLayoutItem *item : m_items) {
+        if (item->isEmpty())
+            continue;
+        const QSize hint = item->sizeHint();
+        if (x + hint.width() > area.right() + 1 && line > 0) {
+            x = area.x();
+            y += line + m_gap;
+            line = 0;
+        }
+        if (apply)
+            item->setGeometry(QRect(QPoint(x, y), hint));
+        x += hint.width() + m_gap;
+        line = qMax(line, hint.height());
+    }
+    return y + line - rect.y() + contentsMargins().bottom();
+}
+
+void Ui::clear(QLayout *layout)
+{
+    while (QLayoutItem *item = layout->takeAt(0)) {
+        if (QWidget *w = item->widget())
+            delete w;
+        if (QLayout *l = item->layout())
+            clear(l);
+        delete item;
+    }
+}

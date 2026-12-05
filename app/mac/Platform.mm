@@ -1,6 +1,9 @@
 #include "Platform.h"
 
+#include <QCursor>
 #include <QGuiApplication>
+#include <QMenu>
+#include <QRect>
 #include <QWidget>
 
 #import <AppKit/AppKit.h>
@@ -29,4 +32,39 @@ void Platform::bringToFront(QWidget *window)
         [view.window orderFrontRegardless];
     }
     [NSApp activate];
+}
+
+bool Platform::mouseButtonsDown()
+{
+    return NSEvent.pressedMouseButtons != 0;
+}
+
+void Platform::popUpMenu(QMenu *menu, const QRect &anchor)
+{
+    NSMenu *native = menu->toNSMenu();
+    if (!native || NSScreen.screens.count == 0) {
+        menu->popup(anchor.isValid() ? anchor.bottomLeft() : QCursor::pos());
+        return;
+    }
+    // Qt's global coordinates start at the top of the first screen; Cocoa's,
+    // at its bottom
+    const CGFloat height = NSScreen.screens.firstObject.frame.size.height;
+    const NSPoint at = anchor.isValid() ? NSMakePoint(anchor.left(), height - anchor.top() - anchor.height())
+                                        : NSEvent.mouseLocation;
+    [native popUpMenuPositioningItem:nil atLocation:at inView:nil];
+}
+
+void *Platform::watchClicksElsewhere(std::function<void()> then)
+{
+    // only those over other apps reach it
+    id monitor = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
+                                                                | NSEventMaskOtherMouseDown
+                                                       handler:^(NSEvent *) { then(); }];
+    return (__bridge_retained void *)monitor;
+}
+
+void Platform::stopWatching(void *watch)
+{
+    if (watch)
+        [NSEvent removeMonitor:(__bridge_transfer id)watch];
 }

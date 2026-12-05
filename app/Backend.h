@@ -2,6 +2,7 @@
 
 #include "AppState.h"
 
+#include <QDeadlineTimer>
 #include <QHash>
 #include <QObject>
 #include <QSet>
@@ -26,13 +27,17 @@ public:
 
 public slots:
     void refresh();
+    // The service was just installed: it is read again and again until it
+    // answers, for a while, not every 10 seconds.
+    void expectService();
     // 1Password may ask for approval first: the connection shows as pending
     // meanwhile. A Cisco profile signs in first, through signInNeeded().
     void connectProfile(const QString &id);
     void disconnectProfile(const QString &id);
     void answer(const QString &id, const QString &code);
-    // where a sign-in stands, for its connection's row
-    void signInStage(const QString &id, const QString &text);
+    // where a sign-in stands, for its connection's row: a number to type on
+    // the phone, whether it waits for the user
+    void signInStage(const QString &id, const QString &text, const QString &number = {}, bool needsUser = false);
     // an empty error: the service took the connection, or the user gave up
     void signInFinished(const QString &id, const QString &error);
 
@@ -57,13 +62,17 @@ private:
     void actionDone(const QString &id, const QByteArray &json);
     // the last state read, with what is pending
     void publish();
+    // how often to read the state; `busy`: a connection is on its way
+    void pace(bool busy);
 
     QThreadPool m_pool;
     QTimer m_timer;
     bool m_busy = false;
+    // the service coming up, after it was installed
+    QDeadlineTimer m_expecting;
     std::optional<AppState> m_last;
     // what is under way for each connection on its way to the service
-    QHash<QString, QString> m_pending;
+    QHash<QString, Pending> m_pending;
     // each Cisco connection's state when last read, to see it expire
     QHash<QString, QString> m_sessions;
     // signed in again after they expired, until they connect

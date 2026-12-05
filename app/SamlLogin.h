@@ -51,7 +51,9 @@ public slots:
     void present();
 
 signals:
-    void stageChanged(const QString &profileId, const QString &text);
+    // `number` is to be typed on the phone; `needsUser` when the sign-in
+    // waits for the user, there or in its window
+    void stageChanged(const QString &profileId, const QString &text, const QString &number, bool needsUser);
     void finished(const SamlResult &result);
 
 private:

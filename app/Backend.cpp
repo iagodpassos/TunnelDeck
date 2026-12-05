@@ -46,11 +46,19 @@ void Backend::refresh()
     });
 }
 
+void Backend::expectService()
+{
+    m_expecting.setRemainingTime(20s);
+    refresh();
+    pace(false);
+}
+
 void Backend::finish(const QByteArray &json)
 {
     m_busy = false;
     m_last = AppState::fromJson(json);
     if (!m_last) {
+        pace(false);
         emit failed();
         return;
     }
@@ -83,9 +91,19 @@ void Backend::publish()
         return;
     AppState state = *m_last;
     state.markPending(m_pending);
-    // a connection on its way is followed closely
-    m_timer.setInterval(state.anyBusy() ? 1s : 10s);
+    pace(state.anyBusy());
     emit stateChanged(state);
+}
+
+void Backend::pace(bool busy)
+{
+    if (m_last && m_last->service.kind == ServiceState::Kind::Running)
+        m_expecting = QDeadlineTimer();
+    if (!m_expecting.hasExpired())
+        m_timer.setInterval(500ms);
+    else
+        // a connection on its way is followed closely
+        m_timer.setInterval(busy ? 1s : 10s);
 }
 
 void Backend::connectProfile(const QString &id)
@@ -104,16 +122,16 @@ void Backend::connectProfile(const QString &id)
 
 void Backend::signIn(const QString &id)
 {
-    m_pending.insert(id, QString());
+    m_pending.insert(id, Pending{});
     publish();
     emit signInNeeded(id);
 }
 
-void Backend::signInStage(const QString &id, const QString &text)
+void Backend::signInStage(const QString &id, const QString &text, const QString &number, bool needsUser)
 {
     if (!m_pending.contains(id))
         return;
-    m_pending.insert(id, text);
+    m_pending.insert(id, {text, number, needsUser});
     publish();
 }
 
@@ -135,7 +153,7 @@ void Backend::act(const QString &id, bool connecting)
 {
     if (id.isEmpty() || m_pending.contains(id))
         return;
-    m_pending.insert(id, QString());
+    m_pending.insert(id, Pending{});
     publish();
     const QByteArray raw = id.toUtf8();
     run(id, [raw, connecting] { return connecting ? td_connect(raw.constData()) : td_disconnect(raw.constData()); });

@@ -344,6 +344,17 @@ mod tests {
         depot.routes = vec!["10.50.0.0/16".parse().unwrap(), "10.60.0.53/32".parse().unwrap()];
         depot.dns_domains = vec!["corp.example".into()];
         depot.warnings = vec![Warning::NoDnsServers];
+        depot.pushed = Some(tunneldeck_core::openvpn::push::Pushed {
+            routes: vec!["10.50.0.0/16".parse().unwrap(), "10.70.0.0/16".parse().unwrap()],
+            dns: vec!["10.50.0.53".parse().unwrap()],
+            domains: vec!["corp.example".into()],
+            redirect_gateway: true,
+        });
+        depot.dropped = vec![tunneldeck_core::openvpn::config::Dropped {
+            line: 7,
+            directive: "route-delay".into(),
+            reason: tunneldeck_core::openvpn::config::DropReason::Routing,
+        }];
         let mut store = SessionInfo::new("store", "Store", Stack::OpenVpn);
         store.set_state(SessionState::Failed { reason: "the server refused the username or password".into() });
         let mut yard = SessionInfo::new("yard", "Yard", Stack::Forti);

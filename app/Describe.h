@@ -1,0 +1,33 @@
+#pragma once
+
+#include "AppState.h"
+#include "ui/Theme.h"
+
+#include <QCoreApplication>
+
+// What the windows say about a connection, the same in each of them.
+class Describe
+{
+    Q_DECLARE_TR_FUNCTIONS(Describe)
+
+public:
+    static QString name(const ConnectionRow &row);
+    // What tells its row from the others', for selections and colors: the
+    // profile, or for a connection made outside TunnelDeck, its name and
+    // type.
+    static QString key(const ConnectionRow &row);
+    static QString initials(const ConnectionRow &row, const AppState &state);
+
+    // Where it stands, in full.
+    static QString status(const ConnectionRow &row);
+    // Where it stands, in a few words; `now` in seconds since the epoch.
+    static QString brief(const ConnectionRow &row, qint64 now);
+    static Theme::Tone tone(const ConnectionRow &row);
+
+    // "42 min", "3 h 12 min", "2 d 5 h"
+    static QString duration(qint64 seconds);
+    // How many are up, and how many wait for the user or failed.
+    static QString summary(const AppState &state);
+    // What the service is up to, for people.
+    static QString service(const ServiceState &service);
+};
