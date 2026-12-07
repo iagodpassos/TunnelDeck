@@ -1,4 +1,5 @@
 #include "Backend.h"
+#include "Reopen.h"
 
 #include "tunneldeck.h"
 
@@ -62,6 +63,9 @@ void Backend::finish(const QByteArray &json)
         emit failed();
         return;
     }
+    // the service turns a replaced copy away: updating it would not help
+    if (m_last->service.kind != ServiceState::Kind::Running && Reopen::needed())
+        m_last->service.kind = ServiceState::Kind::Replaced;
     signInAgain();
     publish();
 }

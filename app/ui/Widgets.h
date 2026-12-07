@@ -12,6 +12,7 @@
 
 #include <optional>
 
+class QLineEdit;
 class QPainter;
 
 // The pieces the windows are made of, drawn here so that they look the same
@@ -246,6 +247,35 @@ private:
     std::optional<Icons::Name> m_glyph;
     bool m_large = false;
     bool m_hover = false;
+};
+
+// A line to type in, sunken, lit by the accent while it has the focus and
+// edged in red when what it holds was refused.
+class Field : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit Field(const QString &placeholder = {}, QWidget *parent = nullptr);
+
+    QLineEdit *edit() const { return m_edit; }
+    QString text() const;
+    void setText(const QString &text);
+    void setMono(bool mono);
+    void setProblem(bool problem);
+    bool hasProblem() const { return m_problem; }
+
+signals:
+    void textEdited();
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void changeEvent(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    QLineEdit *m_edit;
+    bool m_problem = false;
 };
 
 // A borderless button with only an icon, and its words as a tooltip.

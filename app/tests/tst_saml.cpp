@@ -9,8 +9,11 @@
 #include "Platform.h"
 #include "SamlBrowser.h"
 
+#include <QPointer>
 #include <QSignalSpy>
 #include <QTest>
+#include <QVBoxLayout>
+#include <QWidget>
 
 using namespace Qt::StringLiterals;
 
@@ -135,6 +138,88 @@ private slots:
         browser->start(r);
         QVERIFY2(ok.wait(40'000), qPrintable(failed.isEmpty() ? u"no answer"_s : failed[0][0].toString()));
         QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1-prefill0");
+    }
+
+    void signsInInTheAppsWindow()
+    {
+        // hosted, as the app does it: out of sight first, then moved into a
+        // window of the app, in the middle of the login
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        browser->setHosted(true);
+        QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        QSignalSpy asked(browser.get(), &SamlBrowser::presentRequested);
+        SamlRequest r = request();
+        r.hidden = true;
+        QVERIFY(!browser->view());
+        browser->start(r);
+        QTest::qWait(1'500);
+        browser->present();
+        QCOMPARE(asked.size(), 1);
+        QWidget host;
+        host.setWindowTitle(u"Host"_s);
+        auto *layout = new QVBoxLayout(&host);
+        QPointer<QWidget> view = browser->view();
+        QVERIFY(view);
+        QCOMPARE(browser->view(), view.data());
+        layout->addWidget(view);
+        host.resize(520, 720);
+        host.show();
+        QVERIFY2(ok.wait(40'000), qPrintable(failed.isEmpty() ? u"no answer"_s : failed[0][0].toString()));
+        QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1-prefill0");
+        // the page goes with the login
+        QVERIFY(!view);
+    }
+
+    void editKeysReachThePageInTheAppsWindow()
+    {
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        browser->setHosted(true);
+        QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        SamlRequest r = request(u"const f = $('input[name=loginfmt]'); f.value = 'typed'; f.focus();"
+                                u"document.addEventListener('selectionchange', () => {"
+                                u"  if (document.activeElement === f && String(getSelection()) === 'typed')"
+                                u"    document.cookie = 'acSamlv2Token=selected; path=/'; });"_s);
+        r.username.clear();
+        r.password.clear();
+        r.hidden = true;
+        browser->start(r);
+        QWidget host;
+        host.setWindowTitle(u"Host with the page"_s);
+        auto *layout = new QVBoxLayout(&host);
+        layout->addWidget(browser->view());
+        host.resize(520, 720);
+        host.show();
+        QTest::qWait(2'000);
+        QVERIFY(ok.isEmpty());
+        QVERIFY(postCommandKey(u"Host with the page"_s, u"a"_s));
+        QVERIFY2(ok.wait(5'000), qPrintable(failed.isEmpty() ? u"nothing selected"_s : failed[0][0].toString()));
+        QCOMPARE(ok[0][0].toByteArray(), "selected");
+    }
+
+    void givesTheLoginUpInTheAppsWindow()
+    {
+        // ended while shown: nothing left behind, and nothing reported
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        browser->setHosted(true);
+        QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
+        QSignalSpy closed(browser.get(), &SamlBrowser::closed);
+        SamlRequest r = request();
+        r.hidden = true;
+        browser->start(r);
+        QWidget host;
+        auto *layout = new QVBoxLayout(&host);
+        QPointer<QWidget> view = browser->view();
+        layout->addWidget(view);
+        host.show();
+        QTest::qWait(1'000);
+        browser->cancel();
+        QVERIFY(!view);
+        QTest::qWait(1'000);
+        QVERIFY(ok.isEmpty());
+        QVERIFY(closed.isEmpty());
+        host.close();
     }
 
     void submitsTheAccountAgain()

@@ -10,6 +10,12 @@
 struct Notice
 {
     enum class Action { Open, Code, SignIn };
+    // what the user can turn off in the settings
+    enum class Kind {
+        Input,   // a code, an approval, a sign-in asks for the user
+        Trouble, // failed, went down, expired
+        Back,    // up again
+    };
 
     // a newer one with the same id takes its place
     QString id;
@@ -19,6 +25,7 @@ struct Notice
     QString key;
     QString profileId;
     Action action = Action::Open;
+    Kind kind = Kind::Trouble;
 };
 
 // What changed from one state to the next that the user should hear of: a

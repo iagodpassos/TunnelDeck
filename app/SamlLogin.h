@@ -40,6 +40,12 @@ public:
     // False while another login is under way.
     bool start(const QString &profileId);
 
+    // The page goes in the app's window, through view(), instead of a
+    // window of its own. Set before start().
+    void setHosted(bool hosted) { m_hosted = hosted; }
+    // the login's page, for the app's window; null while there is none
+    QWidget *view() const;
+
     // Where a login stands, for the connection's row.
     static QString stageText(SamlBrowser::Stage stage, const QString &detail);
 
@@ -49,12 +55,16 @@ public:
 public slots:
     // Shows the login's window, if it has one yet.
     void present();
+    // Gives the login up, as closing its window would.
+    void cancel();
 
 signals:
     // `number` is to be typed on the phone; `needsUser` when the sign-in
-    // waits for the user, there or in its window
+    // waits for the user, there or on its page
     void stageChanged(const QString &profileId, const QString &text, const QString &number, bool needsUser);
     void finished(const SamlResult &result);
+    // hosted, the user is needed: view() wants showing at that connection
+    void viewRequested(const QString &profileId);
 
 private:
     void begun(const QByteArray &json, TdSamlLogin *login);
@@ -76,4 +86,5 @@ private:
     QString m_detail;
     bool m_busy = false;
     bool m_closing = false;
+    bool m_hosted = false;
 };

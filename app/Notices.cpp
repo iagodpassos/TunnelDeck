@@ -45,8 +45,9 @@ Notices::Changes Notices::update(const AppState &state)
             continue;
 
         const QString name = Describe::name(row);
-        const auto post = [&](const QString &id, const QString &title, const QString &body, Notice::Action action) {
-            out.posted.append({id + u'-' + row.id, title, body, Describe::key(row), row.id, action});
+        const auto post = [&](const QString &id, const QString &title, const QString &body, Notice::Action action,
+                              Notice::Kind kind) {
+            out.posted.append({id + u'-' + row.id, title, body, Describe::key(row), row.id, action, kind});
         };
         // what asked for the user is over
         if (before == u"code")
@@ -55,27 +56,32 @@ Notices::Changes Notices::update(const AppState &state)
             out.withdrawn.append(u"signin-"_s + row.id);
 
         if (stage == u"code") {
-            post(u"code"_s, tr("%1 asks for a one-time code").arg(name), tr("Click to type it in."), Notice::Action::Code);
+            post(u"code"_s, tr("%1 asks for a one-time code").arg(name), tr("Click to type it in."), Notice::Action::Code,
+                 Notice::Kind::Input);
         } else if (stage.startsWith(u"approve:")) {
             post(u"signin"_s, tr("Approve the sign-in to %1").arg(name),
-                 tr("Type %1 in your authenticator app.").arg(row.approveNumber), Notice::Action::Open);
+                 tr("Type %1 in your authenticator app.").arg(row.approveNumber), Notice::Action::Open,
+                 Notice::Kind::Input);
         } else if (stage == u"signin") {
             post(u"signin"_s, tr("The sign-in to %1 needs you").arg(name), tr("Click to show its window."),
-                 Notice::Action::SignIn);
+                 Notice::Action::SignIn, Notice::Kind::Input);
         } else if (stage == u"failed") {
             const bool wasUp = before == u"connected" || before == u"reconnecting";
             post(u"state"_s, wasUp ? tr("%1 went down").arg(name) : tr("%1 could not connect").arg(name), row.detail,
-                 Notice::Action::Open);
+                 Notice::Action::Open, Notice::Kind::Trouble);
             m_down.remove(row.id);
         } else if (stage == u"expired") {
-            post(u"state"_s, tr("The session of %1 expired").arg(name), row.detail, Notice::Action::Open);
+            post(u"state"_s, tr("The session of %1 expired").arg(name), row.detail, Notice::Action::Open,
+                 Notice::Kind::Trouble);
             m_down.insert(row.id);
         } else if (stage == u"reconnecting" && before == u"connected") {
-            post(u"state"_s, tr("%1 lost its connection").arg(name), tr("Reconnecting…"), Notice::Action::Open);
+            post(u"state"_s, tr("%1 lost its connection").arg(name), tr("Reconnecting…"), Notice::Action::Open,
+                 Notice::Kind::Trouble);
             m_down.insert(row.id);
         } else if (stage == u"connected" && m_down.contains(row.id)) {
             post(u"state"_s, tr("%1 is connected again").arg(name),
-                 row.iface.isEmpty() ? QString() : tr("Back on %1.").arg(row.iface), Notice::Action::Open);
+                 row.iface.isEmpty() ? QString() : tr("Back on %1.").arg(row.iface), Notice::Action::Open,
+                 Notice::Kind::Back);
             m_down.remove(row.id);
         } else if (stage == u"idle") {
             // let go by the user: nothing more to say about it

@@ -1,5 +1,5 @@
 #include "AppState.h"
-#include "CodeDialog.h"
+#include "CodeEntry.h"
 #include "ConnectionList.h"
 #include "ConnectionPage.h"
 #include "Describe.h"
@@ -7,28 +7,124 @@
 #include "MainWindow.h"
 #include "Notices.h"
 #include "Notifier.h"
+#include "Preferences.h"
+#include "ProfileForm.h"
 #include "QuickPanel.h"
+#include "Reopen.h"
 #include "SamlLogin.h"
 #include "ServiceText.h"
+#include "SettingsStore.h"
+#include "SettingsPage.h"
 #include "Translations.h"
 #include "TrayController.h"
 #include "TrayIcon.h"
+#include "ui/Widgets.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QClipboard>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
+
+// Stands in for profiles.json: answers from the fixture the Rust tests
+// write, and keeps what it is given.
+class FakeStore : public SettingsStore
+{
+public:
+    QJsonObject data;
+    // what the next save answers, when it refuses
+    QJsonObject refusal;
+    QList<std::pair<QJsonObject, QString>> puts;
+    QStringList removed;
+    QList<QJsonObject> settings;
+    QList<std::pair<int, QJsonObject>> checks;
+    int toolReads = 0;
+
+    static QJsonObject fixture(const QString &part)
+    {
+        QFile file(QStringLiteral(SETTINGS_FIXTURE));
+        if (!file.open(QIODevice::ReadOnly))
+            return {};
+        return QJsonDocument::fromJson(file.readAll()).object()[part].toObject();
+    }
+
+    QJsonObject load() override { return data; }
+
+    QJsonObject putProfile(const QJsonObject &profile, const QString &replacing) override
+    {
+        puts.append({profile, replacing});
+        if (!refusal.isEmpty())
+            return std::exchange(refusal, {});
+        // as the library does: in place, or added with an id; one primary
+        QJsonObject saved = profile;
+        const QString id = replacing.isEmpty() ? profile[u"name"_s].toString().toLower().replace(u' ', u'-')
+                                               : replacing;
+        saved[u"id"_s] = id;
+        QJsonArray profiles = data[u"profiles"_s].toArray();
+        bool found = false;
+        for (qsizetype i = 0; i < profiles.size(); ++i) {
+            QJsonObject p = profiles[i].toObject();
+            if (p[u"id"_s].toString() == id) {
+                p = saved;
+                found = true;
+            } else if (saved[u"primary"_s].toBool()) {
+                p.remove(u"primary"_s);
+            }
+            profiles[i] = p;
+        }
+        if (!found)
+            profiles.append(saved);
+        data[u"profiles"_s] = profiles;
+        emit changed();
+        return {{u"ok"_s, true}, {u"id"_s, id}};
+    }
+
+    QJsonObject removeProfile(const QString &id) override
+    {
+        removed.append(id);
+        QJsonArray profiles;
+        for (const QJsonValue &p : data[u"profiles"_s].toArray()) {
+            if (p[u"id"_s].toString() != id)
+                profiles.append(p);
+        }
+        data[u"profiles"_s] = profiles;
+        emit changed();
+        return {{u"ok"_s, true}};
+    }
+
+    QJsonObject putSettings(const QJsonObject &s) override
+    {
+        settings.append(s);
+        if (!refusal.isEmpty())
+            return std::exchange(refusal, {});
+        data[u"settings"_s] = s;
+        emit changed();
+        return {{u"ok"_s, true}};
+    }
+
+    void check(int token, const QJsonObject &profile) override { checks.append({token, profile}); }
+    void readTools() override { ++toolReads; }
+};
 
 // The fixture is written by the Rust tests, from the code that feeds the app.
 class TestApp : public QObject
@@ -56,6 +152,53 @@ private:
             QCoreApplication::processEvents();
         }
         shot(widget->grab(), name);
+    }
+
+    // the next question asked gets `which` for an answer
+    void answer(QMessageBox::StandardButton which)
+    {
+        QTimer::singleShot(0, this, [which] {
+            for (QWidget *w : QApplication::topLevelWidgets()) {
+                if (auto *box = qobject_cast<QMessageBox *>(w); box && box->isVisible()) {
+                    if (QAbstractButton *b = box->button(which))
+                        b->click();
+                }
+            }
+        });
+    }
+
+    void answerDestructive()
+    {
+        QTimer::singleShot(0, this, [] {
+            for (QWidget *w : QApplication::topLevelWidgets()) {
+                if (auto *box = qobject_cast<QMessageBox *>(w); box && box->isVisible()) {
+                    for (QAbstractButton *b : box->buttons()) {
+                        if (box->buttonRole(b) == QMessageBox::DestructiveRole)
+                            b->click();
+                    }
+                }
+            }
+        });
+    }
+
+    static QMenu *menu(QMenuBar *bar, const QString &title)
+    {
+        for (QAction *a : bar->actions()) {
+            if (a->menu() && a->text() == title)
+                return a->menu();
+        }
+        return nullptr;
+    }
+
+    static QAction *menuItem(QMenuBar *bar, const QString &title, const QString &text)
+    {
+        if (QMenu *m = menu(bar, title)) {
+            for (QAction *a : m->actions()) {
+                if (a->text() == text)
+                    return a;
+            }
+        }
+        return nullptr;
     }
 
 private slots:
@@ -172,7 +315,9 @@ private slots:
 
     void mainWindowShowsEverything()
     {
-        MainWindow window;
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
         window.resize(1000, 700);
         window.setState(m_state);
         window.show();
@@ -208,13 +353,37 @@ private slots:
         window.showConnection(u"store"_s);
         shot(&window, u"window-store"_s);
 
+        // the problem, two leftovers and the connection's own warning
+        QCOMPARE(window.healthBadge(), u"4"_s);
+        QVERIFY(window.banner().isEmpty());
         window.showHealth();
         QVERIFY(window.showsHealth());
         QVERIFY(list->selectedKey().isEmpty());
-        // the problem, two leftovers and the connection's own warning
         QCOMPARE(window.health()->items().size(), 4);
         QVERIFY(window.health()->items().at(3).second.startsWith(u"Depot: "_s));
         shot(&window, u"window-health"_s);
+
+        // nothing to look at
+        AppState clean = m_state;
+        clean.problems.clear();
+        clean.leftovers.clear();
+        for (ConnectionRow &row : clean.profiles)
+            row.warnings.clear();
+        window.setState(clean);
+        QCOMPARE(window.healthBadge(), u"✓"_s);
+        QCOMPARE(window.healthSummary(), u"All clear"_s);
+
+        // what needs doing shows over every page but this one
+        AppState down = m_state;
+        down.service.kind = ServiceState::Kind::NotRunning;
+        window.setState(down);
+        QCOMPARE(window.healthBadge(), u"!"_s);
+        QVERIFY(window.banner().isEmpty());
+        window.showConnection(u"depot"_s);
+        QVERIFY(window.banner().contains(u"not running"_s));
+        shot(&window, u"window-banner"_s);
+        window.setState(m_state);
+        QVERIFY(window.banner().isEmpty());
 
         // nothing outdated stays on screen
         window.setFailed();
@@ -224,11 +393,11 @@ private slots:
 
     void mainWindowActs()
     {
-        MainWindow window;
+        FakeStore store;
+        MainWindow window(&store);
         window.setState(m_state);
         QSignalSpy connects(&window, &MainWindow::connectRequested);
         QSignalSpy disconnects(&window, &MainWindow::disconnectRequested);
-        QSignalSpy codes(&window, &MainWindow::codeRequested);
         const auto button = [&window](const QString &text) -> QPushButton * {
             for (auto *b : window.page()->findChildren<QPushButton *>()) {
                 if (b->text() == text && !b->isHidden())
@@ -253,11 +422,12 @@ private slots:
         button(u"Dismiss"_s)->click();
         QCOMPARE(disconnects.size(), 2);
 
+        // the code goes in the page: giving up is all the button does
         window.showConnection(u"yard"_s);
-        button(u"Enter Code"_s)->click();
-        QCOMPARE(codes.size(), 1);
-        QCOMPARE(codes[0][0].toString(), u"yard"_s);
-        QVERIFY(button(u"Disconnect"_s));
+        QVERIFY(!window.page()->codeEntry()->isHidden());
+        button(u"Disconnect"_s)->click();
+        QCOMPARE(disconnects.size(), 3);
+        QCOMPARE(disconnects[2][0].toString(), u"yard"_s);
 
         window.showConnection(u"lab"_s);
         button(u"Connect"_s)->click();
@@ -271,11 +441,61 @@ private slots:
         QCOMPARE(window.list()->item(5)->data(ConnectionList::BriefRole).toString(), u"Reading the credentials…"_s);
     }
 
+    void mainWindowSignIn()
+    {
+        FakeStore store;
+        MainWindow window(&store);
+        window.resize(1000, 700);
+        AppState state = m_state;
+        state.markPending({{u"head-office"_s, Pending{u"The sign-in needs you"_s, {}, true}}});
+        window.setState(state);
+        QSignalSpy cancelled(&window, &MainWindow::signInCancelled);
+        const auto button = [&window](const QString &text) -> QPushButton * {
+            for (auto *b : window.page()->findChildren<QPushButton *>()) {
+                if (b->text() == text && b->isVisible())
+                    return b;
+            }
+            return nullptr;
+        };
+
+        // the page of the sign-in, in place of the tabs, at its connection
+        window.showConnection(u"lab"_s);
+        auto *view = new QLabel(u"identity provider"_s);
+        window.showSignIn(u"head-office"_s, view);
+        QVERIFY(window.isVisible());
+        QCOMPARE(window.page()->row().id, u"head-office"_s);
+        QVERIFY(window.page()->showsSignIn());
+        QVERIFY(view->isVisible());
+        QVERIFY(!window.page()->findChild<Ui::Segmented *>()->isVisible());
+        QVERIFY(!button(u"Show Sign-In"_s));
+        shot(&window, u"window-sign-in"_s);
+
+        // another connection has its tabs; back, the page is still there
+        window.showConnection(u"lab"_s);
+        QVERIFY(!window.page()->showsSignIn());
+        QVERIFY(!view->isVisible());
+        QVERIFY(window.page()->findChild<Ui::Segmented *>()->isVisible());
+        window.showConnection(u"head-office"_s);
+        QVERIFY(view->isVisible());
+
+        button(u"Cancel Sign-In"_s)->click();
+        QCOMPARE(cancelled.size(), 1);
+        QCOMPARE(cancelled[0][0].toString(), u"head-office"_s);
+
+        // the sign-in is over: its page goes, the tabs come back
+        delete view;
+        QCoreApplication::processEvents();
+        QVERIFY(!window.page()->showsSignIn());
+        QVERIFY(window.page()->findChild<Ui::Segmented *>()->isVisible());
+        QVERIFY(button(u"Show Sign-In"_s));
+    }
+
     void mainWindowKeepsItsRows()
     {
         // read every second while something connects: rebuilt rows would be
         // new cells each time for the accessibility of macOS
-        MainWindow window;
+        FakeStore store;
+        MainWindow window(&store);
         window.setState(m_state);
         window.showConnection(u"depot"_s);
         ConnectionList *list = window.list();
@@ -299,6 +519,190 @@ private slots:
         QCOMPARE(list->count(), 9);
         QCOMPARE(list->selectedKey(), u"depot"_s);
         QCOMPARE(window.page()->row().id, u"depot"_s);
+    }
+
+    void mainWindowConfiguration()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
+        window.resize(1000, 700);
+        window.setState(m_state);
+        window.show();
+        // the tab shows the profile of the connection shown
+        window.showConnection(u"lab"_s, ConnectionPage::Configuration);
+        ProfileForm *form = window.configuration();
+        QCOMPARE(form->current(), u"lab"_s);
+        QVERIFY(form->field(u"ike"_s));
+        QVERIFY(form->removeButton()->isEnabled());
+        shot(&window, u"window-configuration"_s);
+
+        // a change not saved is asked about before something else is shown
+        form->field(u"name"_s)->edit()->end(false);
+        QTest::keyClicks(form->field(u"name"_s)->edit(), u" 2"_s);
+        QVERIFY(form->isDirty());
+        answer(QMessageBox::Cancel);
+        window.showConnection(u"branch"_s);
+        QCOMPARE(window.page()->row().id, u"lab"_s);
+        QCOMPARE(window.list()->selectedKey(), u"lab"_s);
+        answer(QMessageBox::Cancel);
+        window.showSettings();
+        QCOMPARE(window.view(), MainWindow::View::Connection);
+        answer(QMessageBox::Discard);
+        window.showConnection(u"branch"_s);
+        QCOMPARE(window.page()->row().id, u"branch"_s);
+        // the same tab, for the next one
+        QCOMPARE(window.page()->tab(), ConnectionPage::Configuration);
+        QCOMPARE(form->current(), u"branch"_s);
+        QVERIFY(store.puts.isEmpty());
+        // connected by TunnelDeck: it stays until it is disconnected
+        QVERIFY(form->removeButton()->isEnabled());
+        AppState up = m_state;
+        up.profiles[1].managed = true;
+        window.setState(up);
+        QVERIFY(!form->removeButton()->isEnabled());
+
+        // the next state does not undo what is being typed
+        QTest::keyClicks(form->field(u"item"_s)->edit(), u"x"_s);
+        window.setState(m_state);
+        QVERIFY(form->isDirty());
+        answer(QMessageBox::Save);
+        window.showConnection(u"lab"_s);
+        QCOMPARE(store.puts.size(), 1);
+        QCOMPARE(store.puts[0].second, u"branch"_s);
+        QCOMPARE(window.page()->row().id, u"lab"_s);
+
+        // a new connection takes the place of the rest
+        window.showNew();
+        QCOMPARE(window.view(), MainWindow::View::New);
+        QVERIFY(window.list()->selectedKey().isEmpty());
+        ProfileForm *add = window.newConnection();
+        QVERIFY(add->isDrafting());
+        QTest::keyClicks(add->field(u"name"_s)->edit(), u"Depot Two"_s);
+        QTest::keyClicks(add->field(u"vault"_s)->edit(), u"Work"_s);
+        QTest::keyClicks(add->field(u"item"_s)->edit(), u"VPN Depot Two"_s);
+        shot(&window, u"window-new"_s);
+        QVERIFY(add->save());
+        // shown as soon as the state has it
+        AppState more = m_state;
+        ConnectionRow row;
+        row.id = u"depot-two"_s;
+        row.name = u"Depot Two"_s;
+        row.stack = u"OpenVPN"_s;
+        row.kind = u"openvpn"_s;
+        more.profiles.append(row);
+        window.setState(more);
+        QCOMPARE(window.view(), MainWindow::View::Connection);
+        QCOMPARE(window.page()->row().id, u"depot-two"_s);
+        QCOMPARE(window.page()->tab(), ConnectionPage::Overview);
+
+        // given up, it goes back to what was shown
+        window.showNew();
+        QSignalSpy cancelled(add, &ProfileForm::cancelled);
+        add->discard();
+        QCOMPARE(cancelled.size(), 1);
+        QCOMPARE(window.view(), MainWindow::View::Connection);
+        QCOMPARE(window.page()->row().id, u"depot-two"_s);
+
+        // removing asks first: the store is told only after
+        window.showConnection(u"lab"_s, ConnectionPage::Configuration);
+        answerDestructive();
+        form->removeCurrent();
+        QCOMPARE(store.removed, QStringList{u"lab"_s});
+        QVERIFY(form->current().isEmpty());
+        QCOMPARE(window.page()->row().id, u"head-office"_s);
+        QCOMPARE(window.page()->tab(), ConnectionPage::Overview);
+    }
+
+    void mainWindowPages()
+    {
+        // its plurals
+        QVERIFY(Translations::install(QLocale(QLocale::English, QLocale::UnitedStates)));
+        const auto plain = qScopeGuard([] { Translations::uninstall(); });
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
+        window.resize(1000, 700);
+        window.setState(m_state);
+        window.show();
+        window.showSettings();
+        QCOMPARE(window.view(), MainWindow::View::Settings);
+        QVERIFY(window.list()->selectedKey().isEmpty());
+        QCOMPARE(window.settings()->hosts(), QStringList{u"192.0.2.53"_s});
+        shot(&window, u"window-settings"_s);
+
+        // the programs are looked for once, when the page is first shown
+        QCOMPARE(store.toolReads, 0);
+        window.showHealth();
+        QCOMPARE(store.toolReads, 1);
+        emit store.toolsRead(FakeStore::fixture(u"tools"_s));
+        QStringList texts;
+        for (const QLabel *l : window.health()->findChildren<QLabel *>())
+            texts.append(l->text());
+        // the lab is an IPsec connection, and strongSwan is not there
+        QVERIFY(texts.contains(u"Not found, and 1 connection needs it."_s));
+        QVERIFY(texts.contains(u"/opt/homebrew/sbin/openvpn"_s));
+        shot(&window, u"window-diagnostics"_s);
+        window.showSettings();
+        window.showHealth();
+        QCOMPARE(store.toolReads, 1);
+
+        // a file that cannot be read is said, and nothing can be changed
+        store.data = {{u"ok"_s, false}, {u"error"_s, u"profiles.json: expected value at line 1 column 1"_s}};
+        window.reloadSettings();
+        window.showSettings();
+        QVERIFY(window.banner().contains(u"expected value"_s));
+        QVERIFY(!window.settings()->isEnabled());
+    }
+
+    void mainWindowMenus()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
+        window.setState(m_state);
+        QMenuBar *bar = window.menuBar();
+        QStringList titles;
+        for (QAction *a : bar->actions())
+            titles.append(a->text());
+        QCOMPARE(titles, (QStringList{u"File"_s, u"Edit"_s, u"Connection"_s, u"Connections"_s, u"View"_s,
+                                      u"Window"_s, u"Help"_s}));
+
+        // one item per connection, marked when it is up: the Help menu finds them
+        QStringList names;
+        for (QAction *a : menu(bar, u"Connections"_s)->actions()) {
+            if (!a->isSeparator())
+                names.append(a->text());
+        }
+        QCOMPARE(names, (QStringList{u"Head Office"_s, u"Branch && Co"_s, u"Depot"_s, u"Lab"_s, u"Store"_s,
+                                     u"Yard"_s, u"Other FortiGate SSL"_s}));
+        QVERIFY(menuItem(bar, u"Connections"_s, u"Depot"_s)->isChecked());
+        QVERIFY(!menuItem(bar, u"Connections"_s, u"Lab"_s)->isChecked());
+        menuItem(bar, u"Connections"_s, u"Depot"_s)->trigger();
+        QCOMPARE(window.page()->row().id, u"depot"_s);
+        QVERIFY(menuItem(bar, u"Connections"_s, u"Depot"_s)->isChecked());
+
+        // what can be done with the one shown
+        QSignalSpy disconnects(&window, &MainWindow::disconnectRequested);
+        QAction *toggle = menu(bar, u"Connection"_s)->actions().first();
+        QCOMPARE(toggle->text(), u"Disconnect"_s);
+        toggle->trigger();
+        QCOMPARE(disconnects.size(), 1);
+        QVERIFY(!menuItem(bar, u"Connection"_s, u"Enter Code…"_s)->isEnabled());
+        QVERIFY(!menuItem(bar, u"Connection"_s, u"Remove…"_s)->isEnabled());
+        window.showConnection(u"yard"_s);
+        QVERIFY(menuItem(bar, u"Connection"_s, u"Enter Code…"_s)->isEnabled());
+
+        // the tabs, by key
+        QAction *routes = menuItem(bar, u"View"_s, u"Routes"_s);
+        QCOMPARE(routes->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_2));
+        routes->trigger();
+        QCOMPARE(window.page()->tab(), ConnectionPage::Routes);
+        window.showHealth();
+        QVERIFY(!routes->isEnabled());
+        QCOMPARE(menuItem(bar, u"File"_s, u"New Connection"_s)->shortcut(), QKeySequence(QKeySequence::New));
+        QCOMPARE(menuItem(bar, u"Edit"_s, u"Settings…"_s)->menuRole(), QAction::PreferencesRole);
+        QCOMPARE(menuItem(bar, u"File"_s, u"Quit TunnelDeck"_s)->menuRole(), QAction::QuitRole);
     }
 
     void quickPanel()
@@ -476,96 +880,101 @@ private slots:
         QCOMPARE(SamlLogin::stageText(SamlBrowser::Stage::Approve, u"42"_s), u"Approve the sign-in on your phone: 42"_s);
     }
 
-    void codeDialog()
+    void codeEntry()
     {
-        QCOMPARE(CodeDialog::clean(u" 123 456\n"_s), u"123456"_s);
-        QCOMPARE(CodeDialog::clean(u"12-34"_s), u"1234"_s);
-        QVERIFY(CodeDialog::acceptable(u"AB12cd"_s));
+        QCOMPARE(CodeEntry::clean(u" 123 456\n"_s), u"123456"_s);
+        QCOMPARE(CodeEntry::clean(u"12-34"_s), u"1234"_s);
+        QVERIFY(CodeEntry::acceptable(u"AB12cd"_s));
         for (const QString &bad : {u"123"_s, u"12345678901234567"_s, u"ação1"_s, u"12 34"_s})
-            QVERIFY2(!CodeDialog::acceptable(bad), qPrintable(bad));
+            QVERIFY2(!CodeEntry::acceptable(bad), qPrintable(bad));
 
         const qint64 now = QDateTime::currentSecsSinceEpoch();
         AppState state = m_state;
         state.profiles[5].codeUntil = now + 120;
-        CodePrompts prompts;
-        QSignalSpy answered(&prompts, &CodePrompts::answered);
-        QSignalSpy cancelled(&prompts, &CodePrompts::cancelled);
-        prompts.setState(state);
-        QPointer<CodeDialog> d = prompts.dialog(u"yard"_s);
-        QVERIFY(d && d->isVisible());
-        QVERIFY(!prompts.dialog(u"store"_s));
-        auto *code = d->findChild<QLineEdit *>();
-        QPushButton *send = nullptr;
-        QPushButton *paste = nullptr;
-        for (auto *b : d->findChildren<QPushButton *>()) {
-            if (b->text() == u"Send"_s)
-                send = b;
-            else if (b->text() == u"Paste"_s)
-                paste = b;
-        }
-        QVERIFY(code && send && paste);
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
+        window.resize(1000, 700);
+        QSignalSpy answered(&window, &MainWindow::codeAnswered);
+        QSignalSpy disconnects(&window, &MainWindow::disconnectRequested);
+        // a code asked for brings the window, at its connection
+        window.setState(state);
+        QVERIFY(window.isVisible());
+        QCOMPARE(window.view(), MainWindow::View::Connection);
+        QCOMPARE(window.page()->row().id, u"yard"_s);
+        CodeEntry *entry = window.page()->codeEntry();
+        QVERIFY(entry->isVisible());
         bool counting = false;
-        for (auto *l : d->findChildren<QLabel *>())
-            counting |= l->text().endsWith(u"second(s) left"_s);
+        for (auto *l : window.page()->findChildren<QLabel *>())
+            counting |= l->isVisible() && l->text().contains(u"second(s) left"_s);
         QVERIFY(counting);
-        shot(d.data(), u"code"_s);
+        shot(&window, u"window-code"_s);
 
         // only letters and digits get in
-        QTest::keyClicks(code, u"12 3"_s);
-        QCOMPARE(code->text(), u"123"_s);
-        QVERIFY(!send->isEnabled());
-        QTest::keyClicks(code, u"4"_s);
-        QVERIFY(send->isEnabled());
-        send->click();
+        QTest::keyClicks(entry->field(), u"12 3"_s);
+        QCOMPARE(entry->field()->text(), u"123"_s);
+        QVERIFY(!entry->sendButton()->isEnabled());
+        // the second's tick keeps what is being typed
+        window.setState(state);
+        QCOMPARE(entry->field()->text(), u"123"_s);
+        QTest::keyClicks(entry->field(), u"4"_s);
+        QVERIFY(entry->sendButton()->isEnabled());
+        entry->sendButton()->click();
         QCOMPARE(answered.size(), 1);
+        QCOMPARE(answered[0][0].toString(), u"yard"_s);
         QCOMPARE(answered[0][1].toString(), u"1234"_s);
-        QVERIFY(!send->isEnabled());
-        // once sent, closing gives nothing up
-        d->reject();
-        QCOMPARE(cancelled.size(), 0);
+        QVERIFY(!entry->sendButton()->isEnabled());
+        QVERIFY(!entry->field()->isEnabled());
+        window.setState(state);
+        QVERIFY(entry->sent());
+        bool sent = false;
+        for (auto *l : window.page()->findChildren<QLabel *>())
+            sent |= l->isVisible() && l->text().startsWith(u"Code sent"_s);
+        QVERIFY(sent);
+        QCOMPARE(disconnects.size(), 0);
 
-        // the gateway asks again: a new window
+        // the gateway asks again: back to it, with an empty field
+        window.showConnection(u"lab"_s);
         state.profiles[5].codeUntil = now + 200;
-        prompts.setState(state);
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        QVERIFY(!d);
-        d = prompts.dialog(u"yard"_s);
-        QVERIFY(d && d->until() == now + 200);
-        // the same request keeps its window
-        prompts.setState(state);
-        QCOMPARE(prompts.dialog(u"yard"_s), d.data());
+        window.setState(state);
+        QCOMPARE(window.page()->row().id, u"yard"_s);
+        QVERIFY(!entry->sent());
+        QVERIFY(entry->field()->text().isEmpty());
+        QVERIFY(entry->field()->isEnabled());
 
         // a pasted code is sent at once, without its spaces
         QGuiApplication::clipboard()->setText(u" 654 321 "_s);
-        for (auto *b : d->findChildren<QPushButton *>()) {
-            if (b->text() == u"Paste"_s)
-                b->click();
-        }
+        entry->pasteButton()->click();
         QCOMPARE(answered.size(), 2);
         QCOMPARE(answered[1][1].toString(), u"654321"_s);
 
-        // closing an unanswered one gives the connection up
+        // over the configuration too
+        window.showConnection(u"yard"_s, ConnectionPage::Configuration);
         state.profiles[5].codeUntil = now + 300;
-        prompts.setState(state);
-        prompts.dialog(u"yard"_s)->reject();
-        QCOMPARE(cancelled.size(), 1);
-        QCOMPARE(cancelled[0][0].toString(), u"yard"_s);
+        window.setState(state);
+        QVERIFY(entry->isVisible());
+        QVERIFY(entry->field()->isEnabled());
 
-        // past the code, the window goes, without giving anything up
+        // an edit in course keeps its place: only the window comes
+        window.showConnection(u"lab"_s, ConnectionPage::Configuration);
+        ProfileForm *form = window.configuration();
+        QTest::keyClicks(form->field(u"name"_s)->edit(), u" 2"_s);
+        QVERIFY(form->isDirty());
         state.profiles[5].codeUntil = now + 400;
-        prompts.setState(state);
-        d = prompts.dialog(u"yard"_s);
-        prompts.setState(AppState{});
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        QVERIFY(!d);
-        QCOMPARE(cancelled.size(), 1);
+        window.setState(state);
+        QCOMPARE(window.page()->row().id, u"lab"_s);
+        QVERIFY(form->isDirty());
+        // asked for, it comes once the edit is settled
+        answer(QMessageBox::Discard);
+        menuItem(window.menuBar(), u"Connections"_s, u"Yard"_s)->trigger();
+        QCOMPARE(window.page()->row().id, u"yard"_s);
+        QVERIFY(entry->field()->isEnabled());
 
         // too late
         state.profiles[5].codeUntil = now - 1;
-        prompts.setState(state);
-        d = prompts.dialog(u"yard"_s);
-        QVERIFY(d);
-        QVERIFY(!d->findChild<QLineEdit *>()->isEnabled());
+        window.setState(state);
+        QVERIFY(!entry->field()->isEnabled());
+        QVERIFY(!entry->sendButton()->isEnabled());
     }
 
     void icons()
@@ -681,6 +1090,411 @@ private slots:
         QCOMPARE(clicked[0][0].toString(), u"depot"_s);
     }
 
+    void noticesCanBeTurnedOff()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        QFile::remove(dir + u"/preferences.ini"_s);
+        QDir().mkpath(dir);
+
+        Notices notices;
+        notices.update(m_state);
+        AppState s = m_state;
+        s.profiles[2].session = u"reconnecting"_s;
+        QCOMPARE(notices.update(s).posted[0].kind, Notice::Kind::Trouble);
+        s.profiles[2].session = u"connected"_s;
+        QCOMPARE(notices.update(s).posted[0].kind, Notice::Kind::Back);
+        s.profiles[3].managed = true;
+        s.profiles[3].session = u"needs_code"_s;
+        auto changes = notices.update(s);
+        QCOMPARE(changes.posted[0].kind, Notice::Kind::Input);
+
+        QVERIFY(Preferences::notifies(Notice::Kind::Input));
+        Preferences::setNotifies(Notice::Kind::Input, false);
+        QVERIFY(!Preferences::notifies(Notice::Kind::Input));
+        QVERIFY(Preferences::notifies(Notice::Kind::Back));
+        changes.withdrawn = {u"code-yard"_s};
+        Preferences::filter(changes);
+        QVERIFY(changes.posted.isEmpty());
+        // what is over still goes away
+        QCOMPARE(changes.withdrawn, QStringList{u"code-yard"_s});
+        Preferences::setNotifies(Notice::Kind::Input, true);
+    }
+
+    void trayClicks()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        QDir().mkpath(dir);
+        QFile::remove(dir + u"/preferences.ini"_s);
+        const auto reset = qScopeGuard([dir] { QFile::remove(dir + u"/preferences.ini"_s); });
+
+        TrayController tray;
+        tray.setState(m_state);
+        QSignalSpy window(&tray, &TrayController::panelRequested);
+        // the window on a click, the quick panel on a right click
+        tray.click(false);
+        QCOMPARE(window.size(), 1);
+        QVERIFY(!tray.panel().isVisible());
+        tray.click(true);
+        QVERIFY(tray.panel().isVisible());
+        QCOMPARE(window.size(), 1);
+        tray.click(true);
+        QVERIFY(!tray.panel().isVisible());
+
+        // the other way round
+        Preferences::setOnClick(false, Preferences::Click::Panel);
+        Preferences::setOnClick(true, Preferences::Click::Window);
+        QTest::qWait(350);
+        tray.click(false);
+        QVERIFY(tray.panel().isVisible());
+        tray.click(true);
+        QVERIFY(!tray.panel().isVisible());
+        QCOMPARE(window.size(), 2);
+
+        // chosen in the settings
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        SettingsPage settings(&store);
+        settings.setData(store.data);
+        QCOMPARE(settings.clickChoice(false)->current(), 1);
+#ifdef Q_OS_MACOS
+        QCOMPARE(settings.clickChoice(true)->current(), 0);
+        settings.clickChoice(true)->setCurrent(1);
+        QCOMPARE(Preferences::onClick(true), Preferences::Click::Panel);
+#else
+        QVERIFY(!settings.clickChoice(true));
+#endif
+        settings.clickChoice(false)->setCurrent(0);
+        QCOMPARE(Preferences::onClick(false), Preferences::Click::Window);
+    }
+
+    void reopenWhenReplaced()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(u"TunnelDeck"_s);
+        const auto write = [&file] {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("app");
+        };
+        write();
+        Reopen::remember(file);
+        QVERIFY(!Reopen::needed());
+        // an update puts a new copy in its place
+        QFile::remove(file);
+        QVERIFY(Reopen::needed());
+        write();
+        QVERIFY(Reopen::needed());
+        Reopen::remember();
+        QVERIFY(!Reopen::needed());
+
+        const auto shown = [](QWidget *in, const QString &text) {
+            for (const Ui::Button *b : in->findChildren<Ui::Button *>()) {
+                if (b->text() == text && b->isVisibleTo(in))
+                    return true;
+            }
+            return false;
+        };
+        AppState s = m_state;
+        s.service.kind = ServiceState::Kind::Replaced;
+        QuickPanel panel;
+        panel.setState(s);
+        panel.show();
+        QVERIFY(shown(&panel, u"Open Again"_s));
+        QVERIFY(!shown(&panel, u"Update…"_s));
+        shot(&panel, u"replaced-panel"_s);
+        FakeStore store;
+        MainWindow main(&store);
+        main.resize(1000, 700);
+        main.setState(s);
+        main.show();
+        QVERIFY(shown(&main, u"Open Again"_s));
+        QVERIFY(!shown(&main, u"Update…"_s));
+        QVERIFY(main.banner().contains(u"open it again"_s));
+    }
+
+    void profileFormEdits()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        QVERIFY(store.data[u"ok"_s].toBool());
+        ProfileForm form(&store);
+        form.resize(720, 680);
+        form.setData(store.data);
+        form.show();
+        QVERIFY(form.current().isEmpty());
+        QVERIFY(!form.saveButton()->isEnabled());
+        QVERIFY(form.showProfile(u"head-office"_s));
+        QCOMPARE(form.field(u"server"_s)->text(), u"vpn.example.com"_s);
+        QCOMPARE(form.field(u"alias:routes"_s)->text(), u"subnet"_s);
+        QVERIFY(!form.field(u"ike"_s));
+        QVERIFY(!form.isDirty());
+        QVERIFY(!form.saveButton()->isEnabled());
+        shot(&form, u"form-cisco"_s);
+
+        QVERIFY(form.showProfile(u"acme"_s));
+        QCOMPARE(form.field(u"account"_s)->text(), u"acme"_s);
+        QCOMPARE(form.field(u"alias:port"_s)->text(), u"porta"_s);
+        form.field(u"name"_s)->edit()->end(false);
+        QTest::keyClicks(form.field(u"name"_s)->edit(), u" Corp"_s);
+        QVERIFY(form.isDirty());
+        QVERIFY(form.saveButton()->isEnabled());
+        QLineEdit *port = form.field(u"alias:port"_s)->edit();
+        port->selectAll();
+        QTest::keyClick(port, Qt::Key_Backspace);
+        form.primarySwitch()->click();
+        QSignalSpy saved(&form, &ProfileForm::saved);
+        QVERIFY(form.save());
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(store.puts.size(), 1);
+        const auto [sent, replacing] = store.puts[0];
+        QCOMPARE(replacing, u"acme"_s);
+        QCOMPARE(sent[u"name"_s].toString(), u"Acme Corp"_s);
+        QVERIFY(sent[u"primary"_s].toBool());
+        QVERIFY(!sent.contains(u"aliases"_s));
+        QCOMPARE(sent[u"stack"_s].toString(), u"forti"_s);
+        const QJsonObject cred = sent[u"credential"_s].toObject();
+        QCOMPARE(cred[u"account"_s].toString(), u"acme"_s);
+        QCOMPARE(cred[u"item"_s].toString(), u"VPN Acme"_s);
+        QCOMPARE(form.status(), u"Saved."_s);
+        QCOMPARE(form.current(), u"acme"_s);
+        QCOMPARE(form.field(u"name"_s)->text(), u"Acme Corp"_s);
+        QVERIFY(!form.isDirty());
+
+        // what the form does not show stays, as the profile had it
+        QVERIFY(form.showProfile(u"head-office"_s));
+        form.field(u"usergroup"_s)->edit()->end(false);
+        QTest::keyClicks(form.field(u"usergroup"_s)->edit(), u"2"_s);
+        QVERIFY(form.save());
+        QCOMPARE(store.puts.last().first[u"saml_engine"_s].toString(), u"native"_s);
+        QCOMPARE(store.puts.last().first[u"usergroup"_s].toString(), u"STAFF2"_s);
+
+        // a profile gone from the file is no longer shown
+        QVERIFY(!form.showProfile(u"gone"_s));
+        QVERIFY(form.current().isEmpty());
+        QVERIFY(!form.field(u"name"_s));
+    }
+
+    void profileFormRefusesAField()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        ProfileForm form(&store);
+        form.resize(720, 680);
+        form.setData(store.data);
+        form.show();
+        QVERIFY(form.showProfile(u"head-office"_s));
+        form.field(u"server"_s)->edit()->end(false);
+        QTest::keyClicks(form.field(u"server"_s)->edit(), u"/x"_s);
+        store.refusal = {{u"ok"_s, false}, {u"field"_s, u"server"_s}, {u"error"_s, u"invalid host: \"vpn.example.com/x\""_s}};
+        QVERIFY(!form.save());
+        QVERIFY(form.field(u"server"_s)->hasProblem());
+        QCOMPARE(form.status(), u"Not saved: see the field in red."_s);
+        QVERIFY(form.isDirty());
+        shot(&form, u"form-refused"_s);
+        // typing again puts it right
+        QTest::keyClick(form.field(u"server"_s)->edit(), Qt::Key_Backspace);
+        QVERIFY(!form.field(u"server"_s)->hasProblem());
+
+        // a refusal without a field of its own is said below
+        store.refusal = {{u"ok"_s, false}, {u"error"_s, u"something new"_s}};
+        QVERIFY(!form.save());
+        QCOMPARE(form.status(), u"Not saved: something new"_s);
+
+        // the browser's own name is an empty one
+        Ui::Switch *own = nullptr;
+        for (Ui::Switch *sw : form.findChildren<Ui::Switch *>()) {
+            if (sw->accessibleName() == u"Use the browser's own")
+                own = sw;
+        }
+        QVERIFY(own);
+        own->click();
+        QVERIFY(!form.field(u"web_user_agent"_s)->isEnabled());
+        QCOMPARE(form.draft()[u"web_user_agent"_s], QJsonValue(u""_s));
+        own->click();
+        QVERIFY(!form.draft().contains(u"web_user_agent"_s));
+
+        form.discard();
+        QVERIFY(!form.isDirty());
+        QCOMPARE(form.field(u"server"_s)->text(), u"vpn.example.com"_s);
+        QCOMPARE(store.puts.size(), 2);
+    }
+
+    void profileFormAdds()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        ProfileForm form(&store);
+        form.resize(720, 680);
+        form.setData(store.data);
+        form.show();
+        form.startNew(u"ipsec"_s);
+        QVERIFY(form.isDrafting());
+        QVERIFY(form.current().isEmpty());
+        QVERIFY(form.field(u"ike"_s));
+        QVERIFY(!form.field(u"server"_s));
+        QVERIFY(form.removeButton()->isHidden());
+        QCOMPARE(form.saveButton()->text(), u"Add"_s);
+        QTest::keyClicks(form.field(u"name"_s)->edit(), u"New Lab"_s);
+        QTest::keyClicks(form.field(u"vault"_s)->edit(), u"Work"_s);
+        QTest::keyClicks(form.field(u"item"_s)->edit(), u"VPN New Lab"_s);
+        // another kind keeps what was typed
+        form.stackChoice()->setCurrent(3);
+        QTRY_VERIFY(form.field(u"server"_s));
+        QCOMPARE(form.field(u"name"_s)->text(), u"New Lab"_s);
+        QCOMPARE(form.field(u"item"_s)->text(), u"VPN New Lab"_s);
+        shot(&form, u"form-new"_s);
+        form.stackChoice()->setCurrent(2);
+        QTRY_VERIFY(form.field(u"ike"_s));
+        QTest::keyClicks(form.field(u"ike"_s)->edit(), u"aes256-sha256-modp2048"_s);
+        QTest::keyClicks(form.field(u"esp"_s)->edit(), u"aes256-sha256"_s);
+        QTest::keyClicks(form.field(u"alias:psk"_s)->edit(), u"shared"_s);
+        QVERIFY(form.save());
+        const auto [sent, replacing] = store.puts.last();
+        QVERIFY(replacing.isEmpty());
+        QCOMPARE(sent[u"id"_s].toString(), u""_s);
+        QCOMPARE(sent[u"stack"_s].toString(), u"ipsec"_s);
+        QCOMPARE(sent[u"ike"_s].toString(), u"aes256-sha256-modp2048"_s);
+        QCOMPARE(sent[u"aliases"_s].toObject()[u"psk"_s].toString(), u"shared"_s);
+        QVERIFY(!sent.contains(u"server"_s));
+        QVERIFY(!form.isDrafting());
+        QCOMPARE(form.current(), u"new-lab"_s);
+
+        // a draft given up leaves nothing shown, for the window to go back
+        QSignalSpy cancelled(&form, &ProfileForm::cancelled);
+        form.startNew();
+        form.discard();
+        QCOMPARE(cancelled.size(), 1);
+        QVERIFY(!form.isDrafting());
+        QVERIFY(form.current().isEmpty());
+
+        // a connection up is not removed
+        QVERIFY(form.showProfile(u"new-lab"_s));
+        form.setBusy({u"new-lab"_s});
+        QVERIFY(!form.removeButton()->isEnabled());
+        form.setBusy({});
+        // removing asks first: the store is told only after
+        QSignalSpy removed(&form, &ProfileForm::removed);
+        answer(QMessageBox::Cancel);
+        form.removeCurrent();
+        QVERIFY(store.removed.isEmpty());
+        answerDestructive();
+        form.removeCurrent();
+        QCOMPARE(store.removed, QStringList{u"new-lab"_s});
+        QCOMPARE(removed.size(), 1);
+        QVERIFY(form.current().isEmpty());
+    }
+
+    void profileFormReadsTheItem()
+    {
+        // its plurals
+        QVERIFY(Translations::install(QLocale(QLocale::English, QLocale::UnitedStates)));
+        const auto plain = qScopeGuard([] { Translations::uninstall(); });
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        ProfileForm form(&store);
+        form.resize(720, 680);
+        form.setData(store.data);
+        form.show();
+        ProfileForm *editor = &form;
+        QVERIFY(editor->showProfile(u"acme"_s));
+        QVERIFY(editor->mark(u"host"_s).isEmpty());
+        editor->checkButton()->click();
+        QCOMPARE(store.checks.size(), 1);
+        QVERIFY(!editor->checkButton()->isEnabled());
+        QCOMPARE(store.checks[0].second[u"credential"_s].toObject()[u"item"_s].toString(), u"VPN Acme"_s);
+        QJsonObject result = FakeStore::fixture(u"check"_s);
+        emit store.checked(store.checks[0].first, result);
+        QVERIFY(editor->checkButton()->isEnabled());
+        QCOMPARE(editor->mark(u"host"_s), u"found"_s);
+        QCOMPARE(editor->mark(u"port"_s), u"found"_s);
+        QCOMPARE(editor->mark(u"password"_s), u"missing"_s);
+        QCOMPARE(editor->mark(u"realm"_s), u"optional"_s);
+        QCOMPARE(editor->checkText(), u"VPN Acme was read, but it would not connect: the item has no \"password\" field"_s);
+
+        // an answer that comes late, for another look, is not shown
+        result[u"problem"_s] = QJsonValue::Null;
+        editor->check();
+        editor->check();
+        emit store.checked(store.checks[1].first, result);
+        QVERIFY(editor->checkText().startsWith(u"Reading the item"_s));
+        emit store.checked(store.checks[2].first, result);
+        QCOMPARE(editor->checkText(), u"VPN Acme was read: 2 networks and 1 domain."_s);
+        shot(&form, u"form-checked"_s);
+        if (auto *scroll = editor->findChild<QScrollArea *>()) {
+            scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+            shot(&form, u"form-fields"_s);
+            scroll->verticalScrollBar()->setValue(0);
+        }
+
+        // nor one for a profile no longer shown
+        editor->check();
+        QVERIFY(editor->showProfile(u"lab"_s));
+        emit store.checked(store.checks.last().first, result);
+        QVERIFY(editor->mark(u"host"_s).isEmpty());
+    }
+
+    void settingsPage()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        SettingsPage window(&store);
+        window.resize(720, 900);
+        window.setData(store.data);
+        window.show();
+        QCOMPARE(window.hosts(), QStringList{u"192.0.2.53"_s});
+        QTest::keyClicks(window.hostField()->edit(), u"192.0.2.300"_s);
+        window.addHostButton()->click();
+        QVERIFY(window.hostField()->hasProblem());
+        QVERIFY(store.settings.isEmpty());
+        window.hostField()->edit()->clear();
+        QTest::keyClicks(window.hostField()->edit(), u"198.51.100.7"_s);
+        QTest::keyClick(window.hostField()->edit(), Qt::Key_Return);
+        QCOMPARE(store.settings.size(), 1);
+        QCOMPARE(window.hosts(), (QStringList{u"192.0.2.53"_s, u"198.51.100.7"_s}));
+        QVERIFY(window.hostField()->text().isEmpty());
+
+        Ui::IconButton *drop = nullptr;
+        for (Ui::IconButton *b : window.findChildren<Ui::IconButton *>()) {
+            if (b->accessibleName() == u"Remove 192.0.2.53")
+                drop = b;
+        }
+        QVERIFY(drop);
+        drop->click();
+        QTRY_COMPARE(store.settings.size(), 2);
+        QCOMPARE(window.hosts(), QStringList{u"198.51.100.7"_s});
+        // the rest of the settings goes along untouched
+        QCOMPARE(store.settings.last()[u"always_local_hosts"_s].toArray().size(), 1);
+
+        QCOMPARE(window.opText(), u"Found at /opt/homebrew/bin/op."_s);
+        QTest::keyClicks(window.opField()->edit(), u"op"_s);
+        store.refusal = {{u"ok"_s, false}, {u"field"_s, u"op_path"_s}, {u"error"_s, u"invalid op_path: not an absolute path"_s}};
+        QTest::keyClick(window.opField()->edit(), Qt::Key_Return);
+        QVERIFY(window.opField()->hasProblem());
+        window.opField()->edit()->clear();
+        QTest::keyClicks(window.opField()->edit(), u"/bin/sh"_s);
+        QTest::keyClick(window.opField()->edit(), Qt::Key_Return);
+        QCOMPARE(store.settings.last()[u"op_path"_s].toString(), u"/bin/sh"_s);
+        QCOMPARE(window.opText(), u"Using /bin/sh."_s);
+        window.opField()->edit()->clear();
+        QTest::keyClick(window.opField()->edit(), Qt::Key_Return);
+        QVERIFY(!store.settings.last().contains(u"op_path"_s));
+
+        const QString file = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + u"/preferences.ini"_s;
+        QFile::remove(file);
+        window.setData(store.data);
+        QVERIFY(window.notifySwitch(1)->isChecked());
+        window.notifySwitch(1)->click();
+        QVERIFY(!Preferences::notifies(Notice::Kind::Trouble));
+        QVERIFY(Preferences::notifies(Notice::Kind::Input));
+        shot(&window, u"settings-general"_s);
+        window.notifySwitch(1)->click();
+        QVERIFY(Preferences::notifies(Notice::Kind::Trouble));
+    }
+
     void darkLooks()
     {
         // what the eye checks: TD_SHOTS
@@ -695,7 +1509,9 @@ private slots:
         dark.setColor(QPalette::ButtonText, QColor(0xf5f5f7));
         QApplication::setPalette(dark);
 
-        MainWindow window;
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
         window.resize(1000, 700);
         window.setState(m_state);
         window.show();
@@ -715,10 +1531,14 @@ private slots:
 
         AppState state = m_state;
         state.profiles[5].codeUntil = QDateTime::currentSecsSinceEpoch() + 45;
-        CodePrompts prompts;
-        prompts.setState(state);
-        QVERIFY(prompts.dialog(u"yard"_s));
-        shot(prompts.dialog(u"yard"_s), u"dark-code"_s);
+        window.setState(state);
+        QCOMPARE(window.page()->row().id, u"yard"_s);
+        shot(&window, u"dark-window-code"_s);
+
+        window.showConnection(u"lab"_s, ConnectionPage::Configuration);
+        shot(&window, u"dark-window-configuration"_s);
+        window.showSettings();
+        shot(&window, u"dark-window-settings"_s);
     }
 
     void speaksPortuguese()
@@ -748,12 +1568,19 @@ private slots:
         // Qt's own words too
         QCOMPARE(QCoreApplication::translate("QPlatformTheme", "Cancel"), u"Cancelar"_s);
 
-        MainWindow window;
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
         window.resize(1000, 700);
         window.setState(*state);
         window.show();
         window.showConnection(u"depot"_s);
         QCOMPARE(window.list()->item(0)->text(), u"Principal"_s);
+        QStringList menus;
+        for (QAction *a : window.menuBar()->actions())
+            menus.append(a->text());
+        QCOMPARE(menus, (QStringList{u"Arquivo"_s, u"Editar"_s, u"Conexão"_s, u"Conexões"_s, u"Visualizar"_s,
+                                     u"Janela"_s, u"Ajuda"_s}));
         shot(&window, u"pt-window-depot"_s);
         window.showConnection(u"store"_s);
         shot(&window, u"pt-window-store"_s);
@@ -762,10 +1589,31 @@ private slots:
         panel.show();
         shot(&panel, u"pt-quick-panel"_s);
 
+        window.showConnection(u"lab"_s, ConnectionPage::Configuration);
+        ProfileForm *form = window.configuration();
+        QCOMPARE(form->saveButton()->text(), u"Salvar"_s);
+        form->check();
+        QJsonObject read = FakeStore::fixture(u"check"_s);
+        emit store.checked(store.checks.last().first, read);
+        QCOMPARE(form->checkText(), u"VPN Acme foi lido, mas não conectaria: o item não tem o campo \"password\""_s);
+        read[u"problem"_s] = QJsonValue::Null;
+        form->check();
+        emit store.checked(store.checks.last().first, read);
+        QCOMPARE(form->checkText(), u"VPN Acme foi lido: 2 redes e 1 domínio."_s);
+        shot(&window, u"pt-window-configuration"_s);
+        window.showSettings();
+        shot(&window, u"pt-window-settings"_s);
+        window.showHealth();
+        emit store.toolsRead(FakeStore::fixture(u"tools"_s));
+        shot(&window, u"pt-window-diagnostics"_s);
+
         // English has its plurals
         QVERIFY(Translations::install(QLocale(QLocale::English, QLocale::UnitedStates)));
         QCOMPARE(Describe::status(m_state.profiles[2]), u"Connected on utun9 with 2 routes"_s);
-        QCOMPARE(QCoreApplication::translate("CodeDialog", "%n second(s) left", nullptr, 1), u"1 second left"_s);
+        QCOMPARE(QCoreApplication::translate(
+                     "ConnectionPage",
+                     "Type the code sent to you, or shown by your authenticator app: %n second(s) left.", nullptr, 1),
+                 u"Type the code sent to you, or shown by your authenticator app: 1 second left."_s);
     }
 };
 

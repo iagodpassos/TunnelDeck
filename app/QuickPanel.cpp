@@ -340,6 +340,12 @@ QuickPanel::QuickPanel(QWidget *parent)
         hide();
         emit openRequested({});
     });
+    auto *settings = new Ui::Button(tr("Settings"), Ui::Button::Kind::Link);
+    settings->setGlyph(Icons::Name::Gear);
+    connect(settings, &QPushButton::clicked, this, [this] {
+        hide();
+        emit settingsRequested();
+    });
     auto *quit = new Ui::Button(tr("Quit"), Ui::Button::Kind::Link);
     quit->setGlyph(Icons::Name::Power);
     quit->setToolTip(tr("The tunnels stay up"));
@@ -350,6 +356,7 @@ QuickPanel::QuickPanel(QWidget *parent)
     auto *foot = new QHBoxLayout(m_footer);
     foot->setContentsMargins(8, 8, 8, 8);
     foot->addWidget(openWindow);
+    foot->addWidget(settings);
     foot->addStretch(1);
     foot->addWidget(quit);
 
@@ -430,13 +437,14 @@ void QuickPanel::render()
     // the service
     const ServiceState &s = state.service;
     const bool missing = s.kind == ServiceState::Kind::NotRunning;
+    const bool replaced = s.kind == ServiceState::Kind::Replaced;
     const bool outdated = s.kind == ServiceState::Kind::Outdated || s.kind == ServiceState::Kind::Unauthorized;
     m_service->setVisible(s.kind != ServiceState::Kind::Running);
-    m_service->setToneFill(outdated ? Tone::Warning : Tone::Failed);
+    m_service->setToneFill(outdated || replaced ? Tone::Warning : Tone::Failed);
     m_serviceText->setTextIfChanged(Describe::service(s));
-    m_serviceButton->setText(missing ? tr("Install…") : tr("Update…"));
-    m_serviceButton->setTone(outdated ? Tone::Warning : Tone::Failed);
-    m_serviceButton->setVisible((missing || outdated) && ServiceInstaller::isAvailable());
+    m_serviceButton->setText(replaced ? tr("Open Again") : missing ? tr("Install…") : tr("Update…"));
+    m_serviceButton->setTone(outdated || replaced ? Tone::Warning : Tone::Failed);
+    m_serviceButton->setVisible(replaced || ((missing || outdated) && ServiceInstaller::isAvailable()));
 
     // the primary on top; then what waits for the user, then the rest
     const ConnectionRow *primary = nullptr;

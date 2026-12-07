@@ -11,4 +11,5 @@ pub mod paths;
 pub mod run;
 pub mod saml;
 pub mod service;
+pub mod settings;
 pub mod store;

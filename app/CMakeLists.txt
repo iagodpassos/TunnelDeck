@@ -2,7 +2,7 @@
 qt_add_library(app_core STATIC
   Activity.cpp Activity.h
   AppState.cpp AppState.h
-  CodeDialog.cpp CodeDialog.h
+  CodeEntry.cpp CodeEntry.h
   Backend.cpp Backend.h
   ConnectionList.cpp ConnectionList.h
   ConnectionPage.cpp ConnectionPage.h
@@ -13,11 +13,16 @@ qt_add_library(app_core STATIC
   Notices.cpp Notices.h
   Notifier.h
   Platform.h
+  Preferences.cpp Preferences.h
+  ProfileForm.cpp ProfileForm.h
   QuickPanel.cpp QuickPanel.h
+  Reopen.cpp Reopen.h
   SamlBrowser.cpp SamlBrowser.h
   SamlLogin.cpp SamlLogin.h
   ServiceInstaller.cpp ServiceInstaller.h
   ServiceText.cpp ServiceText.h
+  SettingsStore.cpp SettingsStore.h
+  SettingsPage.cpp SettingsPage.h
   TrayController.cpp TrayController.h
   Translations.cpp Translations.h
   TrayIcon.cpp TrayIcon.h

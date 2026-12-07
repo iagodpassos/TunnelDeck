@@ -9,29 +9,13 @@
         </message>
     </context>
     <context>
-        <name>CodeDialog</name>
-        <message>
-            <source>One-Time Code</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>%1 asks for a one-time code</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Type the code sent to you, or shown by your authenticator app.</source>
-            <translation type="unfinished" />
-        </message>
+        <name>CodeEntry</name>
         <message>
             <source>Code</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Spaces and dashes are left out; Paste sends it right away.</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Cancel Connection</source>
+            <source>One-time code</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -43,23 +27,7 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>%1s</source>
-            <comment>seconds left</comment>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>The time to give the code ran out.</source>
-            <translation type="unfinished" />
-        </message>
-        <message numerus="yes">
-            <source>%n second(s) left</source>
-            <translation>
-                <numerusform>%n second left</numerusform>
-                <numerusform>%n seconds left</numerusform>
-            </translation>
-        </message>
-        <message>
-            <source>Sending…</source>
+            <source>Spaces and dashes are left out; Paste sends it right away.</source>
             <translation type="unfinished" />
         </message>
     </context>
@@ -150,6 +118,18 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Configuration</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Sign-In Page</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Cancel Sign-In</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>%1 · %2</source>
             <comment>type · interface</comment>
             <translation type="unfinished" />
@@ -171,10 +151,6 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Enter Code</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
             <source>Show Sign-In</source>
             <translation type="unfinished" />
         </message>
@@ -191,7 +167,15 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Finish signing in on the page below.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>%1 asks for a one-time code</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Code sent: waiting for the server to take it.</source>
             <translation type="unfinished" />
         </message>
         <message numerus="yes">
@@ -368,6 +352,10 @@
         </message>
         <message>
             <source>Show Log</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Edit Configuration</source>
             <translation type="unfinished" />
         </message>
     </context>
@@ -582,20 +570,16 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>A new copy of TunnelDeck took this one's place: open it again to use it. The connections stay up.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>The service could not be reached: %1</source>
             <translation type="unfinished" />
         </message>
     </context>
     <context>
         <name>HealthPage</name>
-        <message>
-            <source>Health</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>The service, and anything that is not as it should be.</source>
-            <translation type="unfinished" />
-        </message>
         <message>
             <source>All clear: nothing left behind by old tunnels, and everything could be read.</source>
             <translation type="unfinished" />
@@ -614,7 +598,82 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Open Again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Diagnostics</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The service, the programs the connections run, and anything that is not as it should be.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Look Again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Tools</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The programs the connections run. TunnelDeck looks for them where Homebrew and the system put them.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Looking…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The service only runs the versions it was installed with. After updating openvpn, openfortivpn, strongSwan or openconnect, use Install Again above.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Install Again…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Registers this copy of TunnelDeck and the tools again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>The state could not be read</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Reads the credentials from 1Password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Runs the OpenVPN connections</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Runs the FortiGate SSL connections</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Runs the IPsec connections (strongSwan)</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Runs the Cisco Secure Access connections</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>Not found, and %n connection(s) need it.</source>
+            <translation>
+                <numerusform>Not found, and %n connection needs it.</numerusform>
+                <numerusform>Not found, and %n connections need it.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Not found; no connection needs it.</source>
             <translation type="unfinished" />
         </message>
     </context>
@@ -660,7 +719,156 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Settings</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Diagnostics</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>New Connection</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Reading the state…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>File</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>New Connection</source>
+            <comment>menu</comment>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Close Window</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Quit TunnelDeck</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Edit</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Undo</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Redo</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Cut</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Copy</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Paste</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Select All</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Find</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Settings…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connection</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connect</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Enter Code…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Show Sign-In</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Copy Routes</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Copy Status</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Remove…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connections</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>View</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Overview</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Routes</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Log</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Configuration</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Window</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Minimize</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Zoom</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Help</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>About TunnelDeck</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Disconnect</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connect Again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>No connections yet</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -668,15 +876,27 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;Every client's VPN in one place, each with its own routes and DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;MIT License&lt;/p&gt;</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Service unreachable</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Service running · %1</source>
+            <source>The service could not be reached.</source>
             <translation type="unfinished" />
         </message>
         <message>
             <source>Service not running</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The state could not be read: the service may be down.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The service is not running, so nothing can connect.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -688,7 +908,27 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>The service needs an update to work with this version of TunnelDeck.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Update…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck was updated</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>This copy of TunnelDeck is not registered with the service yet.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck was updated: open it again to use the new version. The connections stay up.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Open Again</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -703,11 +943,15 @@
             </translation>
         </message>
         <message>
-            <source>No profiles yet</source>
+            <source>Choose a connection</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Choose a connection</source>
+            <source>The profiles could not be read: %1. Mend the file, or move it away.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck could not be opened again. Quit it and open it yourself.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -771,6 +1015,436 @@
         </message>
     </context>
     <context>
+        <name>ProfileForm</name>
+        <message>
+            <source>The .ovpn file, as a full path (~/ is your home folder)</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The account, to fill in the sign-in page</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The password, to fill in the sign-in page</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The user name</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The password, when the server asks for one</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The gateway's name or address</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The gateway's port; 443 when empty</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The realm, when the gateway has one</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>SHA-256 digests of gateway certificates to accept</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A second gateway, tried when the first does not answer</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The pre-shared key</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The identity of the first round, when it is not the user name</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The networks behind the gateway, as it was told</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The networks that go through the tunnel; none: only see what the gateway offers</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Networks among those that stay on the local network</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The DNS servers for the domains; none: the gateway's</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The domains those servers answer for</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Give the connection a name.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The vault's name, as 1Password shows it. It cannot start with a dash.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The item's name, as 1Password shows it. It cannot start with a dash.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The account cannot start with a dash.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Proposals as strongSwan writes them, separated by commas, such as aes256-sha256-modp2048.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Only the gateway's name or address: no https:// and no path.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Only letters, digits, dashes, underscores and dots.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Host names, separated by spaces or commas.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Plain ASCII letters and signs only, up to 512 of them.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A full path, starting with / or ~/.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A field's name cannot have a line break or a double quote.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Remove…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Discard Changes</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Save</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Kind</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>General</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Name</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Acme</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Primary</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The one that stays up all day: it comes first everywhere. Only one can be.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Everything a connection needs is read from this item, at once, each time it connects.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Vault</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Work</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Item</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>VPN Acme</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Account</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The usual one</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Only when 1Password has more than one account: its sign-in address or ID.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Read the Item</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Shows which fields are there and how many networks they hold, never their values. 1Password may ask you to approve.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Configuration</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The one in the item's ovpn_file field</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A file here wins over the item's.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Choose…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>IKEv1 with a pre-shared key and XAuth, as strongSwan writes the proposals.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>IKE proposals</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>ESP proposals</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Signs in through a browser window, which TunnelDeck fills in with the item's account.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Server</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Group</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>What comes after the server in the address.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Sign-in pages</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The hosts whose pages may be filled in, separated by commas.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Browser name</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Chrome's, as before</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>How the sign-in page sees the browser. Change it only if the sign-in refuses this one.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Use the browser's own</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The Item's Fields</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The names TunnelDeck looks for in the item. When yours has another name for one, write it beside it.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Needed</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Optional</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>needed</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the same</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Name of %1 in the item</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Add</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Cancel</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Disconnect it first</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>New Connection</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connected now: changes take effect the next time it connects.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 · connected now: changes take effect the next time it connects</source>
+            <comment>kind · note</comment>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Saved.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Add the new connection?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Save the changes to %1?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Remove %1?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Its item stays in 1Password.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Reading the item… 1Password may ask you to approve.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Found as %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Needed, and not in the item</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Not in the item: that is fine</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Filled in the item: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>nothing</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 was read, but it would not connect: %2</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>no networks, so the tunnel comes up without routes</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>%n network(s)</source>
+            <translation>
+                <numerusform>%n network</numerusform>
+                <numerusform>%n networks</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>%n kept local</source>
+            <translation>
+                <numerusform>%n kept local</numerusform>
+                <numerusform>%n kept local</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>%n DNS server(s)</source>
+            <translation>
+                <numerusform>%n DNS server</numerusform>
+                <numerusform>%n DNS servers</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>%n domain(s)</source>
+            <translation>
+                <numerusform>%n domain</numerusform>
+                <numerusform>%n domains</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>%1 and %2</source>
+            <comment>the end of a list</comment>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>, </source>
+            <comment>between items of a list</comment>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 was read: %2.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Choose the OpenVPN Configuration</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>OpenVPN configurations (*.ovpn *.conf);;All files (*)</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Not saved: see the field in red.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Not saved: %1</source>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
         <name>QuickPanel</name>
         <message>
             <source>Open TunnelDeck</source>
@@ -782,6 +1456,10 @@
         </message>
         <message>
             <source>Review</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Settings</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -806,6 +1484,10 @@
         </message>
         <message>
             <source>Update…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Open Again</source>
             <translation type="unfinished" />
         </message>
         <message numerus="yes">
@@ -892,7 +1574,7 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>The sign-in needs you, in its window</source>
+            <source>The sign-in needs you</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -1247,6 +1929,161 @@
         </message>
     </context>
     <context>
+        <name>SettingsPage</name>
+        <message>
+            <source>1Password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck reads the credentials with 1Password's command line tool, op.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Path of op</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Choose…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Path</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Apps do not see your shell's PATH. Leave it blank and TunnelDeck looks in /opt/homebrew/bin, /usr/local/bin and /usr/bin.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Notifications</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Shown while you look elsewhere. A click on one leads to the right window.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>When a connection needs you</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A one-time code, an approval in the authenticator app, a sign-in.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>When a connection fails or drops</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Also when a session expires.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>When a connection is back</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>After it dropped.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Menu Bar Icon</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Tray Icon</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>What a click on TunnelDeck's icon opens.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Click</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Right click</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck Window</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Quick Panel</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A click with the Control key held counts as a right click.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Always on the Local Network</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Addresses that always leave through the local network, whatever routes a VPN brings: the DNS server at home, a printer, a NAS.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>None yet.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Address to keep local</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Add</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connections already up keep what they had: this counts from the next time each one connects.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>For every connection. What is only one connection's is in its Configuration tab.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Settings</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Remove %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>An IPv4 address, such as 192.0.2.53.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A full path, starting with /.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Using %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>There is nothing to run at %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Found at %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Not found. Install 1Password's command line tool, or tell where it is.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Choose 1Password's Command Line Tool</source>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
         <name>TrayController</name>
         <message>
             <source>The state could not be read</source>
@@ -1266,6 +2103,10 @@
         </message>
         <message>
             <source>Open TunnelDeck</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Settings…</source>
             <translation type="unfinished" />
         </message>
         <message>

@@ -1,0 +1,40 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QObject>
+
+#include <functional>
+
+// Where the settings window reads and saves: profiles.json, through the
+// Rust library, which checks everything again. Each answer is the library's
+// JSON: "ok", and "error" and "field" when it refused.
+//
+// Saving takes a moment and is done in place; reading an item from
+// 1Password, which may wait for an approval, and running the tools are not.
+// The tests put a store of their own in its place.
+class SettingsStore : public QObject
+{
+    Q_OBJECT
+
+public:
+    using QObject::QObject;
+
+    virtual QJsonObject load();
+    // `replacing`: the id of the profile it takes the place of; empty for a new one
+    virtual QJsonObject putProfile(const QJsonObject &profile, const QString &replacing);
+    virtual QJsonObject removeProfile(const QString &id);
+    virtual QJsonObject putSettings(const QJsonObject &settings);
+    // answered by checked(), with the same token
+    virtual void check(int token, const QJsonObject &profile);
+    // answered by toolsRead()
+    virtual void readTools();
+
+signals:
+    void checked(int token, const QJsonObject &result);
+    void toolsRead(const QJsonObject &result);
+    // profiles.json was written
+    void changed();
+
+private:
+    void runAsync(std::function<char *()> call, std::function<void(const QJsonObject &)> done);
+};

@@ -3,7 +3,6 @@
 #include <functional>
 
 class QMenu;
-class QRect;
 class QWidget;
 
 // The few things Qt does not do for an app that lives in the tray.
@@ -12,6 +11,17 @@ namespace Platform {
 // Keeps the app out of the Dock and the app switcher, whatever windows it
 // opens.
 void becomeTrayApp();
+
+// In the Dock and the app switcher, with the menu bar, while the main window
+// is open; out of them again as soon as it closes. An app in the Dock with
+// no window is one that tools like Hammerspoon's "quit apps without windows"
+// would quit.
+void showInDock(bool shown);
+
+// The menu with the search field that finds any item in the menu bar.
+void setHelpMenu(QMenu *menu);
+// The menu that lists the windows.
+void setWindowsMenu(QMenu *menu);
 
 // Brings the app's windows to the front; an app without a Dock icon is not
 // activated by opening one.
@@ -22,14 +32,6 @@ void activate();
 // gives way, and a password dialog or 1Password, just closed, does not: the
 // window would stay behind whatever is in front.
 void bringToFront(QWidget *window);
-
-// Whether a mouse button is held down, over any app.
-bool mouseButtonsDown();
-
-// Shows `menu` under `anchor`, the tray icon in global coordinates, or by the
-// pointer for a null rectangle; on a Mac as a menu of the system's own, which
-// is back once it closes.
-void popUpMenu(QMenu *menu, const QRect &anchor);
 
 // Calls `then` on every click over another app, until stopWatching() gets
 // what this returned. Only where the system does not do that for a popup.

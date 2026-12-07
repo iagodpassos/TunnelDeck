@@ -97,6 +97,7 @@ signals:
     void healthRequested();
     void installRequested();
     void quitRequested();
+    void settingsRequested();
 
 protected:
     void paintEvent(QPaintEvent *event) override;

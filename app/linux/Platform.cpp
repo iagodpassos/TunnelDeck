@@ -2,11 +2,14 @@
 
 void Platform::becomeTrayApp() {}
 
-#include <QCursor>
-#include <QGuiApplication>
-#include <QMenu>
-#include <QRect>
 #include <QWidget>
+
+// the menu bar is in the window; the desktop has its own ways for the rest
+void Platform::showInDock(bool) {}
+
+void Platform::setHelpMenu(QMenu *) {}
+
+void Platform::setWindowsMenu(QMenu *) {}
 
 void Platform::activate() {}
 
@@ -16,16 +19,6 @@ void Platform::bringToFront(QWidget *window)
     window->show();
     window->raise();
     window->activateWindow();
-}
-
-bool Platform::mouseButtonsDown()
-{
-    return QGuiApplication::mouseButtons() != Qt::NoButton;
-}
-
-void Platform::popUpMenu(QMenu *menu, const QRect &anchor)
-{
-    menu->popup(anchor.isValid() ? anchor.bottomLeft() : QCursor::pos());
 }
 
 void *Platform::watchClicksElsewhere(std::function<void()>)

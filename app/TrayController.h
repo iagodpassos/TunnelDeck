@@ -4,7 +4,6 @@
 #include "QuickPanel.h"
 #include "TrayIcon.h"
 
-#include <QElapsedTimer>
 #include <QMenu>
 #include <QObject>
 #include <QSystemTrayIcon>
@@ -34,6 +33,9 @@ public:
     // what is under way, what is up.
     static TrayIcon::Kind kindOf(const std::optional<AppState> &state);
 
+    // a click on the icon: the window or the quick panel, as the user chose
+    void click(bool right);
+
 public slots:
     void setState(const AppState &state);
     void setFailed();
@@ -44,6 +46,7 @@ signals:
     void refreshRequested();
     void panelRequested();
     void quitRequested();
+    void settingsRequested();
     void connectRequested(const QString &profileId);
     void disconnectRequested(const QString &profileId);
     // to bring the code's window back
@@ -63,9 +66,6 @@ private:
     void rebuild();
     void addConnection(const ConnectionRow &row);
     void activated(QSystemTrayIcon::ActivationReason reason);
-    void menuWhenReleased();
-    void released();
-    void showMenu();
     void menuClosed();
     void togglePanel();
     void animate();
@@ -78,8 +78,6 @@ private:
     bool m_stale = false;
     bool m_menuOpen = false;
     // the mouse button that opens the menu, until it is up
-    QTimer m_release;
-    QElapsedTimer m_held;
     TrayIcon::Kind m_kind = TrayIcon::Kind::Idle;
     int m_count = 0;
     int m_frame = 0;

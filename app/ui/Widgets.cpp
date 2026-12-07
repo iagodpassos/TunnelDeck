@@ -1,7 +1,9 @@
 #include "Widgets.h"
 
 #include <QEvent>
+#include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -639,6 +641,88 @@ void Ui::Button::leaveEvent(QEvent *event)
     QPushButton::leaveEvent(event);
     m_hover = false;
     update();
+}
+
+// ---- Field
+
+Ui::Field::Field(const QString &placeholder, QWidget *parent)
+    : QWidget(parent)
+    , m_edit(new QLineEdit)
+{
+    m_edit->setFrame(false);
+    m_edit->setPlaceholderText(placeholder);
+    m_edit->setAttribute(Qt::WA_MacShowFocusRect, false);
+    m_edit->installEventFilter(this);
+    QPalette clear = m_edit->palette();
+    clear.setColor(QPalette::Base, Qt::transparent);
+    m_edit->setPalette(clear);
+    setFocusProxy(m_edit);
+    auto *layout = new QHBoxLayout(this);
+    layout->setContentsMargins(9, 4, 9, 4);
+    layout->addWidget(m_edit);
+    connect(m_edit, &QLineEdit::textEdited, this, [this] {
+        setProblem(false);
+        emit textEdited();
+    });
+}
+
+QString Ui::Field::text() const
+{
+    return m_edit->text();
+}
+
+void Ui::Field::setText(const QString &text)
+{
+    if (m_edit->text() != text)
+        m_edit->setText(text);
+    m_edit->setCursorPosition(0);
+}
+
+void Ui::Field::setMono(bool mono)
+{
+    m_edit->setFont(mono ? Theme::mono(0.95) : Theme::font());
+}
+
+void Ui::Field::setProblem(bool problem)
+{
+    if (problem == m_problem)
+        return;
+    m_problem = problem;
+    update();
+}
+
+bool Ui::Field::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_edit && (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut))
+        update();
+    return QWidget::eventFilter(watched, event);
+}
+
+void Ui::Field::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::EnabledChange)
+        update();
+}
+
+void Ui::Field::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool dark = Theme::isDark(this);
+    const Theme::Surfaces &s = Theme::surfaces(dark);
+    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+    if (!isEnabled())
+        p.setOpacity(0.55);
+    p.setPen(QPen(m_problem ? Theme::fill(Theme::Tone::Failed, dark) : s.line, 1));
+    p.setBrush(s.sunken);
+    p.drawRoundedRect(r, 7, 7);
+    if (m_edit->hasFocus()) {
+        const QColor ring = m_problem ? Theme::fill(Theme::Tone::Failed, dark) : accent(this);
+        p.setPen(QPen(withAlpha(ring, 0.6), 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 6.5, 6.5);
+    }
 }
 
 // ---- IconButton

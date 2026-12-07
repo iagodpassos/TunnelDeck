@@ -10,7 +10,8 @@
 
 struct ServiceState
 {
-    enum class Kind { Running, NotRunning, Outdated, Unauthorized, Failed };
+    // Replaced: the app's own, never the service's (see Reopen)
+    enum class Kind { Running, NotRunning, Outdated, Unauthorized, Failed, Replaced };
 
     Kind kind = Kind::Failed;
     QString version;
@@ -68,7 +69,7 @@ struct ConnectionRow
     QString pendingText;
     // the number to type on the phone, while a sign-in waits for it
     QString approveNumber;
-    // the sign-in waits for the user: on the phone or in its window
+    // the sign-in waits for the user: on the phone or on its page
     bool pendingNeedsUser = false;
 
     bool connected() const { return external || session == u"connected"; }

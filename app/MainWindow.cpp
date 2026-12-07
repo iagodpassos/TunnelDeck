@@ -1,15 +1,27 @@
 #include "MainWindow.h"
 
 #include "ConnectionList.h"
-#include "ConnectionPage.h"
 #include "Describe.h"
 #include "HealthPage.h"
 #include "Platform.h"
+#include "ProfileForm.h"
+#include "Reopen.h"
+#include "ServiceText.h"
+#include "SettingsPage.h"
+#include "SettingsStore.h"
 #include "ui/Widgets.h"
 
+#include <QAbstractButton>
+#include <QApplication>
+#include <QClipboard>
+#include <QCloseEvent>
 #include <QDateTime>
 #include <QHBoxLayout>
+#include <QJsonArray>
+#include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
 #include <QStackedWidget>
@@ -18,6 +30,133 @@
 using namespace std::chrono_literals;
 using namespace Qt::StringLiterals;
 using Theme::Tone;
+
+// One of the places under the connections: Diagnostics, Settings, a new
+// connection. Checked while it is the one shown.
+class NavItem : public QAbstractButton
+{
+public:
+    enum class Badge { None, Check, Count };
+
+    NavItem(Icons::Name icon, const QString &title)
+        : m_icon(icon)
+    {
+        setText(title);
+        setCheckable(true);
+        setFocusPolicy(Qt::TabFocus);
+        setAttribute(Qt::WA_Hover);
+        setAccessibleName(title);
+    }
+
+    void setSubtitle(const QString &subtitle)
+    {
+        if (subtitle == m_subtitle)
+            return;
+        const bool had = !m_subtitle.isEmpty();
+        m_subtitle = subtitle;
+        setAccessibleDescription(subtitle);
+        if (had != !subtitle.isEmpty())
+            updateGeometry();
+        update();
+    }
+    QString subtitle() const { return m_subtitle; }
+
+    void setBadge(Badge badge, Tone tone = Tone::Idle, const QString &text = {})
+    {
+        if (badge == m_badge && tone == m_tone && text == m_badgeText)
+            return;
+        m_badge = badge;
+        m_tone = tone;
+        m_badgeText = text;
+        update();
+    }
+    // what the badge says: "✓", its number or "!"
+    QString badgeText() const
+    {
+        return m_badge == Badge::Check ? u"✓"_s : m_badge == Badge::Count ? m_badgeText : QString();
+    }
+
+    QSize sizeHint() const override { return {240, m_subtitle.isEmpty() ? 34 : 44}; }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const bool dark = Theme::isDark(this);
+        const Theme::Surfaces &s = Theme::surfaces(dark);
+        const QRectF box = QRectF(rect()).adjusted(8, 1, -8, -1);
+        if (isChecked()) {
+            QColor sel = Ui::accent(this);
+            sel.setAlphaF(dark ? 0.30f : 0.16f);
+            p.setPen(Qt::NoPen);
+            p.setBrush(sel);
+            p.drawRoundedRect(box, 8, 8);
+        } else if (underMouse() || isDown()) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(s.hover);
+            p.drawRoundedRect(box, 8, 8);
+        }
+        if (hasFocus()) {
+            p.setPen(QPen(Ui::accent(this), 2));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 7, 7);
+        }
+        const qreal scale = devicePixelRatioF() > 1 ? devicePixelRatioF() : 2.0;
+        const qreal icon = 16;
+        p.drawPixmap(QPointF(box.left() + 11, box.center().y() - icon / 2),
+                     Icons::pixmap(m_icon, isChecked() ? Ui::accent(this) : s.text2, int(icon), scale));
+
+        // the badge, at the right
+        qreal right = box.right() - 10;
+        if (m_badge == Badge::Count) {
+            const QFont font = Theme::font(0.78, QFont::Bold);
+            const qreal w = qMax<qreal>(18, QFontMetricsF(font).horizontalAdvance(m_badgeText) + 10);
+            const QRectF pill(right - w, box.center().y() - 9, w, 18);
+            p.setPen(Qt::NoPen);
+            p.setBrush(m_tone == Tone::Idle ? s.text3 : Theme::fill(m_tone, dark));
+            p.drawRoundedRect(pill, 9, 9);
+            p.setFont(font);
+            // white is lost on yellow
+            p.setPen(m_tone == Tone::Warning ? QColor(0x1d1d1f) : QColor(Qt::white));
+            p.drawText(pill, Qt::AlignCenter, m_badgeText);
+            right = pill.left() - 6;
+        } else if (m_badge == Badge::Check) {
+            const qreal size = 13;
+            p.setOpacity(0.85);
+            p.drawPixmap(QPointF(right - size, box.center().y() - size / 2),
+                         Icons::pixmap(Icons::Name::Check, Theme::ink(Tone::Up, dark), int(size), scale));
+            p.setOpacity(1);
+            right -= size + 6;
+        }
+
+        const qreal left = box.left() + 11 + icon + 10;
+        const QFont titleFont = Theme::font(1.0, isChecked() ? QFont::DemiBold : QFont::Normal);
+        const QFont subFont = Theme::font(0.85);
+        const QFontMetricsF tm(titleFont);
+        const QFontMetricsF sm(subFont);
+        const qreal height = tm.height() + (m_subtitle.isEmpty() ? 0 : sm.height());
+        const qreal top = box.center().y() - height / 2;
+        p.setFont(titleFont);
+        p.setPen(s.text);
+        p.drawText(QRectF(left, top, right - left, tm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                   tm.elidedText(text(), Qt::ElideRight, right - left));
+        if (!m_subtitle.isEmpty()) {
+            p.setFont(subFont);
+            p.setPen(s.text3);
+            p.drawText(QRectF(left, top + tm.height(), right - left, sm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                       sm.elidedText(m_subtitle, Qt::ElideRight, right - left));
+        }
+    }
+
+private:
+    Icons::Name m_icon;
+    QString m_subtitle;
+    Badge m_badge = Badge::None;
+    Tone m_tone = Tone::Idle;
+    QString m_badgeText;
+};
 
 namespace {
 
@@ -51,18 +190,66 @@ protected:
     }
 };
 
+// A line between the connections and the rest of the side.
+class Hairline : public QWidget
+{
+public:
+    Hairline() { setFixedHeight(1); }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.fillRect(rect().adjusted(14, 0, -14, 0), Theme::surfaces(Theme::isDark(this)).line);
+    }
+};
+
+// A page of the window, with the room around it the others have.
+QWidget *padded(QWidget *page)
+{
+    auto *box = new QWidget;
+    auto *layout = new QVBoxLayout(box);
+    layout->setContentsMargins(22, 18, 12, 8);
+    layout->addWidget(page);
+    return box;
+}
+
 qint64 now()
 {
     return QDateTime::currentSecsSinceEpoch();
 }
 
+// The focused widget's own undo, copy, paste...: line edits and the log
+// have them as slots.
+void edit(const char *slot)
+{
+    QWidget *w = QApplication::focusWidget();
+    if (!w)
+        return;
+    if (auto *label = qobject_cast<QLabel *>(w)) {
+        if (qstrcmp(slot, "copy") == 0 && label->hasSelectedText())
+            QGuiApplication::clipboard()->setText(label->selectedText());
+        return;
+    }
+    const QByteArray signature = QByteArray(slot) + "()";
+    if (w->metaObject()->indexOfSlot(signature.constData()) >= 0)
+        QMetaObject::invokeMethod(w, slot);
+}
+
+// A menu item's words: an ampersand would be taken for a mnemonic.
+QString menuText(const QString &text)
+{
+    return QString(text).replace(u'&', u"&&"_s);
+}
+
 } // namespace
 
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     : QWidget(parent)
+    , m_store(store)
 {
     setWindowTitle(u"TunnelDeck"_s);
-    resize(1000, 660);
+    resize(1000, 680);
     setMinimumSize(820, 560);
 
     // ---- the side
@@ -89,82 +276,132 @@ MainWindow::MainWindow(QWidget *parent)
 
     m_list = new ConnectionList;
     connect(m_search, &QLineEdit::textChanged, m_list, &ConnectionList::filter);
-    connect(m_list, &ConnectionList::chosen, this, [this] { showChosen(); });
+    connect(m_list, &ConnectionList::chosen, this, &MainWindow::choose);
 
-    m_serviceRow = new Ui::Card;
-    m_serviceRow->setRadius(9);
-    m_serviceRow->setClickable(true);
-    m_serviceDot = new Ui::Dot;
-    m_serviceText = new Ui::Text({}, 0.92);
-    m_serviceButton = new Ui::Button({}, Ui::Button::Kind::Tinted);
-    m_serviceButton->hide();
-    connect(m_serviceButton, &QPushButton::clicked, this, &MainWindow::installService);
-    connect(m_serviceRow, &Ui::Card::clicked, this, &MainWindow::showHealth);
-    auto *serviceLayout = new QHBoxLayout(m_serviceRow);
-    serviceLayout->setContentsMargins(10, 6, 6, 6);
-    serviceLayout->setSpacing(8);
-    serviceLayout->addWidget(m_serviceDot);
-    serviceLayout->addWidget(m_serviceText, 1);
-    serviceLayout->addWidget(m_serviceButton);
-
-    m_healthRow = new Ui::Card;
-    m_healthRow->setRadius(9);
-    m_healthRow->setClickable(true);
-    m_healthDot = new Ui::Dot;
-    m_healthText = new Ui::Text({}, 0.92);
-    connect(m_healthRow, &Ui::Card::clicked, this, &MainWindow::showHealth);
-    auto *healthLayout = new QHBoxLayout(m_healthRow);
-    healthLayout->setContentsMargins(10, 8, 10, 8);
-    healthLayout->setSpacing(8);
-    healthLayout->addWidget(m_healthDot);
-    healthLayout->addWidget(m_healthText, 1);
-    healthLayout->addWidget(new Ui::Text(u"›"_s, 1.1, QFont::Normal, Ui::Text::Ink::Faint));
+    m_healthItem = new NavItem(Icons::Name::Wrench, tr("Diagnostics"));
+    m_settingsItem = new NavItem(Icons::Name::Gear, tr("Settings"));
+    m_newItem = new NavItem(Icons::Name::Plus, tr("New Connection"));
+    // checked by what is shown, not by the click
+    for (NavItem *item : {m_healthItem, m_settingsItem, m_newItem})
+        connect(item, &QAbstractButton::clicked, item, [item] { item->setChecked(!item->isChecked()); });
+    connect(m_healthItem, &QAbstractButton::clicked, this, &MainWindow::showHealth);
+    connect(m_settingsItem, &QAbstractButton::clicked, this, &MainWindow::showSettings);
+    connect(m_newItem, &QAbstractButton::clicked, this, &MainWindow::showNew);
 
     auto *sideLayout = new QVBoxLayout(side);
     sideLayout->setContentsMargins(0, 14, 0, 10);
-    sideLayout->setSpacing(6);
+    sideLayout->setSpacing(4);
     auto *searchRow = new QHBoxLayout;
     searchRow->setContentsMargins(12, 0, 12, 4);
     searchRow->addWidget(searchBox);
     sideLayout->addLayout(searchRow);
     sideLayout->addWidget(m_list, 1);
-    auto *foot = new QVBoxLayout;
-    foot->setContentsMargins(10, 6, 10, 0);
-    foot->setSpacing(6);
-    foot->addWidget(m_serviceRow);
-    foot->addWidget(m_healthRow);
-    sideLayout->addLayout(foot);
+    sideLayout->addSpacing(4);
+    sideLayout->addWidget(new Hairline);
+    sideLayout->addSpacing(4);
+    sideLayout->addWidget(m_healthItem);
+    sideLayout->addWidget(m_settingsItem);
+    sideLayout->addWidget(m_newItem);
 
-    // ---- the rest
-    auto *main = new Surface;
-    auto *refresh = new Ui::IconButton(Icons::Name::Refresh, tr("Refresh"));
-    connect(refresh, &QAbstractButton::clicked, this, &MainWindow::refreshRequested);
-    auto *bar = new QHBoxLayout;
-    bar->setContentsMargins(22, 10, 14, 6);
-    bar->addStretch(1);
-    bar->addWidget(refresh);
+    // ---- what needs doing, over everything
+    m_banner = new Ui::Card;
+    m_banner->setRadius(12);
+    m_bannerText = new Ui::Text;
+    m_bannerText->setWordWrap(true);
+    m_bannerButton = new Ui::Button({}, Ui::Button::Kind::Primary);
+    connect(m_bannerButton, &QPushButton::clicked, this, [this] {
+        if (m_bannerAction == u"health")
+            showHealth();
+        else
+            installService();
+    });
+    auto *bannerLayout = new QHBoxLayout(m_banner);
+    bannerLayout->setContentsMargins(16, 10, 10, 10);
+    bannerLayout->setSpacing(12);
+    bannerLayout->addWidget(m_bannerText, 1);
+    bannerLayout->addWidget(m_bannerButton);
+    m_banner->hide();
 
-    m_page = new ConnectionPage;
+    // ---- the pages
+    m_configuration = new ProfileForm(store);
+    m_configuration->setHeadless(true);
+    m_page = new ConnectionPage(m_configuration);
     connect(m_page, &ConnectionPage::connectRequested, this, &MainWindow::connectRequested);
     connect(m_page, &ConnectionPage::disconnectRequested, this, &MainWindow::disconnectRequested);
-    connect(m_page, &ConnectionPage::codeRequested, this, &MainWindow::codeRequested);
+    connect(m_page, &ConnectionPage::codeAnswered, this, &MainWindow::codeAnswered);
     connect(m_page, &ConnectionPage::signInRequested, this, &MainWindow::signInRequested);
+    connect(m_page, &ConnectionPage::signInCancelled, this, &MainWindow::signInCancelled);
+    connect(m_page, &ConnectionPage::tabChanged, this, [this](ConnectionPage::Tab tab) {
+        if (tab == ConnectionPage::Configuration)
+            loadConfiguration();
+        updateMenus();
+    });
+    connect(m_configuration, &ProfileForm::saved, this, [this](const QString &id) {
+        const ConnectionRow *row = shownRow();
+        if (!row || row->id != id)
+            m_pendingSelect = id;
+    });
+    connect(m_configuration, &ProfileForm::removed, this, [this] {
+        // on to the primary, at a glance
+        m_shownKey.clear();
+        m_page->showTab(ConnectionPage::Overview);
+        setView(View::Empty);
+        render();
+    });
+
     m_health = new HealthPage;
     m_health->setInstallable(ServiceInstaller::isAvailable(), false);
     connect(m_health, &HealthPage::installRequested, this, &MainWindow::installService);
+    connect(m_health, &HealthPage::toolsRequested, m_store, &SettingsStore::readTools);
+    connect(m_store, &SettingsStore::toolsRead, this, [this](const QJsonObject &result) {
+        m_health->setTools(result, m_data[u"profiles"_s].toArray());
+    });
     connect(&m_installer, &ServiceInstaller::finished, this, &MainWindow::installFinished);
-    m_empty = new Ui::Text(tr("Reading the state…"), 1.1, QFont::Normal, Ui::Text::Ink::Secondary);
-    m_empty->setAlignment(Qt::AlignCenter);
-    m_empty->setWordWrap(true);
 
+    m_settings = new SettingsPage(store);
+
+    m_new = new ProfileForm(store);
+    connect(m_new, &ProfileForm::saved, this, [this](const QString &id) {
+        m_pendingSelect = id;
+        m_page->showTab(ConnectionPage::Overview);
+        render();
+    });
+    connect(m_new, &ProfileForm::cancelled, this, [this] {
+        setView(m_shownKey.isEmpty() ? View::Empty : View::Connection);
+        render();
+    });
+
+    m_empty = new QWidget;
+    m_emptyText = new Ui::Text(tr("Reading the state…"), 1.1, QFont::Normal, Ui::Text::Ink::Secondary);
+    m_emptyText->setAlignment(Qt::AlignCenter);
+    m_emptyText->setWordWrap(true);
+    m_emptyAdd = new Ui::Button(tr("New Connection"), Ui::Button::Kind::Tinted);
+    m_emptyAdd->setGlyph(Icons::Name::Plus);
+    m_emptyAdd->hide();
+    connect(m_emptyAdd, &QPushButton::clicked, this, &MainWindow::showNew);
+    auto *emptyLayout = new QVBoxLayout(m_empty);
+    emptyLayout->addStretch(1);
+    emptyLayout->addWidget(m_emptyText);
+    emptyLayout->addSpacing(8);
+    emptyLayout->addWidget(m_emptyAdd, 0, Qt::AlignHCenter);
+    emptyLayout->addStretch(1);
+
+    // in the order of View
     m_stack = new QStackedWidget;
     m_stack->addWidget(m_empty);
     m_stack->addWidget(m_page);
-    m_stack->addWidget(m_health);
+    m_stack->addWidget(padded(m_health));
+    m_stack->addWidget(padded(m_settings));
+    m_stack->addWidget(padded(m_new));
+
+    auto *main = new Surface;
     auto *mainLayout = new QVBoxLayout(main);
     mainLayout->setContentsMargins(0, 0, 0, 0);
     mainLayout->setSpacing(0);
-    mainLayout->addLayout(bar);
+    auto *bannerRow = new QHBoxLayout;
+    bannerRow->setContentsMargins(22, 14, 22, 0);
+    bannerRow->addWidget(m_banner);
+    mainLayout->addLayout(bannerRow);
     mainLayout->addWidget(m_stack, 1);
 
     auto *layout = new QHBoxLayout(this);
@@ -173,34 +410,337 @@ MainWindow::MainWindow(QWidget *parent)
     layout->addWidget(side);
     layout->addWidget(main, 1);
 
+    buildMenus();
+    // on a Mac it goes up to the top of the screen
+    layout->setMenuBar(m_menuBar);
+
+    connect(m_store, &SettingsStore::changed, this, &MainWindow::reloadSettings);
+
     // the times shown move on
     m_tick.setInterval(1s);
     connect(&m_tick, &QTimer::timeout, this, &MainWindow::render);
+    setView(View::Empty);
 }
+
+// ---- the menu bar
+
+void MainWindow::buildMenus()
+{
+    m_menuBar = new QMenuBar(this);
+    const auto item = [this](QMenu *menu, const QString &text, const QKeySequence &keys, auto slot) {
+        QAction *a = menu->addAction(text);
+        a->setShortcut(keys);
+        connect(a, &QAction::triggered, this, slot);
+        return a;
+    };
+
+    QMenu *file = m_menuBar->addMenu(tr("File"));
+    item(file, tr("New Connection", "menu"), QKeySequence::New, [this] { showNew(); });
+    file->addSeparator();
+    item(file, tr("Close Window"), QKeySequence::Close, [this] { close(); });
+    file->addSeparator();
+    // in the app's menu on a Mac; the tunnels stay up
+    QAction *quit = item(file, tr("Quit TunnelDeck"), QKeySequence::Quit, [this] { emit quitRequested(); });
+    quit->setMenuRole(QAction::QuitRole);
+
+    QMenu *editMenu = m_menuBar->addMenu(tr("Edit"));
+    item(editMenu, tr("Undo"), QKeySequence::Undo, [] { edit("undo"); });
+    item(editMenu, tr("Redo"), QKeySequence::Redo, [] { edit("redo"); });
+    editMenu->addSeparator();
+    item(editMenu, tr("Cut"), QKeySequence::Cut, [] { edit("cut"); });
+    item(editMenu, tr("Copy"), QKeySequence::Copy, [] { edit("copy"); });
+    item(editMenu, tr("Paste"), QKeySequence::Paste, [] { edit("paste"); });
+    item(editMenu, tr("Select All"), QKeySequence::SelectAll, [] { edit("selectAll"); });
+    editMenu->addSeparator();
+    item(editMenu, tr("Find"), QKeySequence::Find, [this] {
+        m_search->setFocus(Qt::ShortcutFocusReason);
+        m_search->selectAll();
+    });
+    editMenu->addSeparator();
+    // in the app's menu on a Mac
+    QAction *prefs = item(editMenu, tr("Settings…"), QKeySequence::Preferences, [this] { showSettings(); });
+    prefs->setMenuRole(QAction::PreferencesRole);
+
+    QMenu *connection = m_menuBar->addMenu(tr("Connection"));
+    m_toggle = item(connection, tr("Connect"), QKeySequence(), [this] { toggleConnection(); });
+    m_code = item(connection, tr("Enter Code…"), QKeySequence(), [this] {
+        if (const ConnectionRow *row = shownRow())
+            showCode(row->id);
+    });
+    m_signIn = item(connection, tr("Show Sign-In"), QKeySequence(), [this] {
+        if (const ConnectionRow *row = shownRow())
+            emit signInRequested(row->id);
+    });
+    connection->addSeparator();
+    m_copyRoutes = item(connection, tr("Copy Routes"), QKeySequence(), [this] {
+        if (const ConnectionRow *row = shownRow())
+            QGuiApplication::clipboard()->setText(row->routes.join(u'\n'));
+    });
+    m_copyStatus = item(connection, tr("Copy Status"), QKeySequence(), [this] {
+        if (const ConnectionRow *row = shownRow())
+            QGuiApplication::clipboard()->setText(Describe::name(*row) + u": "_s + Describe::status(*row));
+    });
+    connection->addSeparator();
+    m_remove = item(connection, tr("Remove…"), QKeySequence(), [this] {
+        if (m_view != View::Connection)
+            return;
+        m_page->showTab(ConnectionPage::Configuration);
+        loadConfiguration();
+        m_configuration->removeCurrent();
+    });
+
+    m_connectionsMenu = m_menuBar->addMenu(tr("Connections"));
+
+    QMenu *viewMenu = m_menuBar->addMenu(tr("View"));
+    const QString tabNames[] = {tr("Overview"), tr("Routes"), tr("Log"), tr("Configuration")};
+    for (int i = 0; i < 4; ++i) {
+        m_tabs.append(item(viewMenu, tabNames[i], QKeySequence(Qt::CTRL | Qt::Key(Qt::Key_1 + i)), [this, i] {
+            if (m_view == View::Connection)
+                m_page->showTab(ConnectionPage::Tab(i));
+        }));
+    }
+    viewMenu->addSeparator();
+    item(viewMenu, tr("Diagnostics"), QKeySequence(), [this] { showHealth(); });
+    viewMenu->addSeparator();
+    item(viewMenu, tr("Refresh"), QKeySequence::Refresh, [this] { emit refreshRequested(); });
+
+    m_windowMenu = m_menuBar->addMenu(tr("Window"));
+    item(m_windowMenu, tr("Minimize"), QKeySequence(Qt::CTRL | Qt::Key_M), [this] { showMinimized(); });
+    item(m_windowMenu, tr("Zoom"), QKeySequence(), [this] { isMaximized() ? showNormal() : showMaximized(); });
+    m_windowMenu->addSeparator();
+
+    m_helpMenu = m_menuBar->addMenu(tr("Help"));
+    item(m_helpMenu, tr("Diagnostics"), QKeySequence(), [this] { showHealth(); });
+    // in the app's menu on a Mac
+    QAction *about = item(m_helpMenu, tr("About TunnelDeck"), QKeySequence(), [this] { this->about(); });
+    about->setMenuRole(QAction::AboutRole);
+
+    updateMenus();
+}
+
+void MainWindow::updateMenus()
+{
+    const ConnectionRow *row = m_view == View::Connection ? shownRow() : nullptr;
+    const bool ours = row && !row->id.isEmpty();
+    if (row && row->managed && !row->failed() && !row->pending) {
+        m_toggle->setText(tr("Disconnect"));
+        m_toggle->setEnabled(row->session != u"disconnecting");
+    } else {
+        m_toggle->setText(row && row->failed() ? tr("Connect Again") : tr("Connect"));
+        m_toggle->setEnabled(row && !row->pending && row->connectable());
+    }
+    m_code->setEnabled(row && row->needsCode());
+    m_signIn->setEnabled(row && row->pending && row->kind == u"cisco" && !row->pendingText.isEmpty());
+    m_copyRoutes->setEnabled(row && !row->routes.isEmpty());
+    m_copyStatus->setEnabled(row);
+    m_remove->setEnabled(ours && !row->managed && !row->pending);
+    for (QAction *a : std::as_const(m_tabs))
+        a->setEnabled(ours);
+    fillConnectionsMenu();
+}
+
+void MainWindow::fillConnectionsMenu()
+{
+    QList<const ConnectionRow *> groups[3];
+    if (m_state) {
+        for (const ConnectionRow &r : m_state->profiles)
+            groups[r.primary ? 0 : 1].append(&r);
+        for (const ConnectionRow &r : m_state->unmatched)
+            groups[2].append(&r);
+    }
+    // made again only when something in it changed
+    QString signature;
+    for (const auto &group : groups) {
+        for (const ConnectionRow *r : group)
+            signature += Describe::key(*r) + u'\x1e' + Describe::name(*r) + (r->connected() ? u'1' : u'0');
+        signature += u'\x1d';
+    }
+    if (signature == m_connectionsShown && !m_connectionsMenu->isEmpty())
+        return;
+    m_connectionsShown = signature;
+    m_connectionsMenu->clear();
+    bool any = false;
+    for (const auto &group : groups) {
+        if (group.isEmpty())
+            continue;
+        if (any)
+            m_connectionsMenu->addSeparator();
+        any = true;
+        for (const ConnectionRow *r : group) {
+            QAction *a = m_connectionsMenu->addAction(menuText(Describe::name(*r)));
+            a->setCheckable(true);
+            a->setChecked(r->connected());
+            const QString key = Describe::key(*r);
+            connect(a, &QAction::triggered, this, [this, key, a] {
+                // a click is no reason to change the mark
+                a->setChecked(!a->isChecked());
+                showConnection(key);
+                present();
+            });
+        }
+    }
+    if (!any)
+        m_connectionsMenu->addAction(tr("No connections yet"))->setEnabled(false);
+}
+
+void MainWindow::toggleConnection()
+{
+    const ConnectionRow *row = shownRow();
+    if (!row || row->id.isEmpty())
+        return;
+    if (row->managed && !row->failed())
+        emit disconnectRequested(row->id);
+    else if (row->connectable())
+        emit connectRequested(row->id);
+}
+
+void MainWindow::about()
+{
+    const QString service = m_state ? Describe::service(m_state->service) : tr("The state could not be read");
+    QMessageBox::about(this, tr("About TunnelDeck"),
+                       tr("<h3>TunnelDeck %1</h3><p>Every client's VPN in one place, each with its own routes and "
+                          "DNS.</p><p>%2</p><p>MIT License</p>")
+                           .arg(QCoreApplication::applicationVersion(), service.toHtmlEscaped()));
+}
+
+// ---- what is shown
 
 void MainWindow::present()
 {
     Platform::bringToFront(this);
 }
 
-bool MainWindow::showsHealth() const
+QString MainWindow::banner() const
 {
-    return m_stack->currentWidget() == m_health;
+    return m_banner->isHidden() ? QString() : m_bannerText->text();
 }
 
-void MainWindow::showConnection(const QString &key)
+QString MainWindow::healthSummary() const
 {
-    if (m_list->select(key))
-        showChosen();
+    return m_healthItem->subtitle();
+}
+
+QString MainWindow::healthBadge() const
+{
+    return m_healthItem->badgeText();
+}
+
+const ConnectionRow *MainWindow::shownRow() const
+{
+    if (!m_state || m_shownKey.isEmpty())
+        return nullptr;
+    for (const QList<ConnectionRow> *rows : {&m_state->profiles, &m_state->unmatched}) {
+        for (const ConnectionRow &row : *rows) {
+            if (Describe::key(row) == m_shownKey)
+                return &row;
+        }
+    }
+    return nullptr;
+}
+
+void MainWindow::setView(View view)
+{
+    m_view = view;
+    m_stack->setCurrentIndex(int(view));
+    m_healthItem->setChecked(view == View::Health);
+    m_settingsItem->setChecked(view == View::Settings);
+    m_newItem->setChecked(view == View::New);
+    if (view != View::Connection) {
+        const QSignalBlocker blocker(m_list);
+        m_list->clearSelection();
+    }
+    fillBanner();
+    updateMenus();
+}
+
+bool MainWindow::editing() const
+{
+    return (m_view == View::Connection && m_configuration->isDirty()) || (m_view == View::New && m_new->isDirty());
+}
+
+bool MainWindow::leave()
+{
+    if (m_view == View::Connection && m_configuration->isDirty())
+        return m_configuration->settle();
+    if (m_view == View::New && m_new->isDirty())
+        return m_new->settle();
+    return true;
+}
+
+void MainWindow::choose(const QString &key)
+{
+    if (m_view == View::Connection && key == m_shownKey)
+        return;
+    if (!leave()) {
+        // back to what is still being edited
+        const QSignalBlocker blocker(m_list);
+        if (m_view == View::Connection)
+            m_list->select(m_shownKey);
+        else
+            m_list->clearSelection();
+        return;
+    }
+    m_shownKey = key;
+    setView(View::Connection);
+    showChosen();
+}
+
+void MainWindow::showConnection(const QString &key, std::optional<ConnectionPage::Tab> tab)
+{
+    const bool same = m_view == View::Connection && key == m_shownKey;
+    if (!same && !leave())
+        return;
+    const QString before = m_shownKey;
+    m_shownKey = key;
+    if (m_state && !shownRow()) {
+        // gone already
+        m_shownKey = before;
+        return;
+    }
+    setView(View::Connection);
+    showChosen();
+    if (tab)
+        m_page->showTab(*tab);
 }
 
 void MainWindow::showHealth()
 {
-    {
-        const QSignalBlocker blocker(m_list);
-        m_list->clearSelection();
+    if (m_view != View::Health && !leave()) {
+        setView(m_view);
+        return;
     }
-    m_stack->setCurrentWidget(m_health);
+    ensureData();
+    setView(View::Health);
+    if (!m_health->toolsRead()) {
+        m_health->readingTools();
+        m_store->readTools();
+    }
+}
+
+void MainWindow::showSettings()
+{
+    if (m_view != View::Settings && !leave()) {
+        setView(m_view);
+        return;
+    }
+    ensureData();
+    setView(View::Settings);
+}
+
+void MainWindow::showNew()
+{
+    if (m_view == View::New) {
+        setView(m_view);
+        return;
+    }
+    if (!leave()) {
+        setView(m_view);
+        return;
+    }
+    ensureData();
+    if (!m_new->isDrafting())
+        m_new->startNew();
+    setView(View::New);
 }
 
 void MainWindow::setState(const AppState &state)
@@ -209,6 +749,66 @@ void MainWindow::setState(const AppState &state)
     m_state = state;
     m_activity.record(state, now());
     render();
+    offerCodes();
+}
+
+void MainWindow::offerCodes()
+{
+    QHash<QString, qint64> asked;
+    QString fresh;
+    for (const ConnectionRow &row : m_state->profiles) {
+        if (!row.needsCode())
+            continue;
+        asked.insert(row.id, row.codeUntil);
+        // the gateway asks again: a new code, shown again
+        if (m_codesAsked.value(row.id) != row.codeUntil && row.codeUntil > now() && fresh.isEmpty())
+            fresh = row.id;
+    }
+    m_codesAsked = asked;
+    if (fresh.isEmpty())
+        return;
+    // it comes whatever app is in front, as the code is wanted now; an edit
+    // in course keeps its place, and the side shows what waits
+    if (editing())
+        present();
+    else
+        showCode(fresh);
+}
+
+void MainWindow::showSignIn(const QString &profileId, QWidget *view)
+{
+    if (!view)
+        return;
+    m_page->setSignIn(profileId, view);
+    if (!m_state) {
+        present();
+        return;
+    }
+    for (const ConnectionRow &row : m_state->profiles) {
+        if (row.id != profileId)
+            continue;
+        const QString key = Describe::key(row);
+        // an edit in course keeps its place: the side shows what waits
+        if (!editing() || (m_view == View::Connection && m_shownKey == key))
+            showConnection(key);
+        present();
+        return;
+    }
+}
+
+void MainWindow::showCode(const QString &profileId)
+{
+    if (!m_state)
+        return;
+    for (const ConnectionRow &row : m_state->profiles) {
+        if (row.id != profileId)
+            continue;
+        showConnection(Describe::key(row));
+        present();
+        if (m_view == View::Connection && m_shownKey == Describe::key(row))
+            m_page->focusCode();
+        return;
+    }
 }
 
 void MainWindow::setFailed()
@@ -218,12 +818,14 @@ void MainWindow::setFailed()
     m_state.reset();
     m_list->clearState();
     m_health->setFailed();
-    m_empty->setTextIfChanged(tr("The state could not be read"));
-    m_stack->setCurrentWidget(m_empty);
-    m_serviceDot->set(Tone::Failed);
-    m_serviceText->setTextIfChanged(tr("The state could not be read"));
-    m_serviceButton->hide();
-    m_healthRow->hide();
+    if (m_view == View::Connection || m_view == View::Empty) {
+        m_emptyText->setTextIfChanged(tr("The state could not be read"));
+        m_emptyAdd->hide();
+        setView(View::Empty);
+    }
+    fillSide();
+    fillBanner();
+    updateMenus();
 }
 
 void MainWindow::render()
@@ -233,95 +835,241 @@ void MainWindow::render()
     const AppState &state = *m_state;
     m_list->setState(state, now());
     m_health->setState(state);
+    QSet<QString> busy;
+    for (const ConnectionRow &row : state.profiles) {
+        if (row.managed || row.pending)
+            busy.insert(row.id);
+    }
+    m_configuration->setBusy(busy);
+    m_new->setBusy(busy);
     fillSide();
-    if (showsHealth())
-        return;
-    if (m_list->selectedKey().isEmpty()) {
-        // the primary, or the first one
-        for (int i = 0; i < m_list->count(); ++i) {
-            const QString key = m_list->item(i)->data(ConnectionList::KeyRole).toString();
-            if (!key.isEmpty() && !m_list->item(i)->isHidden()) {
-                const QSignalBlocker blocker(m_list);
-                m_list->select(key);
+
+    // a profile just added, once the state has it
+    if (!m_pendingSelect.isEmpty()) {
+        for (const ConnectionRow &row : state.profiles) {
+            if (row.id == m_pendingSelect) {
+                m_shownKey = Describe::key(row);
+                m_pendingSelect.clear();
+                setView(View::Connection);
                 break;
             }
         }
     }
-    showChosen();
+    if (m_view == View::Connection || m_view == View::Empty) {
+        if (!shownRow() && m_pendingSelect.isEmpty()) {
+            // the primary, or the first one
+            m_shownKey.clear();
+            for (int i = 0; i < m_list->count(); ++i) {
+                const QString key = m_list->item(i)->data(ConnectionList::KeyRole).toString();
+                if (!key.isEmpty() && !m_list->item(i)->isHidden()) {
+                    m_shownKey = key;
+                    break;
+                }
+            }
+        }
+        showChosen();
+    }
+    fillBanner();
+    updateMenus();
 }
 
 void MainWindow::fillSide()
 {
-    const AppState &state = *m_state;
-    const ServiceState &s = state.service;
-    Tone tone = Tone::Failed;
-    QString text = tr("Service unreachable");
-    QString button;
+    using Badge = NavItem::Badge;
+    if (m_failed || !m_state) {
+        m_healthItem->setSubtitle(m_failed ? tr("The state could not be read") : QString());
+        m_healthItem->setBadge(m_failed ? Badge::Count : Badge::None, Tone::Failed, u"!"_s);
+        return;
+    }
+    const ServiceState &s = m_state->service;
+    m_healthItem->setToolTip(Describe::service(s));
     switch (s.kind) {
-    case ServiceState::Kind::Running:
-        tone = Tone::Up;
-        text = tr("Service running · %1").arg(s.version);
-        break;
+    case ServiceState::Kind::Running: {
+        const auto items = HealthPage::itemsOf(*m_state);
+        const bool serious = std::any_of(items.begin(), items.end(), [](const auto &i) {
+            return i.first == Tone::Failed || i.first == Tone::Warning;
+        });
+        if (items.isEmpty()) {
+            m_healthItem->setSubtitle(tr("All clear"));
+            m_healthItem->setBadge(Badge::Check);
+        } else {
+            m_healthItem->setSubtitle(tr("%n thing(s) to look at", nullptr, int(items.size())));
+            m_healthItem->setBadge(Badge::Count, serious ? Tone::Warning : Tone::Idle, QString::number(items.size()));
+        }
+        return;
+    }
     case ServiceState::Kind::NotRunning:
-        text = tr("Service not running");
-        button = tr("Install…");
-        break;
+        m_healthItem->setSubtitle(tr("Service not running"));
+        m_healthItem->setBadge(Badge::Count, Tone::Failed, u"!"_s);
+        return;
     case ServiceState::Kind::Outdated:
     case ServiceState::Kind::Unauthorized:
-        tone = Tone::Warning;
-        text = tr("Service needs an update");
-        button = tr("Update…");
-        break;
+        m_healthItem->setSubtitle(tr("Service needs an update"));
+        m_healthItem->setBadge(Badge::Count, Tone::Warning, u"!"_s);
+        return;
+    case ServiceState::Kind::Replaced:
+        m_healthItem->setSubtitle(tr("TunnelDeck was updated"));
+        m_healthItem->setBadge(Badge::Count, Tone::Warning, u"!"_s);
+        return;
     case ServiceState::Kind::Failed:
         break;
     }
-    m_serviceDot->set(tone);
-    m_serviceText->setTextIfChanged(text);
-    m_serviceText->setToolTip(Describe::service(s));
-    m_serviceButton->setText(button);
-    m_serviceButton->setVisible(!button.isEmpty() && ServiceInstaller::isAvailable());
-    m_serviceButton->setEnabled(!m_installer.isRunning());
+    m_healthItem->setSubtitle(tr("Service unreachable"));
+    m_healthItem->setBadge(Badge::Count, Tone::Failed, u"!"_s);
+}
 
-    const auto items = HealthPage::itemsOf(state);
-    const bool serious = std::any_of(items.begin(), items.end(), [](const auto &i) {
-        return i.first == Tone::Failed || i.first == Tone::Warning;
-    });
-    m_healthRow->show();
-    m_healthDot->set(items.isEmpty() ? Tone::Up : (serious ? Tone::Warning : Tone::Idle), false);
-    m_healthText->setTextIfChanged(items.isEmpty() ? tr("All clear")
-                                                   : tr("%n thing(s) to look at", nullptr, int(items.size())));
+void MainWindow::fillBanner()
+{
+    std::optional<Tone> tone;
+    QString text;
+    QString button;
+    QString action;
+    if (m_failed) {
+        tone = Tone::Failed;
+        text = tr("The state could not be read: the service may be down.");
+        button = tr("Diagnostics");
+        action = u"health"_s;
+    } else if (m_state) {
+        const ServiceState &s = m_state->service;
+        switch (s.kind) {
+        case ServiceState::Kind::Running:
+            break;
+        case ServiceState::Kind::NotRunning:
+            tone = Tone::Failed;
+            text = tr("The service is not running, so nothing can connect.");
+            button = tr("Install…");
+            break;
+        case ServiceState::Kind::Outdated:
+            tone = Tone::Warning;
+            text = tr("The service needs an update to work with this version of TunnelDeck.");
+            button = tr("Update…");
+            break;
+        case ServiceState::Kind::Unauthorized:
+            tone = Tone::Warning;
+            text = tr("This copy of TunnelDeck is not registered with the service yet.");
+            button = tr("Update…");
+            break;
+        case ServiceState::Kind::Replaced:
+            tone = Tone::Warning;
+            text = tr("TunnelDeck was updated: open it again to use the new version. The connections stay up.");
+            button = tr("Open Again");
+            break;
+        case ServiceState::Kind::Failed:
+            tone = Tone::Failed;
+            text = tr("The service could not be reached.");
+            button = tr("Diagnostics");
+            action = u"health"_s;
+            break;
+        }
+        // nothing to install with outside the app's bundle
+        if (!button.isEmpty() && action.isEmpty() && s.kind != ServiceState::Kind::Replaced
+            && !ServiceInstaller::isAvailable())
+            button.clear();
+    }
+    if (!tone && !m_loadProblem.isEmpty()) {
+        tone = Tone::Failed;
+        text = m_loadProblem;
+    }
+    // the Diagnostics page says it all itself
+    m_banner->setVisible(tone && m_view != View::Health);
+    if (!tone)
+        return;
+    m_bannerAction = action;
+    m_banner->setToneFill(*tone);
+    m_bannerText->setTextIfChanged(text);
+    m_bannerButton->setText(button);
+    m_bannerButton->setVisible(!button.isEmpty());
+    m_bannerButton->setEnabled(!m_installer.isRunning());
 }
 
 void MainWindow::showChosen()
 {
     if (!m_state)
         return;
-    const QString key = m_list->selectedKey();
     const AppState &state = *m_state;
-    for (const ConnectionRow &row : state.profiles + state.unmatched) {
-        if (Describe::key(row) == key) {
-            m_page->setRow(row, state, m_activity.of(key), now());
-            m_stack->setCurrentWidget(m_page);
-            return;
-        }
+    const ConnectionRow *row = shownRow();
+    if (!row) {
+        const bool none = state.profiles.isEmpty() && state.unmatched.isEmpty();
+        m_emptyText->setTextIfChanged(none ? tr("No connections yet") : tr("Choose a connection"));
+        m_emptyAdd->setVisible(none);
+        if (m_view != View::Empty)
+            setView(View::Empty);
+        return;
     }
-    m_empty->setTextIfChanged(state.profiles.isEmpty() && state.unmatched.isEmpty() ? tr("No profiles yet")
-                                                                                    : tr("Choose a connection"));
-    m_stack->setCurrentWidget(m_empty);
+    if (m_list->selectedKey() != m_shownKey) {
+        const QSignalBlocker blocker(m_list);
+        m_list->select(m_shownKey);
+    }
+    m_page->setRow(*row, state, m_activity.of(m_shownKey), now());
+    if (m_view != View::Connection)
+        setView(View::Connection);
+    if (m_page->tab() == ConnectionPage::Configuration)
+        loadConfiguration();
+}
+
+void MainWindow::ensureData()
+{
+    if (!m_dataRead)
+        reloadSettings();
+}
+
+void MainWindow::reloadSettings()
+{
+    const QJsonObject data = m_store->load();
+    m_dataRead = true;
+    const bool ok = data[u"ok"_s].toBool();
+    for (QWidget *w : {static_cast<QWidget *>(m_settings), static_cast<QWidget *>(m_configuration),
+                       static_cast<QWidget *>(m_new)})
+        w->setEnabled(ok);
+    if (!ok) {
+        m_loadProblem = tr("The profiles could not be read: %1. Mend the file, or move it away.")
+                            .arg(ServiceText::translate(data[u"error"_s].toString()));
+        fillBanner();
+        return;
+    }
+    m_loadProblem.clear();
+    m_data = data;
+    m_settings->setData(data);
+    m_configuration->setData(data);
+    m_new->setData(data);
+    fillBanner();
+}
+
+void MainWindow::loadConfiguration()
+{
+    const ConnectionRow *row = shownRow();
+    if (!row || row->id.isEmpty() || !m_pendingSelect.isEmpty())
+        return;
+    if (m_configuration->current() == row->id || m_configuration->isDirty())
+        return;
+    ensureData();
+    m_configuration->showProfile(row->id);
 }
 
 void MainWindow::installService()
 {
+    // the service turns this copy away whatever is installed: the new one
+    // has to be opened, and updates the service if it needs to
+    if (m_state && m_state->service.kind == ServiceState::Kind::Replaced) {
+        if (!Reopen::now()) {
+            auto *box = new QMessageBox(QMessageBox::Warning, windowTitle(),
+                                        tr("TunnelDeck could not be opened again. Quit it and open it yourself."),
+                                        QMessageBox::Ok, this);
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            box->open();
+        }
+        return;
+    }
     if (m_installer.isRunning())
         return;
     m_installer.install();
-    m_serviceButton->setEnabled(false);
+    m_bannerButton->setEnabled(false);
     m_health->setInstallable(ServiceInstaller::isAvailable(), true);
 }
 
 void MainWindow::installFinished(const QString &error)
 {
-    m_serviceButton->setEnabled(true);
+    m_bannerButton->setEnabled(true);
     m_health->setInstallable(ServiceInstaller::isAvailable(), false);
     // back from macOS's password dialog
     if (isVisible())
@@ -343,10 +1091,26 @@ void MainWindow::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
     m_tick.start();
+    // the menu bar comes with the Dock icon
+    Platform::showInDock(true);
+    Platform::setHelpMenu(m_helpMenu);
+    Platform::setWindowsMenu(m_windowMenu);
 }
 
 void MainWindow::hideEvent(QHideEvent *event)
 {
     QWidget::hideEvent(event);
     m_tick.stop();
+    // minimized, or hidden with the app, it is still open
+    if (!isVisible())
+        Platform::showInDock(false);
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (!leave()) {
+        event->ignore();
+        return;
+    }
+    QWidget::closeEvent(event);
 }

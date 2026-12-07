@@ -8,6 +8,7 @@ use std::io::Read;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
+use serde::Serialize;
 use tunneldeck_core::apply::Routing;
 use tunneldeck_core::cidr::Ipv4Cidr;
 use tunneldeck_core::forti::config::{self as forti, Gateway};
@@ -16,7 +17,7 @@ use tunneldeck_core::ipsec::config as ipsec;
 use tunneldeck_core::onepassword::Item;
 use tunneldeck_core::openconnect;
 use tunneldeck_core::openvpn::config::MAX_CONFIG;
-use tunneldeck_core::profile::{Profile, ProfileSet, StackParams};
+use tunneldeck_core::profile::{Profile, ProfileSet, Stack, StackParams};
 use tunneldeck_core::secret::Secret;
 use tunneldeck_core::validate;
 
@@ -182,6 +183,49 @@ pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Reque
     };
     let routing = routing(set, profile, item)?;
     Ok(Request::Connect { profile: profile.id.clone(), name: profile.name.clone(), routing, stack })
+}
+
+/// A field of the item that a profile reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ItemField {
+    pub name: &'static str,
+    /// Without it there is no connection.
+    pub required: bool,
+}
+
+/// The item's fields a profile of `stack` reads, as [`request`] and
+/// [`routing`] do: the stack's own, then the routing.
+pub fn item_fields(stack: Stack) -> Vec<ItemField> {
+    let field = |name, required| ItemField { name, required };
+    let mut out = match stack {
+        Stack::OpenVpn => vec![field("ovpn_file", true), field("username", false), field("password", false)],
+        Stack::Forti => vec![
+            field("host", true),
+            field("port", false),
+            field("username", true),
+            field("password", true),
+            field("realm", false),
+            field("trusted_cert", false),
+        ],
+        Stack::Ipsec => vec![
+            field("host", true),
+            field("host_backup", false),
+            field("username", true),
+            field("password", true),
+            field("psk", true),
+            field("local_id", false),
+            field("subnet", true),
+        ],
+        // to fill the login page in
+        Stack::Cisco => vec![field("username", false), field("password", false)],
+    };
+    out.extend([
+        field("routes", false),
+        field("routes_exclude", false),
+        field("dns_servers", false),
+        field("dns_domain", false),
+    ]);
+    out
 }
 
 /// What goes through the tunnel, from the item, for every stack:
@@ -481,5 +525,54 @@ mod tests {
         let relative = request(&set, &set.profiles[0], &item(&[("ovpn_file", "acme.ovpn")]));
         assert!(matches!(relative, Err(ConnectError::File { .. })));
         assert_eq!(expand("~/x.ovpn"), std::env::var_os("HOME").map(|h| PathBuf::from(h).join("x.ovpn")));
+    }
+
+    /// The settings window lists what `request` reads: each required field,
+    /// and only those, stops a connection when it is missing.
+    #[test]
+    fn the_fields_listed_are_the_ones_read() {
+        let dir = std::env::temp_dir().join(format!("td-fields-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let ovpn = dir.join("x.ovpn");
+        fs::write(&ovpn, "client\n").unwrap();
+        let ovpn = ovpn.to_str().unwrap().to_owned();
+        let value = |name: &str| match name {
+            "ovpn_file" => ovpn.clone(),
+            "host" | "host_backup" => "vpn.example.com".into(),
+            "port" => "10443".into(),
+            "trusted_cert" => "0".repeat(64),
+            "subnet" | "routes" => "10.0.0.0/8".into(),
+            "routes_exclude" => "10.1.0.0/16".into(),
+            "dns_servers" => "10.0.0.53".into(),
+            "dns_domain" => "corp.example".into(),
+            _ => "value".into(),
+        };
+        let set: ProfileSet = serde_json::from_str(
+            r#"{"version": 1, "profiles": [
+                {"id": "o", "name": "O", "stack": "openvpn", "credential": {"source": "1password", "vault": "W", "item": "O"}},
+                {"id": "f", "name": "F", "stack": "forti", "credential": {"source": "1password", "vault": "W", "item": "F"}},
+                {"id": "i", "name": "I", "stack": "ipsec", "ike": "aes256-sha256-modp2048", "esp": "aes256-sha256",
+                 "credential": {"source": "1password", "vault": "W", "item": "I"}}]}"#,
+        )
+        .unwrap();
+        for profile in &set.profiles {
+            let fields = item_fields(profile.stack());
+            let with = |skip: Option<&str>| {
+                let filled: Vec<(&str, String)> =
+                    fields.iter().filter(|f| Some(f.name) != skip).map(|f| (f.name, value(f.name))).collect();
+                let pairs: Vec<(&str, &str)> = filled.iter().map(|(n, v)| (*n, v.as_str())).collect();
+                item(&pairs)
+            };
+            request(&set, profile, &with(None)).unwrap_or_else(|e| panic!("{}: {e}", profile.id));
+            for f in &fields {
+                let result = request(&set, profile, &with(Some(f.name)));
+                if f.required {
+                    assert!(matches!(result, Err(ConnectError::Missing(n)) if n == f.name), "{} {}", profile.id, f.name);
+                } else {
+                    assert!(result.is_ok(), "{} {}", profile.id, f.name);
+                }
+            }
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

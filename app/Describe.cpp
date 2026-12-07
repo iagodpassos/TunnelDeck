@@ -145,6 +145,8 @@ QString Describe::service(const ServiceState &s)
         return tr("The installed service (%1) needs to be updated").arg(s.version);
     case ServiceState::Kind::Unauthorized:
         return tr("This copy of TunnelDeck is not registered with the service (%1)").arg(s.version);
+    case ServiceState::Kind::Replaced:
+        return tr("A new copy of TunnelDeck took this one's place: open it again to use it. The connections stay up.");
     case ServiceState::Kind::Failed:
         break;
     }

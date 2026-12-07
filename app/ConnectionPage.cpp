@@ -1,5 +1,7 @@
 #include "ConnectionPage.h"
 
+#include "CodeEntry.h"
+
 #include "Describe.h"
 #include "LogView.h"
 #include "ui/Widgets.h"
@@ -126,7 +128,7 @@ private:
     Ui::Text *m_suffix;
 };
 
-ConnectionPage::ConnectionPage(QWidget *parent)
+ConnectionPage::ConnectionPage(QWidget *configuration, QWidget *parent)
     : QWidget(parent)
 {
     // ---- the hero: who, where it stands, what can be done
@@ -176,10 +178,17 @@ ConnectionPage::ConnectionPage(QWidget *parent)
     m_noteText = new Ui::Text({}, 0.95, QFont::Normal, Ui::Text::Ink::Secondary);
     m_noteText->setWordWrap(true);
     m_noteText->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_code = new CodeEntry;
+    m_code->hide();
+    connect(m_code, &CodeEntry::answered, this, [this](const QString &id, const QString &code) {
+        emit codeAnswered(id, code);
+        fillNote(QDateTime::currentSecsSinceEpoch());
+    });
     auto *noteWords = new QVBoxLayout;
     noteWords->setSpacing(3);
     noteWords->addWidget(m_noteTitle);
     noteWords->addWidget(m_noteText);
+    noteWords->addWidget(m_code);
     auto *noteLayout = new QHBoxLayout(m_note);
     noteLayout->setContentsMargins(16, 12, 16, 12);
     noteLayout->setSpacing(14);
@@ -294,21 +303,86 @@ ConnectionPage::ConnectionPage(QWidget *parent)
 
     m_log = new LogView;
 
-    m_tabs = new Ui::Segmented({tr("Overview"), tr("Routes"), tr("Log")});
+    m_tabs = new Ui::Segmented({tr("Overview"), tr("Routes"), tr("Log"), tr("Configuration")});
     m_pages = new QStackedWidget;
     m_pages->addWidget(scrolling(overview));
     m_pages->addWidget(scrolling(routesPage));
     m_pages->addWidget(m_log);
-    connect(m_tabs, &Ui::Segmented::currentChanged, m_pages, &QStackedWidget::setCurrentIndex);
+    m_pages->addWidget(configuration ? configuration : new QWidget);
+    connect(m_tabs, &Ui::Segmented::currentChanged, this, [this](int i) {
+        m_pages->setCurrentIndex(i);
+        // the form has the room the note and the numbers took
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        fillNote(now);
+        fillTiles(now);
+        emit tabChanged(Tab(i));
+    });
+
+    // ---- the sign-in's page, when the user is needed there
+    m_signIn = new QWidget;
+    auto *signInTitle = new Ui::Text(tr("Sign-In Page"), 1.0, QFont::DemiBold);
+    auto *giveUp = new Ui::Button(tr("Cancel Sign-In"), Ui::Button::Kind::Link);
+    giveUp->setTone(Tone::Failed);
+    connect(giveUp, &QPushButton::clicked, this, [this] { emit signInCancelled(m_signInId); });
+    auto *signInTop = new QHBoxLayout;
+    signInTop->addWidget(signInTitle);
+    signInTop->addStretch(1);
+    signInTop->addWidget(giveUp);
+    m_signInLayout = new QVBoxLayout(m_signIn);
+    m_signInLayout->setContentsMargins(0, 0, 0, 0);
+    m_signInLayout->setSpacing(8);
+    m_signInLayout->addLayout(signInTop);
+    m_signIn->hide();
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(22, 4, 22, 20);
+    layout->setContentsMargins(22, 18, 22, 20);
     layout->setSpacing(14);
     layout->addWidget(m_hero);
     layout->addWidget(m_note);
     layout->addWidget(m_tiles);
+    layout->addWidget(m_signIn, 1);
     layout->addWidget(m_tabs, 0, Qt::AlignLeft);
     layout->addWidget(m_pages, 1);
+}
+
+void ConnectionPage::setSignIn(const QString &profileId, QWidget *view)
+{
+    m_signInId = profileId;
+    if (view != m_signInView) {
+        m_signInView = view;
+        if (view) {
+            m_signInLayout->addWidget(view, 1);
+            // the login is over: back to the tabs
+            connect(view, &QObject::destroyed, this, &ConnectionPage::placeSignIn, Qt::QueuedConnection);
+        }
+    }
+    placeSignIn();
+}
+
+bool ConnectionPage::showsSignIn() const
+{
+    return m_signInView && !m_row.id.isEmpty() && m_row.id == m_signInId;
+}
+
+void ConnectionPage::placeSignIn()
+{
+    const bool signIn = showsSignIn();
+    const bool ours = !m_row.id.isEmpty();
+    m_signIn->setVisible(signIn);
+    m_tabs->setVisible(ours && !signIn);
+    m_pages->setVisible(ours && !signIn);
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    fillNote(now);
+    fillTiles(now);
+    // "Show Sign-In" has nothing more to show
+    if (m_mainAction == u"signin")
+        m_main->setVisible(!signIn);
+}
+
+void ConnectionPage::focusCode()
+{
+    if (m_row.needsCode())
+        m_code->focusField();
 }
 
 void ConnectionPage::showTab(Tab tab)
@@ -316,12 +390,17 @@ void ConnectionPage::showTab(Tab tab)
     m_tabs->setCurrent(tab);
 }
 
+ConnectionPage::Tab ConnectionPage::tab() const
+{
+    return Tab(m_tabs->current());
+}
+
 void ConnectionPage::setRow(const ConnectionRow &row, const AppState &state, const QList<Activity::Event> &events,
                             qint64 now)
 {
-    const bool other = Describe::key(row) != Describe::key(m_row);
     m_row = row;
-    if (other)
+    // the same tab for the next one, which only what TunnelDeck only sees lacks
+    if (row.id.isEmpty())
         showTab(Overview);
     fillHero(state, now);
     fillNote(now);
@@ -330,9 +409,7 @@ void ConnectionPage::setRow(const ConnectionRow &row, const AppState &state, con
     fillRoutes();
     m_log->setProfile(row.id);
     // what TunnelDeck only sees has nothing more to show
-    const bool ours = !row.id.isEmpty();
-    m_tabs->setVisible(ours);
-    m_pages->setVisible(ours);
+    placeSignIn();
 }
 
 void ConnectionPage::fillHero(const AppState &state, qint64 now)
@@ -355,8 +432,8 @@ void ConnectionPage::fillHero(const AppState &state, qint64 now)
         if (row.kind == u"cisco" && !row.pendingText.isEmpty())
             main = u"signin"_s;
     } else if (row.needsCode()) {
-        main = u"code"_s;
-        second = u"disconnect"_s;
+        // the code goes in the note under it
+        main = u"disconnect"_s;
     } else if (row.managed && row.failed()) {
         main = u"connect"_s;
         second = u"dismiss"_s;
@@ -385,11 +462,6 @@ void ConnectionPage::fillHero(const AppState &state, qint64 now)
             b->setKind(Ui::Button::Kind::Plain);
             b->setTone(std::nullopt);
             b->setGlyph(std::nullopt);
-        } else if (action == u"code") {
-            b->setText(tr("Enter Code"));
-            b->setKind(Ui::Button::Kind::Tinted);
-            b->setTone(Tone::Input);
-            b->setGlyph(Icons::Name::Key);
         } else if (action == u"signin") {
             b->setText(tr("Show Sign-In"));
             b->setKind(Ui::Button::Kind::Tinted);
@@ -420,15 +492,22 @@ void ConnectionPage::fillNote(qint64 now)
     } else if (row.pending && row.pendingNeedsUser) {
         tone = Tone::Input;
         title = tr("The sign-in needs you");
-        text = row.pendingText;
+        text = row.pendingText == title ? QString() : row.pendingText;
+        if (text.isEmpty() && showsSignIn())
+            text = tr("Finish signing in on the page below.");
     } else if (row.needsCode()) {
         tone = Tone::Input;
         ring = true;
         title = tr("%1 asks for a one-time code").arg(Describe::name(row));
+        m_code->ask(row.id, row.codeUntil, now);
         const qint64 left = qMax<qint64>(0, row.codeUntil - now);
-        text = left > 0 ? tr("Type the code sent to you, or shown by your authenticator app: %n second(s) left.",
-                             nullptr, int(left))
-                        : tr("The time to give the code ran out.");
+        if (m_code->sent())
+            text = tr("Code sent: waiting for the server to take it.");
+        else if (left > 0)
+            text = tr("Type the code sent to you, or shown by your authenticator app: %n second(s) left.", nullptr,
+                      int(left));
+        else
+            text = tr("The time to give the code ran out.");
     } else if (row.managed && row.expired() && !row.pending) {
         tone = Tone::Warning;
         title = tr("The session expired");
@@ -458,7 +537,9 @@ void ConnectionPage::fillNote(qint64 now)
         title = tr("Not connected");
         text = tr("Its routes and DNS go in place when it connects, and come out when it disconnects.");
     }
-    m_note->setVisible(tone.has_value());
+    m_code->setVisible(row.needsCode());
+    // what waits for the user stays in sight over the form too
+    m_note->setVisible(tone.has_value() && (tab() != Configuration || *tone == Tone::Input));
     if (!tone)
         return;
     m_note->setToneFill(*tone == Tone::Idle ? std::nullopt : tone);
@@ -479,7 +560,7 @@ void ConnectionPage::fillTiles(qint64 now)
 {
     const ConnectionRow &row = m_row;
     const bool live = row.managed && (row.connected() || row.session == u"reconnecting");
-    m_tiles->setVisible(live);
+    m_tiles->setVisible(live && tab() != Configuration && !showsSignIn());
     if (!live)
         return;
     const qint64 up = row.since > 0 ? now - row.since : 0;
@@ -600,8 +681,6 @@ void ConnectionPage::act(bool main)
         emit connectRequested(id);
     else if (action == u"disconnect" || action == u"dismiss")
         emit disconnectRequested(id);
-    else if (action == u"code")
-        emit codeRequested(id);
     else if (action == u"signin")
         emit signInRequested(id);
 }
@@ -617,6 +696,8 @@ void ConnectionPage::showMore()
     if (!m_row.id.isEmpty()) {
         menu.addSeparator();
         connect(menu.addAction(tr("Show Log")), &QAction::triggered, this, [this] { showTab(Log); });
+        connect(menu.addAction(tr("Edit Configuration")), &QAction::triggered, this,
+                [this] { showTab(Configuration); });
     }
     menu.exec(m_more->mapToGlobal(QPoint(0, m_more->height() + 4)));
 }

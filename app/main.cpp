@@ -1,10 +1,12 @@
 #include "Backend.h"
-#include "CodeDialog.h"
 #include "MainWindow.h"
 #include "Notifier.h"
 #include "Platform.h"
+#include "Preferences.h"
+#include "Reopen.h"
 #include "SamlLogin.h"
 #include "ServiceText.h"
+#include "SettingsStore.h"
 #include "Translations.h"
 #include "TrayController.h"
 
@@ -37,6 +39,8 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("TunnelDeck"));
     QApplication::setApplicationVersion(QStringLiteral(TUNNELDECK_VERSION));
+    // to tell, later, that an update took this copy's place
+    Reopen::remember();
     Translations::install();
     Platform::becomeTrayApp();
 
@@ -51,10 +55,10 @@ int main(int argc, char **argv)
     }
 
     Backend backend;
-    MainWindow panel;
+    SettingsStore store;
+    MainWindow panel(&store);
     TrayController tray;
     SamlLogin signIn;
-    CodePrompts codes;
     Notices notices;
     Notifier notifier;
     QObject::connect(&backend, &Backend::signInNeeded, &signIn, [&](const QString &id) {
@@ -69,6 +73,11 @@ int main(int argc, char **argv)
             qInfo("TunnelDeck: the gateway of %s says: %s", qPrintable(result.name), qPrintable(result.message));
         backend.signInFinished(result.id, result.error);
     });
+    // the sign-in's page shows in the window, at its connection
+    signIn.setHosted(true);
+    QObject::connect(&signIn, &SamlLogin::viewRequested, &panel,
+                     [&](const QString &id) { panel.showSignIn(id, signIn.view()); });
+    QObject::connect(&panel, &MainWindow::signInCancelled, &signIn, &SamlLogin::cancel);
     QObject::connect(&tray, &TrayController::signInRequested, &signIn, &SamlLogin::present);
     QObject::connect(&panel, &MainWindow::signInRequested, &signIn, &SamlLogin::present);
     QObject::connect(&backend, &Backend::stateChanged, &tray, &TrayController::setState);
@@ -93,26 +102,35 @@ int main(int argc, char **argv)
         panel.installService();
     });
     QObject::connect(&tray, &TrayController::quitRequested, &app, &QApplication::quit);
+    QObject::connect(&panel, &MainWindow::quitRequested, &app, &QApplication::quit);
+    QObject::connect(&tray, &TrayController::settingsRequested, &panel, [&panel] {
+        panel.showSettings();
+        panel.present();
+    });
+    // a profile added, renamed or removed shows everywhere at once
+    QObject::connect(&store, &SettingsStore::changed, &backend, &Backend::refresh);
     QObject::connect(&tray, &TrayController::connectRequested, &backend, &Backend::connectProfile);
     QObject::connect(&tray, &TrayController::disconnectRequested, &backend, &Backend::disconnectProfile);
     QObject::connect(&panel, &MainWindow::connectRequested, &backend, &Backend::connectProfile);
     QObject::connect(&panel, &MainWindow::disconnectRequested, &backend, &Backend::disconnectProfile);
     QObject::connect(&backend, &Backend::actionFailed, &app, &showActionFailure);
-    QObject::connect(&backend, &Backend::stateChanged, &codes, &CodePrompts::setState);
-    QObject::connect(&codes, &CodePrompts::answered, &backend, &Backend::answer);
-    QObject::connect(&codes, &CodePrompts::cancelled, &backend, &Backend::disconnectProfile);
-    QObject::connect(&tray, &TrayController::codeRequested, &codes, &CodePrompts::present);
-    QObject::connect(&panel, &MainWindow::codeRequested, &codes, &CodePrompts::present);
+    // the code goes in the connection's page, in the window
+    QObject::connect(&panel, &MainWindow::codeAnswered, &backend, &Backend::answer);
+    QObject::connect(&tray, &TrayController::codeRequested, &panel, &MainWindow::showCode);
 
     // what the user should hear of while looking elsewhere
     QObject::connect(&backend, &Backend::stateChanged, &notifier,
-                     [&](const AppState &state) { notifier.apply(notices.update(state)); });
+                     [&](const AppState &state) {
+                         Notices::Changes changes = notices.update(state);
+                         Preferences::filter(changes);
+                         notifier.apply(changes);
+                     });
     QObject::connect(&notifier, &Notifier::fallback, &tray, &TrayController::showMessage);
     QObject::connect(&tray, &TrayController::messageClicked, &notifier, &Notifier::fallbackClicked);
     QObject::connect(&notifier, &Notifier::clicked, &panel, [&](const QString &key, const QString &id, int action) {
         switch (Notice::Action(action)) {
         case Notice::Action::Code:
-            codes.present(id);
+            panel.showCode(id);
             break;
         case Notice::Action::SignIn:
             signIn.present();

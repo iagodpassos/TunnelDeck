@@ -1,7 +1,7 @@
 #include "TrayController.h"
 
 #include "Describe.h"
-#include "Platform.h"
+#include "Preferences.h"
 #include "ui/Widgets.h"
 
 #include <QGuiApplication>
@@ -36,12 +36,16 @@ TrayController::TrayController(QObject *parent)
     : QObject(parent)
 {
 #ifdef Q_OS_MACOS
-    // with a menu set, macOS would open it on any click
+    // with a menu set, macOS would open it on any click; both clicks open
+    // the window or the quick panel there
 #else
     m_icon.setContextMenu(&m_menu);
 #endif
     connect(&m_icon, &QSystemTrayIcon::activated, this, &TrayController::activated);
-    connect(&m_menu, &QMenu::aboutToShow, this, &TrayController::refreshRequested);
+    connect(&m_menu, &QMenu::aboutToShow, this, [this] {
+        m_menuOpen = true;
+        emit refreshRequested();
+    });
     connect(&m_menu, &QMenu::aboutToHide, this, &TrayController::menuClosed);
 
     connect(&m_panel, &QuickPanel::connectRequested, this, &TrayController::connectRequested);
@@ -57,11 +61,10 @@ TrayController::TrayController(QObject *parent)
     connect(&m_panel, &QuickPanel::healthRequested, this, &TrayController::healthRequested);
     connect(&m_panel, &QuickPanel::installRequested, this, &TrayController::installRequested);
     connect(&m_panel, &QuickPanel::quitRequested, this, &TrayController::quitRequested);
+    connect(&m_panel, &QuickPanel::settingsRequested, this, &TrayController::settingsRequested);
 
     connect(&m_icon, &QSystemTrayIcon::messageClicked, this, &TrayController::messageClicked);
     connect(&m_frames, &QTimer::timeout, this, &TrayController::animate);
-    m_release.setInterval(10ms);
-    connect(&m_release, &QTimer::timeout, this, &TrayController::released);
     m_icon.setIcon(TrayIcon::make(TrayIcon::Kind::Idle));
     m_icon.setToolTip(QStringLiteral("TunnelDeck"));
     rebuild();
@@ -137,18 +140,15 @@ void TrayController::activated(QSystemTrayIcon::ActivationReason reason)
     switch (reason) {
     case QSystemTrayIcon::Trigger:
         // a control-click is a right click on a Mac
-        if (QGuiApplication::queryKeyboardModifiers() & Qt::MetaModifier)
-            menuWhenReleased();
-        else
-            togglePanel();
+        click(QGuiApplication::queryKeyboardModifiers() & Qt::MetaModifier);
         break;
     case QSystemTrayIcon::Context:
+        // elsewhere the system opens the menu
 #ifdef Q_OS_MACOS
-        menuWhenReleased();
+        click(true);
 #endif
         break;
     case QSystemTrayIcon::DoubleClick:
-        m_release.stop();
         m_panel.hide();
         emit panelRequested();
         break;
@@ -157,31 +157,14 @@ void TrayController::activated(QSystemTrayIcon::ActivationReason reason)
     }
 }
 
-void TrayController::menuWhenReleased()
+void TrayController::click(bool right)
 {
-    // A Mac reports the click as the button goes down, from within the icon's
-    // own handling of it: the menu waits for that to be over.
-    m_held.start();
-    m_release.start();
-}
-
-void TrayController::released()
-{
-    if (Platform::mouseButtonsDown() && m_held.elapsed() < 2000)
+    if (Preferences::onClick(right) == Preferences::Click::Panel) {
+        togglePanel();
         return;
-    m_release.stop();
-    showMenu();
-}
-
-void TrayController::showMenu()
-{
+    }
     m_panel.hide();
-    m_menuOpen = true;
-    Platform::popUpMenu(&m_menu, m_icon.geometry());
-#ifdef Q_OS_MACOS
-    // the system's menu is back only once it closed
-    menuClosed();
-#endif
+    emit panelRequested();
 }
 
 void TrayController::menuClosed()
@@ -253,6 +236,7 @@ void TrayController::rebuild()
     m_menu.addSeparator();
     connect(m_menu.addAction(tr("Open TunnelDeck")), &QAction::triggered, this,
             &TrayController::panelRequested);
+    connect(m_menu.addAction(tr("Settings…")), &QAction::triggered, this, &TrayController::settingsRequested);
     connect(m_menu.addAction(tr("Quit")), &QAction::triggered, this, &TrayController::quitRequested);
 }
 

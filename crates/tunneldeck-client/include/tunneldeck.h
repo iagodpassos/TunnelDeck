@@ -26,6 +26,32 @@ char *td_disconnect(const char *profile_id);
  * Returns as td_connect does. */
 char *td_answer(const char *profile_id, const char *code);
 
+/* What the settings window starts from: the profiles in the order of the
+ * file, the settings they share, the defaults and the item's fields each
+ * stack reads, with "ok": true; or {"ok": false, "error": "..."}. */
+char *td_settings_json(void);
+
+/* Saves a profile, as profiles.json has it: in place of the one whose id is
+ * `replacing`, or as a new one when that is null. Returns {"ok": true,
+ * "id": "..."} or a failure naming the "field" at fault, if any. */
+char *td_profile_put(const char *profile_json, const char *replacing);
+
+/* Removes a profile. Returns as td_connect does. */
+char *td_profile_remove(const char *profile_id);
+
+/* Saves the settings the profiles share. Returns as td_profile_put does,
+ * without the id. */
+char *td_settings_put(const char *settings_json);
+
+/* Reads a profile's item, saved or not, and tells which fields were found
+ * and what would stop the connection; never a value. Blocks, for minutes if
+ * 1Password asks: call it off the main thread. */
+char *td_profile_check(const char *profile_json);
+
+/* The programs the connections depend on: {"ok": true, "tools": [...]}.
+ * Runs them: call it off the main thread. */
+char *td_tools_json(void);
+
 /* A SAML login in progress. */
 typedef struct TdSamlLogin TdSamlLogin;
 

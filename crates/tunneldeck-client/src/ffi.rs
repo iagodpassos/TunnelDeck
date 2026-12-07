@@ -12,13 +12,13 @@ use serde_json::json;
 use tunneldeck_core::apply::Routing;
 use tunneldeck_core::cisco;
 use tunneldeck_core::overview::{self, Overview};
-use tunneldeck_core::profile::{Profile, StackParams};
+use tunneldeck_core::profile::{Profile, Settings, StackParams};
 use tunneldeck_core::secret::Secret;
 use zeroize::Zeroize;
 
 use crate::saml::Login;
 use crate::service::{self, Endpoint, Status};
-use crate::{collect, connect, onepassword, paths, store};
+use crate::{collect, connect, doctor, onepassword, paths, settings, store};
 
 #[derive(Serialize)]
 struct State {
@@ -122,6 +122,138 @@ pub extern "C" fn td_state_json() -> *mut c_char {
         .ok()
         .flatten()
         .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// `value`, an object, with `"ok": true` added.
+fn success(value: &impl Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::Object(mut map)) => {
+            map.insert("ok".into(), json!(true));
+            serde_json::Value::Object(map).to_string()
+        }
+        Ok(_) => failure("not an object"),
+        Err(e) => failure(e),
+    }
+}
+
+fn edit_failure(e: &settings::EditError) -> String {
+    json!({"ok": false, "error": e.to_string(), "field": e.field()}).to_string()
+}
+
+fn guarded(f: impl FnOnce() -> String) -> *mut c_char {
+    into_c(catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| failure("internal error")))
+}
+
+/// What the settings window starts from: the profiles, in the order of the
+/// file, the settings they share, the defaults of what can be left blank
+/// and the item's fields each stack reads. Returns that object with
+/// `"ok": true`, or `{"ok": false, "error": "..."}`.
+#[unsafe(no_mangle)]
+pub extern "C" fn td_settings_json() -> *mut c_char {
+    guarded(|| match settings::editable(&paths::profiles()) {
+        Ok(editable) => success(&editable),
+        Err(e) => failure(e),
+    })
+}
+
+/// Saves a profile, given as `profiles.json` has it: in place of the one
+/// whose id is `replacing`, or as a new one when that is null. Returns
+/// `{"ok": true, "id": "..."}`, or a failure that names the `field` at
+/// fault when there is one.
+///
+/// # Safety
+///
+/// Both must be null or valid C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_profile_put(profile_json: *const c_char, replacing: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let (json, replacing) = (unsafe { borrow(profile_json) }, unsafe { borrow(replacing) });
+    guarded(|| {
+        let profile: Profile = match json.map(serde_json::from_str) {
+            Some(Ok(profile)) => profile,
+            Some(Err(e)) => return failure(e),
+            None => return failure("no profile given"),
+        };
+        match settings::put_profile(&paths::profiles(), profile, replacing) {
+            Ok(id) => json!({"ok": true, "id": id}).to_string(),
+            Err(e) => edit_failure(&e),
+        }
+    })
+}
+
+/// Removes a profile. Returns as [`td_connect`] does.
+///
+/// # Safety
+///
+/// `profile_id` must be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_profile_remove(profile_id: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let Some(id) = (unsafe { borrow(profile_id) }) else { return into_c(failure("no profile given")) };
+    guarded(|| match settings::remove_profile(&paths::profiles(), id) {
+        Ok(()) => json!({"ok": true}).to_string(),
+        Err(e) => edit_failure(&e),
+    })
+}
+
+/// Saves the settings the profiles share, given as `profiles.json` has
+/// them. Returns as [`td_profile_put`] does, without the id.
+///
+/// # Safety
+///
+/// `settings_json` must be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_settings_put(settings_json: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let json = unsafe { borrow(settings_json) };
+    guarded(|| {
+        let shared: Settings = match json.map(serde_json::from_str) {
+            Some(Ok(shared)) => shared,
+            Some(Err(e)) => return failure(e),
+            None => return failure("no settings given"),
+        };
+        match settings::put_settings(&paths::profiles(), shared) {
+            Ok(()) => json!({"ok": true}).to_string(),
+            Err(e) => edit_failure(&e),
+        }
+    })
+}
+
+/// Reads the item of a profile, saved or not (given as `profiles.json` has
+/// it), and tells which fields were found and what would stop it from
+/// connecting; never a value. Blocks, for minutes if 1Password asks for
+/// approval: call it off the main thread. Returns the check with
+/// `"ok": true`, or a failure.
+///
+/// # Safety
+///
+/// `profile_json` must be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_profile_check(profile_json: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let json = unsafe { borrow(profile_json) };
+    guarded(|| {
+        let profile: Profile = match json.map(serde_json::from_str) {
+            Some(Ok(profile)) => profile,
+            Some(Err(e)) => return failure(e),
+            None => return failure("no profile given"),
+        };
+        match settings::check(&paths::profiles(), &profile) {
+            Ok(check) => success(&check),
+            Err(e) => failure(e),
+        }
+    })
+}
+
+/// The programs the connections depend on, where they are and their
+/// version: `{"ok": true, "tools": [...]}`. Runs each of them: call it off
+/// the main thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn td_tools_json() -> *mut c_char {
+    guarded(|| {
+        let set = store::load(&paths::profiles()).unwrap_or_default();
+        json!({"ok": true, "tools": doctor::tools(&set.settings)}).to_string()
+    })
 }
 
 fn into_c(json: String) -> *mut c_char {
@@ -437,6 +569,93 @@ mod tests {
             td_secret_free(std::ptr::null_mut());
             td_secret_free(CString::new("secret").unwrap().into_raw());
         }
+    }
+
+    /// What the settings window is given, in a file its tests read too.
+    /// Regenerate it with `UPDATE_FIXTURES=1 cargo test`.
+    #[test]
+    fn settings_match_the_fixture_of_the_app() {
+        use std::path::Path;
+
+        use tunneldeck_core::onepassword::Item;
+
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/tests/settings.json");
+        let set: tunneldeck_core::profile::ProfileSet = serde_json::from_str(
+            r#"{"version": 1, "settings": {"always_local_hosts": ["192.0.2.53"]}, "profiles": [
+                {"id": "branch", "name": "Branch & Co", "stack": "openvpn", "ovpn_file": "~/vpn/branch.ovpn",
+                 "credential": {"source": "1password", "vault": "Work", "item": "VPN Branch"}},
+                {"id": "head-office", "name": "Head Office", "primary": true, "stack": "cisco",
+                 "server": "vpn.example.com", "usergroup": "STAFF", "aliases": {"routes": "subnet"},
+                 "credential": {"source": "1password", "vault": "Work", "item": "VPN Head Office"}},
+                {"id": "acme", "name": "Acme", "stack": "forti", "aliases": {"port": "porta"},
+                 "credential": {"source": "1password", "vault": "Work", "item": "VPN Acme", "account": "acme"}},
+                {"id": "lab", "name": "Lab", "stack": "ipsec", "ike": "aes256-sha256-modp2048", "esp": "aes256-sha256",
+                 "credential": {"source": "1password", "vault": "Work", "item": "VPN Lab"}}]}"#,
+        )
+        .unwrap();
+        let acme = set.get("acme").unwrap().clone();
+        let item = Item::parse(
+            r#"{"title": "VPN Acme", "fields": [
+                {"id": "a", "label": "host", "value": "vpn.example.com"},
+                {"id": "b", "label": "porta", "value": "10443"},
+                {"id": "c", "label": "username", "value": "alice"},
+                {"id": "d", "label": "routes", "value": "10.1.0.0/16 10.2.0.0/16"},
+                {"id": "e", "label": "dns_domain", "value": "corp.example"}]}"#,
+        )
+        .unwrap();
+        let check = settings::check_item(&set, &acme, &item);
+        let tools = vec![
+            doctor::Tool { name: "op", stack: None, path: Some("/opt/homebrew/bin/op".into()), version: Some("2.30.0".into()) },
+            doctor::Tool {
+                name: "openvpn",
+                stack: Some(tunneldeck_core::profile::Stack::OpenVpn),
+                path: Some("/opt/homebrew/sbin/openvpn".into()),
+                version: Some("OpenVPN 2.7.0 arm64-apple-darwin".into()),
+            },
+            doctor::Tool { name: "charon", stack: Some(tunneldeck_core::profile::Stack::Ipsec), path: None, version: None },
+        ];
+        let editable = settings::editable_of(
+            set,
+            Path::new("/Users/someone/Library/Application Support/TunnelDeck/profiles.json"),
+            Some(Path::new("/opt/homebrew/bin/op")),
+        );
+        let parse = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
+        let fixture = json!({
+            "editable": parse(success(&editable)),
+            "check": parse(success(&check)),
+            "tools": json!({"ok": true, "tools": tools}),
+        });
+        let text = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
+        if std::env::var_os("UPDATE_FIXTURES").is_some() {
+            std::fs::write(path, &text).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    }
+
+    /// Only what fails before the file is read: the real one is the user's.
+    #[test]
+    fn settings_calls_fail_cleanly() {
+        let read = |ptr: *mut c_char| {
+            // SAFETY: just returned by this library, and released only once.
+            let v: serde_json::Value = unsafe {
+                let v = serde_json::from_str(CStr::from_ptr(ptr).to_str().unwrap()).unwrap();
+                td_string_free(ptr);
+                v
+            };
+            assert_eq!(v["ok"], false, "{v}");
+            assert!(v["error"].is_string());
+        };
+        // SAFETY: valid arguments.
+        unsafe {
+            read(td_profile_put(std::ptr::null(), std::ptr::null()));
+            read(td_profile_put(c"{".as_ptr(), std::ptr::null()));
+            read(td_profile_put(cr#"{"id": "x", "name": "X", "stack": "nope"}"#.as_ptr(), c"x".as_ptr()));
+            read(td_profile_remove(std::ptr::null()));
+            read(td_settings_put(cr#"{"always_local_hosts": ["not an address"]}"#.as_ptr()));
+            read(td_profile_check(c"[]".as_ptr()));
+        }
+        assert_eq!(success(&json!({"a": 1})), r#"{"a":1,"ok":true}"#);
+        assert!(success(&json!([1])).contains(r#""ok":false"#));
     }
 
     #[test]

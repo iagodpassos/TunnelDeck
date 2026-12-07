@@ -29,6 +29,14 @@ enum class Name {
     Info,
     Close,
     Server,
+    Gear,
+    Plus,
+    Bell,
+    Wrench,
+    Folder,
+    Ring,
+    Dash,
+    Pointer,
 };
 
 // `size` is in device-independent pixels.

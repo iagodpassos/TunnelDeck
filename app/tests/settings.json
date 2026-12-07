@@ -1,0 +1,311 @@
+{
+  "check": {
+    "dns_domains": 1,
+    "dns_servers": 0,
+    "excluded": 0,
+    "fields": [
+      {
+        "found": "host",
+        "name": "host",
+        "required": true
+      },
+      {
+        "found": "porta",
+        "name": "port",
+        "required": false
+      },
+      {
+        "found": "username",
+        "name": "username",
+        "required": true
+      },
+      {
+        "found": null,
+        "name": "password",
+        "required": true
+      },
+      {
+        "found": null,
+        "name": "realm",
+        "required": false
+      },
+      {
+        "found": null,
+        "name": "trusted_cert",
+        "required": false
+      },
+      {
+        "found": "routes",
+        "name": "routes",
+        "required": false
+      },
+      {
+        "found": null,
+        "name": "routes_exclude",
+        "required": false
+      },
+      {
+        "found": null,
+        "name": "dns_servers",
+        "required": false
+      },
+      {
+        "found": "dns_domain",
+        "name": "dns_domain",
+        "required": false
+      }
+    ],
+    "labels": [
+      "host",
+      "porta",
+      "username",
+      "routes",
+      "dns_domain"
+    ],
+    "ok": true,
+    "problem": "the item has no \"password\" field",
+    "routes": 2,
+    "title": "VPN Acme"
+  },
+  "editable": {
+    "defaults": {
+      "idp_hosts": [
+        "login.microsoftonline.com"
+      ],
+      "web_user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    },
+    "fields": {
+      "cisco": [
+        {
+          "name": "username",
+          "required": false
+        },
+        {
+          "name": "password",
+          "required": false
+        },
+        {
+          "name": "routes",
+          "required": false
+        },
+        {
+          "name": "routes_exclude",
+          "required": false
+        },
+        {
+          "name": "dns_servers",
+          "required": false
+        },
+        {
+          "name": "dns_domain",
+          "required": false
+        }
+      ],
+      "forti": [
+        {
+          "name": "host",
+          "required": true
+        },
+        {
+          "name": "port",
+          "required": false
+        },
+        {
+          "name": "username",
+          "required": true
+        },
+        {
+          "name": "password",
+          "required": true
+        },
+        {
+          "name": "realm",
+          "required": false
+        },
+        {
+          "name": "trusted_cert",
+          "required": false
+        },
+        {
+          "name": "routes",
+          "required": false
+        },
+        {
+          "name": "routes_exclude",
+          "required": false
+        },
+        {
+          "name": "dns_servers",
+          "required": false
+        },
+        {
+          "name": "dns_domain",
+          "required": false
+        }
+      ],
+      "ipsec": [
+        {
+          "name": "host",
+          "required": true
+        },
+        {
+          "name": "host_backup",
+          "required": false
+        },
+        {
+          "name": "username",
+          "required": true
+        },
+        {
+          "name": "password",
+          "required": true
+        },
+        {
+          "name": "psk",
+          "required": true
+        },
+        {
+          "name": "local_id",
+          "required": false
+        },
+        {
+          "name": "subnet",
+          "required": true
+        },
+        {
+          "name": "routes",
+          "required": false
+        },
+        {
+          "name": "routes_exclude",
+          "required": false
+        },
+        {
+          "name": "dns_servers",
+          "required": false
+        },
+        {
+          "name": "dns_domain",
+          "required": false
+        }
+      ],
+      "openvpn": [
+        {
+          "name": "ovpn_file",
+          "required": true
+        },
+        {
+          "name": "username",
+          "required": false
+        },
+        {
+          "name": "password",
+          "required": false
+        },
+        {
+          "name": "routes",
+          "required": false
+        },
+        {
+          "name": "routes_exclude",
+          "required": false
+        },
+        {
+          "name": "dns_servers",
+          "required": false
+        },
+        {
+          "name": "dns_domain",
+          "required": false
+        }
+      ]
+    },
+    "ok": true,
+    "op_found": "/opt/homebrew/bin/op",
+    "path": "/Users/someone/Library/Application Support/TunnelDeck/profiles.json",
+    "profiles": [
+      {
+        "credential": {
+          "item": "VPN Branch",
+          "source": "1password",
+          "vault": "Work"
+        },
+        "id": "branch",
+        "name": "Branch & Co",
+        "ovpn_file": "~/vpn/branch.ovpn",
+        "stack": "openvpn"
+      },
+      {
+        "aliases": {
+          "routes": "subnet"
+        },
+        "credential": {
+          "item": "VPN Head Office",
+          "source": "1password",
+          "vault": "Work"
+        },
+        "id": "head-office",
+        "name": "Head Office",
+        "primary": true,
+        "saml_engine": "native",
+        "server": "vpn.example.com",
+        "stack": "cisco",
+        "usergroup": "STAFF"
+      },
+      {
+        "aliases": {
+          "port": "porta"
+        },
+        "credential": {
+          "account": "acme",
+          "item": "VPN Acme",
+          "source": "1password",
+          "vault": "Work"
+        },
+        "id": "acme",
+        "name": "Acme",
+        "stack": "forti"
+      },
+      {
+        "credential": {
+          "item": "VPN Lab",
+          "source": "1password",
+          "vault": "Work"
+        },
+        "esp": "aes256-sha256",
+        "id": "lab",
+        "ike": "aes256-sha256-modp2048",
+        "name": "Lab",
+        "stack": "ipsec"
+      }
+    ],
+    "settings": {
+      "always_local_hosts": [
+        "192.0.2.53"
+      ]
+    }
+  },
+  "tools": {
+    "ok": true,
+    "tools": [
+      {
+        "name": "op",
+        "path": "/opt/homebrew/bin/op",
+        "stack": null,
+        "version": "2.30.0"
+      },
+      {
+        "name": "openvpn",
+        "path": "/opt/homebrew/sbin/openvpn",
+        "stack": "openvpn",
+        "version": "OpenVPN 2.7.0 arm64-apple-darwin"
+      },
+      {
+        "name": "charon",
+        "path": null,
+        "stack": "ipsec",
+        "version": null
+      }
+    ]
+  }
+}

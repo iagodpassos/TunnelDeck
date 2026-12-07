@@ -4,6 +4,8 @@
 #include <QStringList>
 #include <QUrl>
 
+class QWidget;
+
 // What a SAML login needs from the browser, as the gateway described it.
 struct SamlRequest
 {
@@ -64,10 +66,19 @@ public:
     // Opens the window and starts the login. Reports once, through
     // succeeded(), failed() or closed().
     virtual void start(SamlRequest request) = 0;
-    // Shows the window in front of the other apps'.
+    // Shows the window in front of the other apps'; hosted, asks for it
+    // through presentRequested() instead.
     virtual void present() = 0;
     // Closes the window; nothing is emitted.
     virtual void cancel() = 0;
+
+    // Hosted, the page is shown in the app's window, through view(), and
+    // never in a window of its own. Set before start().
+    void setHosted(bool hosted) { m_hosted = hosted; }
+    bool isHosted() const { return m_hosted; }
+    // The page, moved out of its window into a widget the caller places;
+    // null before start(). It goes with the login: cancel() deletes it.
+    virtual QWidget *view() = 0;
 
     // The script that fills in the page, from the resources.
     static QString autofillScript();
@@ -79,7 +90,12 @@ signals:
     void failed(const QString &reason);
     // the user closed the window: the login is given up
     void closed();
+    // hosted, the user is needed: view() wants showing
+    void presentRequested();
 
 protected:
     using QObject::QObject;
+
+private:
+    bool m_hosted = false;
 };

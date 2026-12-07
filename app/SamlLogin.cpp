@@ -61,7 +61,7 @@ QString SamlLogin::stageText(SamlBrowser::Stage stage, const QString &detail)
     case SamlBrowser::Stage::Stopped:
         break;
     }
-    return tr("The sign-in needs you, in its window");
+    return tr("The sign-in needs you");
 }
 
 bool SamlLogin::start(const QString &profileId)
@@ -84,6 +84,18 @@ void SamlLogin::present()
 {
     if (m_browser)
         m_browser->present();
+}
+
+QWidget *SamlLogin::view() const
+{
+    return m_browser ? m_browser->view() : nullptr;
+}
+
+void SamlLogin::cancel()
+{
+    // once the token is out, the connection is the service's to undo
+    if (m_browser)
+        done({});
 }
 
 void SamlLogin::begun(const QByteArray &json, TdSamlLogin *login)
@@ -111,6 +123,8 @@ void SamlLogin::begun(const QByteArray &json, TdSamlLogin *login)
     connect(m_browser, &SamlBrowser::failed, this, &SamlLogin::fail);
     // given up by the user: nothing to report but that it is over
     connect(m_browser, &SamlBrowser::closed, this, [this] { done({}); });
+    m_browser->setHosted(m_hosted);
+    connect(m_browser, &SamlBrowser::presentRequested, this, [this] { emit viewRequested(m_id); });
 
     SamlRequest request;
     request.name = m_name;

@@ -58,6 +58,25 @@ QString body(Icons::Name name)
     case N::Server:
         return u"<rect x='2.3' y='2.5' width='11.4' height='4.5' rx='1.2'/><rect x='2.3' y='9' width='11.4' height='4.5' rx='1.2'/>"
                u"<path d='M5 4.75h.05M5 11.25h.05'/>"_s;
+    case N::Gear:
+        return u"<circle cx='8' cy='8' r='2.1'/>"
+               u"<path d='M6.9 1.8h2.2l.4 1.8 1.2.7 1.8-.6 1.1 1.9-1.4 1.2v1.4l1.4 1.2-1.1 1.9-1.8-.6-1.2.7-.4 1.8H6.9"
+               u"l-.4-1.8-1.2-.7-1.8.6-1.1-1.9 1.4-1.2V7.3L2.4 6.1l1.1-1.9 1.8.6 1.2-.7Z'/>"_s;
+    case N::Plus:
+        return u"<path d='M8 3v10M3 8h10'/>"_s;
+    case N::Bell:
+        return u"<path d='M4 11.3V7.2a4 4 0 0 1 8 0v4.1l1.2 1.2H2.8Z'/><path d='M6.6 14h2.8'/>"_s;
+    case N::Wrench:
+        return u"<path d='M10.8 1.9a3.6 3.6 0 0 0-3.4 4.8L2.3 11.8a1.4 1.4 0 0 0 2 2l5.1-5.1a3.6 3.6 0 0 0 4.7-4.6"
+               u"l-2.1 2.1-1.9-.5-.5-1.9 2.1-2.1a3.6 3.6 0 0 0-.9-.1Z'/>"_s;
+    case N::Folder:
+        return u"<path d='M2 4.3a1 1 0 0 1 1-1h3.3l1.5 1.5H13a1 1 0 0 1 1 1v6.6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z'/>"_s;
+    case N::Ring:
+        return u"<circle cx='8' cy='8' r='3.2'/>"_s;
+    case N::Dash:
+        return u"<path d='M4.8 8h6.4'/>"_s;
+    case N::Pointer:
+        return u"<path d='M4.2 2.4v10.3l2.8-2.6 1.9 4.1 1.8-.8-1.9-4.1 3.8-.3Z'/>"_s;
     }
     return {};
 }

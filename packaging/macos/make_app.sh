@@ -1,13 +1,15 @@
 #!/bin/bash
-# Builds dist/TunnelDeck.app: self-contained, signed ad hoc, for the
-# architecture of this machine.
+# Builds dist/TunnelDeck.app, or $APP: self-contained, signed ad hoc, for
+# the architecture of this machine.
 #   QT_PREFIX=~/Qt/6.12.0/macos packaging/macos/make_app.sh
+# Built over the copy in use, it would be refused by the service until
+# reopened; APP=dist/next/TunnelDeck.app leaves that one alone.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 : "${QT_PREFIX:?set it to a Qt installation, like ~/Qt/6.12.0/macos}"
 BUILD=build-release
-APP=dist/TunnelDeck.app
+APP=${APP:-dist/TunnelDeck.app}
 CONTENTS="$APP/Contents"
 PACKAGING=packaging/macos
 
@@ -16,7 +18,7 @@ cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
 cmake --build "$BUILD"
 
 rm -rf "$APP"
-mkdir -p dist
+mkdir -p "$(dirname "$APP")"
 cp -R "$BUILD/app/TunnelDeck.app" "$APP"
 "$QT_PREFIX/bin/macdeployqt" "$APP" -verbose=1
 

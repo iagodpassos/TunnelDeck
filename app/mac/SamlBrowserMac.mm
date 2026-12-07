@@ -2,6 +2,10 @@
 
 #include "Platform.h"
 
+#include <QPointer>
+#include <QWidget>
+#include <QWindow>
+
 #import <AppKit/AppKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <WebKit/WebKit.h>
@@ -16,6 +20,8 @@ class SamlBrowserMac;
 - (void)setStatus:(NSString *)text;
 // Shows the window, at once in front of the other apps'.
 - (void)present;
+// Takes the page and its status line out of the window, for the app's own.
+- (NSView *)detach;
 // Ends the login without reporting anything.
 - (void)close;
 @end
@@ -42,12 +48,31 @@ public:
         request.password.clear();
     }
 
-    void present() override { [m_controller present]; }
+    void present() override
+    {
+        if (isHosted())
+            emit presentRequested();
+        else
+            [m_controller present];
+    }
 
     void cancel() override
     {
+        // the page leaves the app's window before its widget goes
         [m_controller close];
         m_controller = nil;
+        delete m_view.data();
+    }
+
+    QWidget *view() override
+    {
+        if (!m_view && m_controller) {
+            NSView *page = [m_controller detach];
+            m_view = QWidget::createWindowContainer(QWindow::fromWinId(WId(page)));
+            m_view->setMinimumSize(360, 420);
+            m_view->setFocusPolicy(Qt::StrongFocus);
+        }
+        return m_view.data();
     }
 
     // From the controller.
@@ -56,7 +81,7 @@ public:
     {
         [m_controller setStatus:statusText(stage, detail).toNSString()];
         if (stage == Stage::Stopped)
-            [m_controller present];
+            present();
         emit stageChanged(stage, detail);
     }
 
@@ -106,6 +131,7 @@ public:
 
 private:
     TDSamlController *m_controller = nil;
+    QPointer<QWidget> m_view;
 };
 
 SamlBrowser *SamlBrowser::create(QObject *parent)
@@ -186,9 +212,28 @@ constexpr int MaxSubmits = 12;
 
 } // namespace
 
+// What holds the status line and the page, in their window or in the app's;
+// the keyboard goes to the page wherever it lands.
+@interface TDSamlPageView : NSView
+@property (weak) NSView *focusView;
+@end
+
+@implementation TDSamlPageView
+
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    if (self.window && self.focusView)
+        [self.window makeFirstResponder:self.focusView];
+}
+
+@end
+
 @implementation TDSamlController {
     SamlBrowserMac *_owner;
     NSWindow *_window;
+    TDSamlPageView *_page;
+    BOOL _detached;
     NSTextField *_status;
     WKWebView *_webView;
     WKContentWorld *_world;
@@ -266,7 +311,9 @@ constexpr int MaxSubmits = 12;
     _status = [NSTextField wrappingLabelWithString:@""];
     _status.translatesAutoresizingMaskIntoConstraints = NO;
     _webView.translatesAutoresizingMaskIntoConstraints = NO;
-    NSView *content = _window.contentView;
+    _page = [[TDSamlPageView alloc] initWithFrame:NSMakeRect(0, 0, 520, 700)];
+    _page.focusView = _webView;
+    NSView *content = _page;
     [content addSubview:_status];
     [content addSubview:_webView];
     [NSLayoutConstraint activateConstraints:@[
@@ -278,6 +325,7 @@ constexpr int MaxSubmits = 12;
         [_webView.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
         [_webView.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
     ]];
+    _window.contentView = _page;
     [_window center];
     // the keyboard goes to the page from the start
     _window.initialFirstResponder = _webView;
@@ -327,11 +375,31 @@ constexpr int MaxSubmits = 12;
 
 - (BOOL)performEditKey:(NSEvent *)event
 {
-    if (_done || event.window != _window)
+    NSWindow *window = _webView.window;
+    if (_done || !window || event.window != window)
         return NO;
     SEL action = editAction(event);
-    NSResponder *responder = _window.firstResponder ?: _window;
+    NSResponder *responder = window.firstResponder ?: window;
+    if (_detached) {
+        // in the app's window, which has an Edit menu of its own, only while
+        // the page has the keyboard; closing is the window's business
+        const bool inPage = [responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:_webView];
+        if (!inPage || action == @selector(performClose:))
+            return NO;
+    }
     return action && [responder tryToPerform:action with:nil];
+}
+
+- (NSView *)detach
+{
+    if (!_detached) {
+        _detached = YES;
+        // its own window is never shown from now on
+        _window.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
+        _page.translatesAutoresizingMaskIntoConstraints = YES;
+        os_log(samlLog(), "page shown in the app's window");
+    }
+    return _page;
 }
 
 - (void)setStatus:(NSString *)text
@@ -341,6 +409,8 @@ constexpr int MaxSubmits = 12;
 
 - (void)present
 {
+    if (_detached)
+        return;
     // a test must not take the keyboard from whoever is typing
     if (_testHtml) {
         [_window orderFront:nil];
@@ -371,6 +441,8 @@ constexpr int MaxSubmits = 12;
     _webView.UIDelegate = nil;
     _window.delegate = nil;
     [_window close];
+    if (_detached)
+        [_page removeFromSuperview];
     // what can be let go of; NSString offers no way to wipe it
     _password = nil;
     _username = nil;
