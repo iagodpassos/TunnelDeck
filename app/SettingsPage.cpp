@@ -1,5 +1,6 @@
 #include "SettingsPage.h"
 
+#include "Platform.h"
 #include "Preferences.h"
 #include "ServiceText.h"
 #include "SettingsStore.h"
@@ -209,6 +210,35 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     iconBox->addWidget(control);
 #endif
 
+    QVBoxLayout *loginBox = nullptr;
+    m_loginCard = group(Icons::Name::Power, tr("Startup"),
+                        tr("Connections kept up in their hours are connected again only while TunnelDeck is open."),
+                        &loginBox);
+    m_login = new Ui::Switch;
+    m_login->setAccessibleName(tr("Open TunnelDeck at login"));
+    connect(m_login, &QAbstractButton::toggled, this, [this](bool on) {
+        const QString error = Platform::setLoginItem(on);
+        fillLogin();
+        if (!error.isEmpty()) {
+            m_loginNote->setText(tr("macOS did not allow it: %1").arg(error));
+            m_loginNote->show();
+        }
+    });
+    auto *loginLine = new QHBoxLayout;
+    loginLine->setSpacing(12);
+    loginLine->addWidget(new Ui::Text(tr("Open TunnelDeck at login")), 1);
+    loginLine->addWidget(m_login, 0, Qt::AlignVCenter);
+    m_loginNote = new Ui::Text({}, 0.88, QFont::Normal, Ui::Text::Ink::Faint);
+    m_loginNote->setWordWrap(true);
+    m_loginNote->hide();
+    m_loginOpen = new Ui::Button(tr("Open Login Items…"), Ui::Button::Kind::Link);
+    m_loginOpen->setTone(std::nullopt);
+    m_loginOpen->hide();
+    connect(m_loginOpen, &QPushButton::clicked, this, [] { Platform::showLoginItems(); });
+    loginBox->addLayout(loginLine);
+    loginBox->addWidget(m_loginNote);
+    loginBox->addWidget(m_loginOpen, 0, Qt::AlignLeft);
+
     QVBoxLayout *box = nullptr;
     Ui::Card *card = group(Icons::Name::Globe, tr("Always on the Local Network"),
                            tr("Addresses that always leave through the local network, whatever routes a VPN brings: "
@@ -253,6 +283,7 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     layout->addSpacing(2);
     layout->addWidget(op);
     layout->addWidget(icon);
+    layout->addWidget(m_loginCard);
     layout->addWidget(notices);
     layout->addWidget(card);
     layout->addStretch(1);
@@ -272,6 +303,19 @@ void SettingsPage::setData(const QJsonObject &editable)
         m_notify[i]->setCheckedQuietly(Preferences::notifies(Kinds[i]));
     for (int i = 0; i < m_clicks.size(); ++i)
         m_clicks[i]->setCurrent(Preferences::onClick(i == 1) == Preferences::Click::Panel ? 1 : 0);
+    fillLogin();
+}
+
+void SettingsPage::fillLogin()
+{
+    // what the system has, which the user may have changed there
+    const Platform::LoginItem state = Platform::loginItem();
+    m_loginCard->setVisible(state != Platform::LoginItem::Unsupported);
+    m_login->setCheckedQuietly(state == Platform::LoginItem::On || state == Platform::LoginItem::NeedsApproval);
+    const bool approve = state == Platform::LoginItem::NeedsApproval;
+    m_loginNote->setText(tr("It opens once you allow it in System Settings, under General and Login Items."));
+    m_loginNote->setVisible(approve);
+    m_loginOpen->setVisible(approve);
 }
 
 Ui::Segmented *SettingsPage::clickChoice(bool right) const

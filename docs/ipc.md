@@ -75,8 +75,9 @@ Protocol 5 adds Cisco Secure Access through openconnect, with the session a
 SAML login got: the client does the login (as the user) and sends the
 gateway's URL, its certificate's pin, the client it was told to be and the
 cookie. The service runs no login. A session the gateway stops taking after
-it was up ends in `expired`, which a new login brings back; one it refuses
-from the start ends in `failed`.
+it was up ends in `expired`, which a new login brings back, as does one the
+gateway ends at the time limit of its login ("Max time exceeded"); one it
+refuses from the start ends in `failed`.
 
 ```json
 {"id": 9, "request": {"op": "connect", "profile": "delta", "name": "Delta", "routing": {"routes": ["10.90.0.0/16"]},
@@ -98,6 +99,10 @@ from the start ends in `failed`.
   `disconnecting`, `failed` or `expired` (both with `reason`). A failed or
   expired session stays listed until `disconnect` dismisses it or a new
   `connect` replaces it.
+- `refused` (only when true) marks a failure that is the gateway refusing
+  the username, password or code: trying again as it is would only be
+  refused again, and some gateways lock the account or the address after a
+  few.
 - `warnings` are what could not be put in place (an exact network another
   interface has, no gateway to keep a local host on, a step the system
   refused); the rest still is.
@@ -177,4 +182,26 @@ A Cisco profile connects in four calls:
 The app keeps the login's window hidden until it needs the user: when the
 page shows an error or a number to type on the phone, or when nothing moves
 for 15 seconds while no approval is awaited. A session that ends in
-`expired` is logged in again once, the same way.
+`expired` is logged in again once, the same way, unless its profile has
+hours to be kept up in (below).
+
+### Keeping a connection up
+
+A profile's `keep_up` gives the hours, in local time, in which the app
+connects it again when it drops:
+
+```json
+"keep_up": {"from": "08:00", "to": "18:00", "days": [1, 2, 3, 4, 5], "connect_at_start": true}
+```
+
+`days` are the days the hours begin on, 1 for Monday to 7 for Sunday; hours
+that end before they begin go past midnight, and the same time for both is
+the whole day. A connection that drops (fails or expires after it was up)
+is connected again up to three times: 5 seconds, then 1 minute, then 5
+minutes after the drop or the attempt before failed; up for 15 minutes, the
+count starts over. A failure marked `refused` ends the attempts at once, as
+does a disconnection by the user, which leaves the connection alone until
+the hours end. Without a network no attempt is made or counted.
+`connect_at_start` connects it, too, when the hours begin or the app opens
+within them. Only the app does this, while it runs: the service knows
+nothing of the hours.

@@ -393,6 +393,8 @@ struct Session {
     /// The gateway no longer takes the session a login got: a new login
     /// brings it back.
     expired: bool,
+    /// The failure is the gateway refusing the credentials.
+    refused: bool,
 }
 
 impl Session {
@@ -419,6 +421,7 @@ impl Session {
             connected: false,
             stopping: false,
             expired: false,
+            refused: false,
         }
     }
 
@@ -441,6 +444,15 @@ impl Session {
         if self.failure.is_none() {
             self.failure = Some(reason.into());
         }
+    }
+
+    /// A failure that is the gateway refusing the credentials, unless the
+    /// session had failed for something else already.
+    fn refuse(&mut self, reason: impl Into<String>) {
+        if self.failure.is_none() {
+            self.refused = true;
+        }
+        self.fail(reason);
     }
 
     fn save(&self) -> io::Result<()> {
@@ -806,7 +818,7 @@ impl Session {
             }
             fortiout::Line::InterfaceUp(name) => self.device = Some(name),
             fortiout::Line::Up => return self.on_connected(st.local).await,
-            fortiout::Line::Refused => self.fail("the gateway refused the username, password or code"),
+            fortiout::Line::Refused => self.refuse("the gateway refused the username, password or code"),
             fortiout::Line::Untrusted => {
                 st.untrusted = true;
                 self.fail("the gateway's certificate is not trusted");
@@ -877,6 +889,8 @@ impl Session {
             let reason = self.failure.clone().unwrap_or_else(|| format!("{} stopped", self.program()));
             eprintln!("{id}: {reason}");
             self.publish();
+            let refused = self.refused;
+            self.info.send_modify(|i| i.refused = refused);
             self.set_state(if self.expired { SessionState::Expired { reason } } else { SessionState::Failed { reason } });
         }
     }
@@ -913,11 +927,11 @@ impl Session {
                 send(write, u.as_bytes()).await && send(write, p.as_bytes()).await
             }
             Line::Password(Password::Failed { challenge, .. }) => {
-                self.fail(if challenge {
-                    "the server asks for a one-time code, which TunnelDeck does not answer for OpenVPN yet"
+                if challenge {
+                    self.fail("the server asks for a one-time code, which TunnelDeck does not answer for OpenVPN yet");
                 } else {
-                    "the server refused the username or password"
-                });
+                    self.refuse("the server refused the username or password");
+                }
                 true
             }
             Line::State(state) => self.on_state(state).await,
@@ -1233,6 +1247,8 @@ pub mod tests {
         f.mgr.connect("acme".into(), "Acme".into(), routing(), request("wrong")).unwrap();
         let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
         assert_eq!(s.state, SessionState::Failed { reason: "the server refused the username or password".into() });
+        // not worth trying again as it is
+        assert!(s.refused);
         assert!(f.net.state().done.is_empty());
         assert!(f.mgr.journal.load_all().is_empty());
         // seen, then dismissed
@@ -1397,6 +1413,7 @@ pub mod tests {
         f.mgr.answer("beta", Secret::new("654321")).unwrap();
         let s = until(&f.mgr, "beta", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
         assert_eq!(s.state, SessionState::Failed { reason: "the gateway refused the username, password or code".into() });
+        assert!(s.refused);
     }
 
     #[tokio::test]
@@ -1405,6 +1422,7 @@ pub mod tests {
         f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("wrong")).unwrap();
         let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
         assert_eq!(s.state, SessionState::Failed { reason: "the gateway refused the username, password or code".into() });
+        assert!(s.refused);
         assert!(f.net.state().done.is_empty());
         assert!(f.mgr.journal.load_all().is_empty());
     }

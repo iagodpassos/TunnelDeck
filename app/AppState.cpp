@@ -68,6 +68,7 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
             row.detail = row.session == "connecting"_L1 ? session["step"_L1].toString()
                                                          : ServiceText::translate(session["reason"_L1].toString());
             row.codeUntil = session["until"_L1].toInteger();
+            row.refused = session["refused"_L1].toBool();
             row.since = session["since"_L1].toInteger();
             row.routes = strings(session["routes"_L1]);
             row.dnsDomains = strings(session["dns_domains"_L1]);
@@ -134,7 +135,7 @@ int AppState::connectedCount() const
 bool AppState::anyBusy() const
 {
     return std::any_of(profiles.begin(), profiles.end(),
-                       [](const ConnectionRow &r) { return r.busy() || r.pending; });
+                       [](const ConnectionRow &r) { return r.busy() || r.pending || r.keepUp.retrying(); });
 }
 
 int AppState::waitingForUser() const
@@ -146,14 +147,16 @@ int AppState::waitingForUser() const
 
 int AppState::failedCount() const
 {
+    // one on its way back up is not counted yet
     return int(std::count_if(profiles.begin(), profiles.end(),
-                             [](const ConnectionRow &r) { return r.failed() && !r.pending; }));
+                             [](const ConnectionRow &r) { return r.failed() && !r.pending && !r.keepUp.retrying(); }));
 }
 
 bool AppState::needsAttention() const
 {
     return !problems.isEmpty()
         || std::any_of(leftovers.begin(), leftovers.end(), [](const Leftover &l) { return l.blocking; })
-        || std::any_of(profiles.begin(), profiles.end(),
-                       [](const ConnectionRow &r) { return r.failed() || r.needsCode(); });
+        || std::any_of(profiles.begin(), profiles.end(), [](const ConnectionRow &r) {
+               return (r.failed() && !r.keepUp.retrying()) || r.needsCode();
+           });
 }

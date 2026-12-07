@@ -174,6 +174,12 @@ impl Session {
                 self.fail("the gateway no longer takes the session: sign in again");
             }
             OcLine::Rejected => self.fail("the gateway refused the session: sign in again"),
+            // the login's time is up: the "Session terminated" that follows
+            // says no more
+            OcLine::TimeLimit => {
+                self.expired = true;
+                self.fail("the login reached the gateway's time limit: sign in again");
+            }
             OcLine::Terminated => self.fail("the gateway ended the session"),
             OcLine::Error(text) => {
                 eprintln!("{}: openconnect: {text}", self.entry.id);
@@ -290,6 +296,11 @@ mod tests {
         assert_eq!(s.state, SessionState::Expired { reason: "the gateway no longer takes the session: sign in again".into() });
         assert!(f.net.state().dns.is_empty());
         assert!(f.net.state().table.routes.iter().all(|r| !r.iface.starts_with("utun")));
+        // the login's time is up, as the gateway says it after ten hours
+        f.mgr.connect("gamma".into(), "Gamma".into(), routing(), cisco_request("maxtime")).unwrap();
+        let s = until(&f.mgr, "gamma", |s| matches!(state(s), Some(SessionState::Expired { .. }))).await.unwrap();
+        assert_eq!(s.state, SessionState::Expired { reason: "the login reached the gateway's time limit: sign in again".into() });
+        assert!(!s.refused);
         // one refused from the start only failed
         f.mgr.connect("beta".into(), "Beta".into(), routing(), cisco_request("stale")).unwrap();
         let s = until(&f.mgr, "beta", |s| matches!(state(s), Some(SessionState::Failed { .. }))).await.unwrap();

@@ -90,6 +90,7 @@ signals:
     void codeAnswered(const QString &profileId, const QString &code);
     void signInRequested(const QString &profileId);
     void signInCancelled(const QString &profileId);
+    void keepUpStopped(const QString &profileId);
     void quitRequested();
 
 protected:

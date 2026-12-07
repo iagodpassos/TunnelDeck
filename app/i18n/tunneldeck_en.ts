@@ -62,6 +62,10 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Stop Trying</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Connected for</source>
             <translation type="unfinished" />
         </message>
@@ -135,6 +139,15 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>%1 to %2</source>
+            <comment>kept up from a time to another</comment>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Kept connected: connected again should it drop between %1 and %2, on %3. Change it under Configuration.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Connect Again</source>
             <translation type="unfinished" />
         </message>
@@ -187,6 +200,53 @@
         </message>
         <message>
             <source>The time to give the code ran out.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Dropped at %1: connecting it again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connecting it for its hours</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Attempt %1 of %2 under way.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Attempt %1 of %2 once there is a network.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Attempt %1 of %2 in %3.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The last attempt failed: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Why it dropped: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>It stays disconnected</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The gateway refused the credentials, so it is not tried again: check them in 1Password, then connect it.</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>%n attempt(s) to connect it again failed, the last at %1: %2</source>
+            <translation>
+                <numerusform>%n attempt to connect it again failed, at %1: %2</numerusform>
+                <numerusform>%n attempts to connect it again failed, the last at %1: %2</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Left alone until %1, when its hours end.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -421,6 +481,14 @@
         </message>
         <message>
             <source>Connected outside TunnelDeck (%1)</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Waiting for a network to connect again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connecting again soon (attempt %1 of %2)</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -674,6 +742,64 @@
         </message>
         <message>
             <source>Not found; no connection needs it.</source>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
+        <name>KeepUp</name>
+        <message numerus="yes">
+            <source>it did not connect within %n minute(s)</source>
+            <translation>
+                <numerusform>it did not connect within %n minute</numerusform>
+                <numerusform>it did not connect within %n minutes</numerusform>
+            </translation>
+        </message>
+    </context>
+    <context>
+        <name>KeepUpEditor</name>
+        <message>
+            <source>Keep it connected</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connect it again when it drops in these hours</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>From</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>To</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>to</source>
+            <comment>from a time to another</comment>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Also connect it when they begin</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>And when the app opens within them. Not after you disconnect it: then it is left alone until they end.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Hours</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Days</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the whole day</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>past midnight, into the next day</source>
             <translation type="unfinished" />
         </message>
     </context>
@@ -998,6 +1124,25 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>%1 dropped: connecting it again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 stays disconnected</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The gateway refused the credentials: it is not tried again.</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>%n attempt(s) to connect it again failed: %1</source>
+            <translation>
+                <numerusform>%n attempt to connect it again failed: %1</numerusform>
+                <numerusform>%n attempts to connect it again failed: %1</numerusform>
+            </translation>
+        </message>
+        <message>
             <source>%1 lost its connection</source>
             <translation type="unfinished" />
         </message>
@@ -1130,6 +1275,10 @@
         </message>
         <message>
             <source>A field's name cannot have a line break or a double quote.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Keep Connected needs at least one day.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -1274,6 +1423,14 @@
         </message>
         <message>
             <source>Use the browser's own</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Keep Connected</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>While TunnelDeck is open, a connection that drops in these hours is connected again: right away, after a minute and after five more. If none of them works, or the gateway refuses the credentials, it stays disconnected.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -1652,6 +1809,10 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>the login reached the gateway's time limit: sign in again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>the gateway keeps asking for a client certificate</source>
             <translation type="unfinished" />
         </message>
@@ -2019,6 +2180,26 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Startup</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connections kept up in their hours are connected again only while TunnelDeck is open.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Open TunnelDeck at login</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>macOS did not allow it: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Open Login Items…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Always on the Local Network</source>
             <translation type="unfinished" />
         </message>
@@ -2048,6 +2229,10 @@
         </message>
         <message>
             <source>Settings</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>It opens once you allow it in System Settings, under General and Login Items.</source>
             <translation type="unfinished" />
         </message>
         <message>

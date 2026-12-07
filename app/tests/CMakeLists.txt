@@ -9,6 +9,11 @@ set_target_properties(tst_app PROPERTIES QT_EXCLUDE_FROM_TRANSLATION ON)
 add_test(NAME tst_app COMMAND tst_app)
 set_tests_properties(tst_app PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+qt_add_executable(tst_keepup tst_keepup.cpp)
+target_link_libraries(tst_keepup PRIVATE app_core Qt6::Test)
+set_target_properties(tst_keepup PROPERTIES QT_EXCLUDE_FROM_TRANSLATION ON)
+add_test(NAME tst_keepup COMMAND tst_keepup)
+
 if(APPLE)
   # WebKit needs the real window system
   qt_add_executable(tst_saml tst_saml.cpp keys_mac.mm)

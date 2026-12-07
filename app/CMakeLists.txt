@@ -8,6 +8,8 @@ qt_add_library(app_core STATIC
   ConnectionPage.cpp ConnectionPage.h
   Describe.cpp Describe.h
   HealthPage.cpp HealthPage.h
+  KeepUp.cpp KeepUp.h
+  KeepUpEditor.cpp KeepUpEditor.h
   LogView.cpp LogView.h
   MainWindow.cpp MainWindow.h
   Notices.cpp Notices.h
@@ -42,7 +44,7 @@ if(APPLE)
   # does not carry its own dependencies, and Corrosion only knows those of std
   target_link_libraries(app_core PRIVATE
     "-framework AppKit" "-framework WebKit" "-framework CoreFoundation" "-framework UserNotifications"
-    "-framework Security" "-framework SystemConfiguration")
+    "-framework Security" "-framework SystemConfiguration" "-framework Network" "-framework ServiceManagement")
 else()
   target_sources(app_core PRIVATE linux/Notifier.cpp linux/Platform.cpp linux/SamlBrowser.cpp)
 endif()

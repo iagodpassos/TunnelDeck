@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QWidget>
 
+class KeepUpEditor;
 class QGridLayout;
 class QLabel;
 class QScrollArea;
@@ -62,6 +63,7 @@ public:
     // "alias:<field>"
     Ui::Field *field(const QString &name) const { return m_fields.value(name); }
     Ui::Switch *primarySwitch() const { return m_primary; }
+    KeepUpEditor *keepUpEditor() const { return m_keepUp; }
     Ui::Segmented *stackChoice() const { return m_stackChoice; }
     Ui::Button *saveButton() const { return m_save; }
     Ui::Button *discardButton() const { return m_discard; }
@@ -129,6 +131,7 @@ private:
     Ui::Segmented *m_stackChoice = nullptr;
     Ui::Switch *m_primary = nullptr;
     Ui::Switch *m_browserAgent = nullptr;
+    KeepUpEditor *m_keepUp = nullptr;
     Ui::Button *m_check = nullptr;
     Ui::ActivityBar *m_checkBar = nullptr;
     Ui::Text *m_checkText = nullptr;

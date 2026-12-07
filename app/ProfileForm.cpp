@@ -1,5 +1,7 @@
 #include "ProfileForm.h"
 
+#include "KeepUpEditor.h"
+
 #include "ServiceText.h"
 #include "SettingsStore.h"
 #include "ui/Widgets.h"
@@ -102,6 +104,8 @@ QString problemFor(const QString &field)
         return ProfileForm::tr("A full path, starting with / or ~/.");
     if (field == u"aliases")
         return ProfileForm::tr("A field's name cannot have a line break or a double quote.");
+    if (field == u"keep_up")
+        return ProfileForm::tr("Keep Connected needs at least one day.");
     return {};
 }
 
@@ -308,6 +312,7 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
     m_marks.clear();
     m_stackChoice = nullptr;
     m_browserAgent = nullptr;
+    m_keepUp = nullptr;
 
     // a new widget each time, the old one going with what it held: later,
     // as this may run from one of its own signals
@@ -455,6 +460,16 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
         ownRow->addStretch(1);
         g->addLayout(ownRow, g->rowCount(), 1);
     }
+
+    // ---- its hours
+    QGridLayout *keep = addSection(tr("Keep Connected"),
+                                   tr("While TunnelDeck is open, a connection that drops in these hours is connected "
+                                      "again: right away, after a minute and after five more. If none of them works, "
+                                      "or the gateway refuses the credentials, it stays disconnected."));
+    m_keepUp = new KeepUpEditor;
+    m_keepUp->setValue(profile[u"keep_up"_s].toObject());
+    connect(m_keepUp, &KeepUpEditor::changed, this, &ProfileForm::edited);
+    keep->addWidget(m_keepUp, keep->rowCount(), 0, 1, 2);
 
     // ---- the item's fields
     addItemFields(m_data[u"fields"_s].toObject()[m_stack].toArray());
@@ -654,6 +669,14 @@ QJsonObject ProfileForm::draft() const
         p.remove(u"aliases"_s);
     else
         p[u"aliases"_s] = aliases;
+
+    if (m_keepUp) {
+        const QJsonObject keep = m_keepUp->value();
+        if (keep.isEmpty())
+            p.remove(u"keep_up"_s);
+        else
+            p[u"keep_up"_s] = keep;
+    }
 
     if (m_stack == u"openvpn") {
         if (text(u"ovpn_file"_s).isEmpty())

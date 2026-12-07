@@ -40,6 +40,11 @@ pub struct SessionInfo {
     /// What was left out of the configuration.
     #[serde(default)]
     pub dropped: Vec<Dropped>,
+    /// Over because the gateway refused the username, password or code:
+    /// trying again as it is would only be refused again, and some gateways
+    /// lock the account or the address after a few.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +102,7 @@ impl SessionInfo {
             pushed: None,
             warnings: Vec::new(),
             dropped: Vec::new(),
+            refused: false,
         }
     }
 

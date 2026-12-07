@@ -790,7 +790,8 @@ async fn simulate_forti(
 
 /// One simulated openconnect. The cookie "stale" is refused at once;
 /// "expires" connects, then the gateway takes the session back as a
-/// reconnection finds it expired.
+/// reconnection finds it expired; "maxtime" connects, then the gateway ends
+/// it at the login's time limit.
 async fn simulate_openconnect(
     input: DuplexStream,
     out: mpsc::Sender<Vec<u8>>,
@@ -839,6 +840,12 @@ async fn simulate_openconnect(
         tokio::time::sleep(Duration::from_millis(300)).await;
         say(format!("SSL read error: Error in the pull function.; reconnecting.\n{}", env("attempt-reconnect"))).await;
         say(format!("Cookie is no longer valid, ending session\n{}", env("disconnect"))).await;
+        return "openconnect stopped with status 1".into();
+    }
+    if cookie == "maxtime" {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        say("Received server disconnect: b0 'Max time exceeded'\nSend BYE packet: Server request\n".into()).await;
+        say(format!("{}Session terminated by server; exiting.\n", env("disconnect"))).await;
         return "openconnect stopped with status 1".into();
     }
     // until it is stopped, which ends this task

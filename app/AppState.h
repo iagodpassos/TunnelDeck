@@ -19,6 +19,49 @@ struct ServiceState
     bool dev = false;
 };
 
+// What keeping a connection up in its hours does for it now (KeepUp).
+struct KeepUpInfo
+{
+    enum class Phase {
+        // no hours, or outside them
+        Off,
+        // inside them, with nothing to do
+        Watching,
+        // it dropped: the next attempt comes at `next`
+        Waiting,
+        // an attempt is under way
+        Trying,
+        // the attempts ran out, or the gateway refused the credentials
+        GaveUp,
+        // the user disconnected it: left alone until the hours end
+        Paused,
+    };
+    // the profile has hours
+    bool has = false;
+    // "08:00", "18:00"
+    QString from;
+    QString to;
+    // "Mon, Tue, Wed"
+    QString days;
+    Phase phase = Phase::Off;
+    // attempts made, of how many
+    int attempt = 0;
+    int attempts = 0;
+    // in seconds since the epoch
+    qint64 next = 0;
+    qint64 droppedAt = 0;
+    qint64 lastTry = 0;
+    // given up at once: the gateway refused the credentials
+    bool refused = false;
+    // the next attempt waits for a network
+    bool offline = false;
+    // why the last attempt failed, for people
+    QString why;
+
+    // on its way back up: not a failure to count yet
+    bool retrying() const { return phase == Phase::Waiting || phase == Phase::Trying; }
+};
+
 struct ConnectionRow
 {
     // the profile's, empty for a VPN no profile accounts for
@@ -71,6 +114,11 @@ struct ConnectionRow
     QString approveNumber;
     // the sign-in waits for the user: on the phone or on its page
     bool pendingNeedsUser = false;
+    // failed because the gateway refused the credentials: not worth trying
+    // again as it is
+    bool refused = false;
+    // its hours, and what keeping it up in them is doing
+    KeepUpInfo keepUp;
 
     bool connected() const { return external || session == u"connected"; }
     // over, and listed only to say why; an expired one too

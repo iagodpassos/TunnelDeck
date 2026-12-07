@@ -67,6 +67,8 @@ struct Ipsec {
     code_file: Option<PathBuf>,
     /// What went wrong last, said when the attempt turns out to be over.
     last_error: Option<String>,
+    /// `last_error` is the gateway refusing the credentials.
+    refused: bool,
     misses: u32,
     /// When charon last logged something: busy, then.
     last_output: Option<Instant>,
@@ -158,6 +160,7 @@ impl Session {
             Ok(_) => {
                 st.misses = 0;
                 st.last_error = None;
+                st.refused = false;
                 self.set_state(SessionState::Connecting { step: "WAIT".into() });
                 true
             }
@@ -225,6 +228,7 @@ impl Session {
         st.misses = 0;
         st.down_since = None;
         st.last_error = None;
+        st.refused = false;
         if let Some(ip) = sa.vips.first() {
             st.local = Some(*ip);
         }
@@ -294,10 +298,14 @@ impl Session {
                 self.fail(if st.names.len() > 1 { "neither gateway answered" } else { "the gateway did not answer" });
                 return false;
             }
-            IpsecLine::Refused => st.last_error = Some("the gateway refused the username, password or code".into()),
+            IpsecLine::Refused => {
+                st.last_error = Some("the gateway refused the username, password or code".into());
+                st.refused = true;
+            }
             IpsecLine::Failed(text) => {
                 eprintln!("{}: charon: {text}", self.entry.id);
                 st.last_error = Some(text);
+                st.refused = false;
             }
             _ => {}
         }
@@ -372,10 +380,12 @@ impl Session {
             (true, false) => st.misses + 1,
         };
         if st.misses >= MISSES {
-            let why = st.last_error.take();
-            self.fail(why.unwrap_or_else(|| {
-                "the gateway ended the login: check the username, password and pre-shared key".into()
-            }));
+            // a login the gateway ends without a word is most likely refused
+            match st.last_error.take() {
+                Some(why) if !st.refused => self.fail(why),
+                Some(why) => self.refuse(why),
+                None => self.refuse("the gateway ended the login: check the username, password and pre-shared key"),
+            }
             return false;
         }
         true
@@ -410,12 +420,17 @@ impl Session {
                 for line in String::from_utf8_lossy(&std::mem::take(&mut st.partial)).lines() {
                     if let IpsecLine::Failed(text) = ipsec_out::parse(line) {
                         st.last_error = Some(text);
+                        st.refused = false;
                     }
                 }
                 if !self.stopping
                     && let Some(e) = st.last_error.take()
                 {
-                    self.fail(format!("charon: {e}"));
+                    if st.refused {
+                        self.refuse(format!("charon: {e}"));
+                    } else {
+                        self.fail(format!("charon: {e}"));
+                    }
                 }
                 End::Exited(why)
             }
@@ -541,6 +556,7 @@ mod tests {
         f.mgr.answer("acme", Secret::new("654321")).unwrap();
         let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
         assert!(failure(&s).contains("pre-shared key"), "{s:?}");
+        assert!(s.refused);
         assert!(f.mgr.journal.load_all().is_empty());
         f.mgr.disconnect("acme").unwrap();
         until(&f.mgr, "acme", |s| s.is_none()).await;
@@ -566,6 +582,8 @@ mod tests {
         f.mgr.connect("acme".into(), "Acme".into(), routing(), req).unwrap();
         let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
         assert_eq!(failure(&s), "neither gateway answered");
+        // a gateway that does not answer is tried again
+        assert!(!s.refused);
         f.mgr.disconnect("acme").unwrap();
 
         // turned down: the backup would say the same
@@ -574,6 +592,7 @@ mod tests {
         f.mgr.connect("acme".into(), "Acme".into(), routing(), req).unwrap();
         let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
         assert!(failure(&s).contains("pre-shared key"), "{s:?}");
+        assert!(s.refused);
         assert_eq!(f.net.state().done.len(), done);
         assert!(f.mgr.journal.load_all().is_empty());
     }

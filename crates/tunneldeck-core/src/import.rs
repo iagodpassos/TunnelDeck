@@ -136,6 +136,7 @@ fn profile(vault: &str, item: &str, aliases: BTreeMap<String, String>, params: S
         primary: false,
         credential: CredentialRef::OnePassword { vault: vault.to_owned(), item: item.to_owned(), account: None },
         aliases,
+        keep_up: None,
         params,
     }
 }

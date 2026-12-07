@@ -26,6 +26,7 @@ const char *const Texts[] = {
     QT_TRANSLATE_NOOP("ServiceText", "the gateway ended the session"),
     QT_TRANSLATE_NOOP("ServiceText", "the gateway no longer takes the session: sign in again"),
     QT_TRANSLATE_NOOP("ServiceText", "the gateway refused the session: sign in again"),
+    QT_TRANSLATE_NOOP("ServiceText", "the login reached the gateway's time limit: sign in again"),
     QT_TRANSLATE_NOOP("ServiceText", "the gateway keeps asking for a client certificate"),
     QT_TRANSLATE_NOOP("ServiceText", "the gateway's certificate is not trusted: if this is the right gateway, put %1 in the item's trusted_cert field"),
     QT_TRANSLATE_NOOP("ServiceText", "the gateway's certificate is not trusted"),

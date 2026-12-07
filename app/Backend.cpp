@@ -70,10 +70,16 @@ void Backend::finish(const QByteArray &json)
     publish();
 }
 
+void Backend::setKeptUp(const QSet<QString> &ids)
+{
+    m_keptUp = ids;
+}
+
 void Backend::signInAgain()
 {
     for (const ConnectionRow &r : std::as_const(m_last->profiles)) {
-        if (r.kind != u"cisco")
+        // kept up in its hours: KeepUp has it
+        if (r.kind != u"cisco" || m_keptUp.contains(r.id))
             continue;
         const QString before = m_sessions.value(r.id);
         m_sessions.insert(r.id, r.session);
@@ -110,6 +116,12 @@ void Backend::pace(bool busy)
         m_timer.setInterval(busy ? 1s : 10s);
 }
 
+void Backend::connectQuietly(const QString &id)
+{
+    m_quiet.insert(id);
+    connectProfile(id);
+}
+
 void Backend::connectProfile(const QString &id)
 {
     if (m_last) {
@@ -143,9 +155,19 @@ void Backend::signInFinished(const QString &id, const QString &error)
 {
     m_pending.remove(id);
     if (!error.isEmpty())
-        emit actionFailed(name(id), error);
+        connectionFailed(id, error);
+    else
+        m_quiet.remove(id);
     publish();
     refresh();
+}
+
+void Backend::connectionFailed(const QString &id, const QString &error)
+{
+    // KeepUp says it when it gives up, not at each attempt
+    if (!m_quiet.remove(id))
+        emit actionFailed(name(id), error);
+    emit connectFailed(id, error);
 }
 
 void Backend::disconnectProfile(const QString &id)
@@ -157,10 +179,13 @@ void Backend::act(const QString &id, bool connecting)
 {
     if (id.isEmpty() || m_pending.contains(id))
         return;
+    if (!connecting)
+        m_quiet.remove(id);
     m_pending.insert(id, Pending{});
     publish();
     const QByteArray raw = id.toUtf8();
-    run(id, [raw, connecting] { return connecting ? td_connect(raw.constData()) : td_disconnect(raw.constData()); });
+    run(id, [raw, connecting] { return connecting ? td_connect(raw.constData()) : td_disconnect(raw.constData()); },
+        connecting);
 }
 
 void Backend::answer(const QString &id, const QString &code)
@@ -172,27 +197,36 @@ void Backend::answer(const QString &id, const QString &code)
     run(id, [raw, rawCode] { return td_answer(raw.constData(), rawCode.constData()); });
 }
 
-void Backend::run(const QString &id, std::function<char *()> call)
+void Backend::run(const QString &id, std::function<char *()> call, bool connecting)
 {
     // Waiting for 1Password may take minutes: not on the pool that reads the
     // state, and not something quitting has to wait for.
-    std::thread([guard = QPointer(this), id, call = std::move(call)] {
+    std::thread([guard = QPointer(this), id, call = std::move(call), connecting] {
         char *result = call();
         const QByteArray json(result);
         td_string_free(result);
         // checked on the main thread, where the backend lives and dies
         QMetaObject::invokeMethod(
-            qApp, [guard, id, json] { if (guard) guard->actionDone(id, json); }, Qt::QueuedConnection);
+            qApp, [guard, id, json, connecting] { if (guard) guard->actionDone(id, json, connecting); },
+            Qt::QueuedConnection);
     }).detach();
 }
 
-void Backend::actionDone(const QString &id, const QByteArray &json)
+void Backend::actionDone(const QString &id, const QByteArray &json, bool connecting)
 {
     m_pending.remove(id);
     const QJsonObject result = QJsonDocument::fromJson(json).object();
     if (!result["ok"_L1].toBool()) {
-        const QString error = result["error"_L1].toString();
-        emit actionFailed(name(id), error.isEmpty() ? tr("Unknown error") : error);
+        QString error = result["error"_L1].toString();
+        if (error.isEmpty())
+            error = tr("Unknown error");
+        if (connecting)
+            connectionFailed(id, error);
+        else
+            emit actionFailed(name(id), error);
+    } else if (connecting) {
+        // what follows is the service's to say
+        m_quiet.remove(id);
     }
     publish();
     refresh();

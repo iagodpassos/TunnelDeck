@@ -53,6 +53,30 @@ Preferences::Click Preferences::onClick(bool right)
     return value == u"panel" ? Click::Panel : Click::Window;
 }
 
+QDateTime Preferences::keepUpPaused(const QString &id)
+{
+    return QSettings(file(), QSettings::IniFormat).value(u"keepUp/paused/"_s + id).toDateTime();
+}
+
+void Preferences::setKeepUpPaused(const QString &id, const QDateTime &at)
+{
+    QSettings settings(file(), QSettings::IniFormat);
+    if (at.isValid())
+        settings.setValue(u"keepUp/paused/"_s + id, at);
+    else
+        settings.remove(u"keepUp/paused/"_s + id);
+}
+
+bool Preferences::loginItemOffered()
+{
+    return QSettings(file(), QSettings::IniFormat).value(u"login/offered"_s, false).toBool();
+}
+
+void Preferences::setLoginItemOffered()
+{
+    QSettings(file(), QSettings::IniFormat).setValue(u"login/offered"_s, true);
+}
+
 void Preferences::setOnClick(bool right, Click what)
 {
     QSettings(file(), QSettings::IniFormat)

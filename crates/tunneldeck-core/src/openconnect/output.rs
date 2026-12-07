@@ -9,6 +9,10 @@ pub enum Line {
     Rejected,
     /// The gateway ended the session.
     Terminated,
+    /// The gateway ended the session at the time limit of its login, the
+    /// "Session authentication will expire at" openconnect showed: a new
+    /// login brings it back.
+    TimeLimit,
     /// Something that went wrong, said again if the session ends: the first
     /// of a failure is the most precise, the last says only that it ended.
     Error(String),
@@ -34,6 +38,13 @@ pub fn parse(line: &str) -> Line {
     if line.starts_with("Session terminated by server") {
         return Line::Terminated;
     }
+    // "Received server disconnect: b0 'Max time exceeded'", just before
+    // "Session terminated by server"
+    if let Some(why) = line.strip_prefix("Received server disconnect:")
+        && why.to_ascii_lowercase().contains("max time exceeded")
+    {
+        return Line::TimeLimit;
+    }
     if ERRORS.iter().any(|e| line.starts_with(e)) {
         let text = line.trim_end_matches("; exiting.").trim_end_matches('.');
         return Line::Error(text.chars().take(200).collect());
@@ -50,6 +61,9 @@ mod tests {
         assert_eq!(parse("Cookie was rejected by server; exiting.\n"), Line::Rejected);
         assert_eq!(parse("Cookie is no longer valid, ending session"), Line::Rejected);
         assert_eq!(parse("Session terminated by server; exiting."), Line::Terminated);
+        // as the gateway ends a login of ten hours
+        assert_eq!(parse("Received server disconnect: b0 'Max time exceeded'"), Line::TimeLimit);
+        assert_eq!(parse("Received server disconnect: 00 'Idle timeout'"), Line::Other);
         assert_eq!(
             parse("Failed to connect to host vpn.example.com"),
             Line::Error("Failed to connect to host vpn.example.com".into())

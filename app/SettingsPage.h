@@ -7,6 +7,7 @@ class SettingsStore;
 
 namespace Ui {
 class Button;
+class Card;
 class Field;
 class FlowLayout;
 class Segmented;
@@ -43,6 +44,7 @@ private:
     void removeHost(const QString &host);
     bool saveSettings(const QJsonObject &settings, Ui::Text *note);
     void fillOp();
+    void fillLogin();
     void saveOp();
     void chooseOp();
 
@@ -61,4 +63,8 @@ private:
     Ui::Text *m_opNote = nullptr;
     QList<Ui::Switch *> m_notify;
     QList<Ui::Segmented *> m_clicks;
+    Ui::Card *m_loginCard = nullptr;
+    Ui::Switch *m_login = nullptr;
+    Ui::Text *m_loginNote = nullptr;
+    Ui::Button *m_loginOpen = nullptr;
 };

@@ -14,6 +14,11 @@ QString stageOf(const ConnectionRow &row)
         return u"approve:"_s + row.approveNumber;
     if (row.pending && row.pendingNeedsUser)
         return u"signin"_s;
+    // kept up in its hours: on its way back, or given up on
+    if (row.keepUp.retrying())
+        return u"retrying"_s;
+    if (row.keepUp.phase == KeepUpInfo::Phase::GaveUp && !row.pending && !row.connected())
+        return u"gaveup"_s;
     if (row.pending)
         return u"pending"_s;
     if (!row.managed)
@@ -74,6 +79,20 @@ Notices::Changes Notices::update(const AppState &state)
             post(u"state"_s, tr("The session of %1 expired").arg(name), row.detail, Notice::Action::Open,
                  Notice::Kind::Trouble);
             m_down.insert(row.id);
+        } else if (stage == u"retrying") {
+            // only as it drops: the attempts after are not news
+            if (before == u"connected" || before == u"reconnecting") {
+                post(u"state"_s, tr("%1 dropped: connecting it again").arg(name), row.detail, Notice::Action::Open,
+                     Notice::Kind::Trouble);
+                m_down.insert(row.id);
+            }
+        } else if (stage == u"gaveup") {
+            const KeepUpInfo &k = row.keepUp;
+            post(u"state"_s, tr("%1 stays disconnected").arg(name),
+                 k.refused ? tr("The gateway refused the credentials: it is not tried again.")
+                           : tr("%n attempt(s) to connect it again failed: %1", nullptr, k.attempt).arg(k.why),
+                 Notice::Action::Open, Notice::Kind::Trouble);
+            m_down.remove(row.id);
         } else if (stage == u"reconnecting" && before == u"connected") {
             post(u"state"_s, tr("%1 lost its connection").arg(name), tr("Reconnecting…"), Notice::Action::Open,
                  Notice::Kind::Trouble);

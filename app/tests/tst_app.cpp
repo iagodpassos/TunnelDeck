@@ -4,6 +4,7 @@
 #include "ConnectionPage.h"
 #include "Describe.h"
 #include "HealthPage.h"
+#include "KeepUpEditor.h"
 #include "MainWindow.h"
 #include "Notices.h"
 #include "Notifier.h"
@@ -43,6 +44,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeEdit>
 
 using namespace Qt::StringLiterals;
 
@@ -1277,6 +1279,108 @@ private slots:
         QVERIFY(!form.field(u"name"_s));
     }
 
+    void profileFormKeepsItUp()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        ProfileForm form(&store);
+        form.resize(720, 1400);
+        form.setData(store.data);
+        form.show();
+        QVERIFY(form.showProfile(u"acme"_s));
+        KeepUpEditor *keep = form.keepUpEditor();
+        QVERIFY(keep);
+        QVERIFY(!keep->onSwitch()->isChecked());
+        QVERIFY(!keep->fromEdit()->isEnabled());
+        QVERIFY(!form.draft().contains(u"keep_up"_s));
+
+        // a working day, to begin with
+        keep->onSwitch()->click();
+        QVERIFY(form.isDirty());
+        QVERIFY(keep->fromEdit()->isEnabled());
+        QCOMPARE(form.draft()[u"keep_up"_s].toObject(),
+                 (QJsonObject{{u"from"_s, u"08:00"_s}, {u"to"_s, u"18:00"_s}, {u"days"_s, QJsonArray{1, 2, 3, 4, 5}}}));
+
+        // the night from Sunday to Thursday, connected as it begins
+        keep->fromEdit()->setTime(QTime(22, 0));
+        keep->toEdit()->setTime(QTime(6, 30));
+        keep->dayButton(5)->click();
+        keep->dayButton(7)->click();
+        keep->atStartSwitch()->click();
+        const QJsonObject night{{u"from"_s, u"22:00"_s},
+                                {u"to"_s, u"06:30"_s},
+                                {u"days"_s, QJsonArray{1, 2, 3, 4, 7}},
+                                {u"connect_at_start"_s, true}};
+        QCOMPARE(form.draft()[u"keep_up"_s].toObject(), night);
+        shot(&form, u"form-keep-up"_s);
+        QVERIFY(form.save());
+        QCOMPARE(store.puts.last().first[u"keep_up"_s].toObject(), night);
+
+        // as it was saved
+        QVERIFY(form.showProfile(u"acme"_s));
+        QCOMPARE(form.keepUpEditor()->value(), night);
+        QVERIFY(!form.isDirty());
+
+        // off: none in the file
+        form.keepUpEditor()->onSwitch()->click();
+        QVERIFY(!form.draft().contains(u"keep_up"_s));
+        QVERIFY(form.isDirty());
+    }
+
+    void mainWindowKeepsItUp()
+    {
+        FakeStore store;
+        MainWindow window(&store);
+        window.resize(1000, 700);
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        // the one that failed, on its way back
+        AppState state = m_state;
+        ConnectionRow &row = state.profiles[4];
+        const QString id = row.id;
+        KeepUpInfo &keep = row.keepUp;
+        keep.has = true;
+        keep.from = u"08:00"_s;
+        keep.to = u"18:00"_s;
+        keep.days = u"Mon, Tue, Wed, Thu, Fri"_s;
+        keep.phase = KeepUpInfo::Phase::Waiting;
+        keep.attempt = 1;
+        keep.attempts = 3;
+        keep.next = now + 45;
+        keep.droppedAt = now - 70;
+        keep.why = u"openvpn stopped"_s;
+        window.setState(state);
+        window.showConnection(id);
+        ConnectionPage *page = window.page();
+        QCOMPARE(page->row().id, id);
+        QVERIFY(!page->keepUpChip()->isHidden());
+        QCOMPARE(page->keepUpChip()->text(), u"08:00 to 18:00"_s);
+        QVERIFY(page->keepUpChip()->toolTip().contains(u"Mon, Tue"_s));
+        QVERIFY2(page->noteTitle().startsWith(u"Dropped at "_s), qPrintable(page->noteTitle()));
+        QVERIFY2(page->noteText().contains(u"Attempt 2 of 3 in "_s), qPrintable(page->noteText()));
+        QVERIFY(page->noteText().contains(u"The last attempt failed: openvpn stopped"_s));
+        QCOMPARE(Describe::brief(row, now), u"Reconnecting…"_s);
+        QSignalSpy stopped(&window, &MainWindow::keepUpStopped);
+        QVERIFY(!page->stopKeepUpButton()->isHidden());
+        shot(&window, u"window-keep-up"_s);
+        page->stopKeepUpButton()->click();
+        QCOMPARE(stopped.size(), 1);
+        QCOMPARE(stopped[0][0].toString(), id);
+
+        // given up: why, and no button to stop what is over
+        keep.phase = KeepUpInfo::Phase::GaveUp;
+        keep.refused = true;
+        keep.why = u"the server refused the username or password"_s;
+        window.setState(state);
+        QCOMPARE(page->noteTitle(), u"It stays disconnected"_s);
+        QVERIFY(page->noteText().contains(u"refused the credentials"_s));
+        QVERIFY(page->stopKeepUpButton()->isHidden());
+        shot(&window, u"window-keep-up-gave-up"_s);
+
+        // without hours, no chip
+        window.setState(m_state);
+        QVERIFY(page->keepUpChip()->isHidden());
+    }
+
     void profileFormRefusesAField()
     {
         FakeStore store;
@@ -1584,6 +1688,28 @@ private slots:
         shot(&window, u"pt-window-depot"_s);
         window.showConnection(u"store"_s);
         shot(&window, u"pt-window-store"_s);
+        // kept up in its hours, on its way back
+        {
+            AppState kept = *state;
+            KeepUpInfo &k = kept.profiles[4].keepUp;
+            k.has = true;
+            k.from = u"08:00"_s;
+            k.to = u"18:00"_s;
+            k.phase = KeepUpInfo::Phase::Waiting;
+            k.attempt = 1;
+            k.attempts = 3;
+            k.next = QDateTime::currentSecsSinceEpoch() + 45;
+            k.droppedAt = QDateTime::currentSecsSinceEpoch() - 70;
+            k.why = ServiceText::translate(u"the login reached the gateway's time limit: sign in again"_s);
+            window.setState(kept);
+            QCOMPARE(window.page()->keepUpChip()->text(), u"08:00 às 18:00"_s);
+            QVERIFY(window.page()->noteTitle().startsWith(u"Caiu às "_s));
+            QVERIFY(window.page()->noteText().contains(
+                u"A última tentativa falhou: o login chegou ao limite de tempo do gateway: entre de novo"_s));
+            QCOMPARE(Describe::brief(kept.profiles[4], 0), u"Reconectando…"_s);
+            shot(&window, u"pt-window-keep-up"_s);
+            window.setState(*state);
+        }
         QuickPanel panel;
         panel.setState(*state);
         panel.show();
@@ -1592,6 +1718,7 @@ private slots:
         window.showConnection(u"lab"_s, ConnectionPage::Configuration);
         ProfileForm *form = window.configuration();
         QCOMPARE(form->saveButton()->text(), u"Salvar"_s);
+        form->keepUpEditor()->onSwitch()->click();
         form->check();
         QJsonObject read = FakeStore::fixture(u"check"_s);
         emit store.checked(store.checks.last().first, read);
@@ -1601,6 +1728,9 @@ private slots:
         emit store.checked(store.checks.last().first, read);
         QCOMPARE(form->checkText(), u"VPN Acme foi lido: 2 redes e 1 domínio."_s);
         shot(&window, u"pt-window-configuration"_s);
+        // as it was: no question about changes left unsaved
+        form->keepUpEditor()->onSwitch()->click();
+        QVERIFY(!form->isDirty());
         window.showSettings();
         shot(&window, u"pt-window-settings"_s);
         window.showHealth();

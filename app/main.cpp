@@ -1,4 +1,5 @@
 #include "Backend.h"
+#include "KeepUp.h"
 #include "MainWindow.h"
 #include "Notifier.h"
 #include "Platform.h"
@@ -12,6 +13,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QJsonArray>
 #include <QLockFile>
 #include <QMessageBox>
 #include <QStandardPaths>
@@ -30,6 +32,19 @@ void showActionFailure(const QString &name, const QString &error)
     box->addButton(QMessageBox::Ok);
     Platform::activate();
     box->show();
+}
+
+// The hours of the profiles that have them.
+QHash<QString, KeepUpHours> keptUp(SettingsStore &store)
+{
+    QHash<QString, KeepUpHours> hours;
+    const QJsonObject data = store.load();
+    for (const QJsonValue v : data[QStringLiteral("profiles")].toArray()) {
+        const QJsonObject p = v.toObject();
+        if (const auto h = KeepUpHours::fromJson(p[QStringLiteral("keep_up")].toObject()))
+            hours.insert(p[QStringLiteral("id")].toString(), *h);
+    }
+    return hours;
 }
 
 } // namespace
@@ -61,6 +76,7 @@ int main(int argc, char **argv)
     SamlLogin signIn;
     Notices notices;
     Notifier notifier;
+    KeepUp keepUp;
     QObject::connect(&backend, &Backend::signInNeeded, &signIn, [&](const QString &id) {
         if (!SamlLogin::isAvailable())
             backend.signInFinished(id, QApplication::translate("main", "This system has no browser for the sign-in yet."));
@@ -77,11 +93,15 @@ int main(int argc, char **argv)
     signIn.setHosted(true);
     QObject::connect(&signIn, &SamlLogin::viewRequested, &panel,
                      [&](const QString &id) { panel.showSignIn(id, signIn.view()); });
+    // left alone in its hours, before the cancelled sign-in reports
+    QObject::connect(&panel, &MainWindow::signInCancelled, &keepUp, &KeepUp::userDisconnected);
     QObject::connect(&panel, &MainWindow::signInCancelled, &signIn, &SamlLogin::cancel);
     QObject::connect(&tray, &TrayController::signInRequested, &signIn, &SamlLogin::present);
     QObject::connect(&panel, &MainWindow::signInRequested, &signIn, &SamlLogin::present);
-    QObject::connect(&backend, &Backend::stateChanged, &tray, &TrayController::setState);
-    QObject::connect(&backend, &Backend::stateChanged, &panel, &MainWindow::setState);
+    // the state goes through KeepUp, which marks what it does for each
+    QObject::connect(&backend, &Backend::stateChanged, &keepUp, &KeepUp::setState);
+    QObject::connect(&keepUp, &KeepUp::stateChanged, &tray, &TrayController::setState);
+    QObject::connect(&keepUp, &KeepUp::stateChanged, &panel, &MainWindow::setState);
     QObject::connect(&backend, &Backend::failed, &tray, &TrayController::setFailed);
     QObject::connect(&backend, &Backend::failed, &panel, &MainWindow::setFailed);
     QObject::connect(&tray, &TrayController::refreshRequested, &backend, &Backend::refresh);
@@ -109,17 +129,35 @@ int main(int argc, char **argv)
     });
     // a profile added, renamed or removed shows everywhere at once
     QObject::connect(&store, &SettingsStore::changed, &backend, &Backend::refresh);
+    // what the user does comes first: KeepUp hears of it before the state
+    // that follows
+    QObject::connect(&tray, &TrayController::connectRequested, &keepUp, &KeepUp::userConnected);
+    QObject::connect(&tray, &TrayController::disconnectRequested, &keepUp, &KeepUp::userDisconnected);
+    QObject::connect(&panel, &MainWindow::connectRequested, &keepUp, &KeepUp::userConnected);
+    QObject::connect(&panel, &MainWindow::disconnectRequested, &keepUp, &KeepUp::userDisconnected);
+    QObject::connect(&panel, &MainWindow::keepUpStopped, &keepUp, &KeepUp::stop);
     QObject::connect(&tray, &TrayController::connectRequested, &backend, &Backend::connectProfile);
     QObject::connect(&tray, &TrayController::disconnectRequested, &backend, &Backend::disconnectProfile);
     QObject::connect(&panel, &MainWindow::connectRequested, &backend, &Backend::connectProfile);
     QObject::connect(&panel, &MainWindow::disconnectRequested, &backend, &Backend::disconnectProfile);
+
+    // connected again in their hours, should they drop
+    const auto loadHours = [&] {
+        keepUp.setHours(keptUp(store));
+        backend.setKeptUp(keepUp.ids());
+    };
+    loadHours();
+    QObject::connect(&store, &SettingsStore::changed, &keepUp, loadHours);
+    QObject::connect(&keepUp, &KeepUp::connectRequested, &backend, &Backend::connectQuietly);
+    QObject::connect(&backend, &Backend::connectFailed, &keepUp, &KeepUp::attemptFailed);
+    Platform::watchNetwork([&keepUp](bool online) { keepUp.setOnline(online); });
     QObject::connect(&backend, &Backend::actionFailed, &app, &showActionFailure);
     // the code goes in the connection's page, in the window
     QObject::connect(&panel, &MainWindow::codeAnswered, &backend, &Backend::answer);
     QObject::connect(&tray, &TrayController::codeRequested, &panel, &MainWindow::showCode);
 
     // what the user should hear of while looking elsewhere
-    QObject::connect(&backend, &Backend::stateChanged, &notifier,
+    QObject::connect(&keepUp, &KeepUp::stateChanged, &notifier,
                      [&](const AppState &state) {
                          Notices::Changes changes = notices.update(state);
                          Preferences::filter(changes);
@@ -149,6 +187,17 @@ int main(int argc, char **argv)
         tray.show();
     else
         panel.present();
+
+    // opened at login from the first start on, which the user can undo in
+    // the settings or the system's
+    if (!Preferences::loginItemOffered() && Platform::loginItem() != Platform::LoginItem::Unsupported) {
+        if (Platform::loginItem() == Platform::LoginItem::Off) {
+            const QString error = Platform::setLoginItem(true);
+            if (!error.isEmpty())
+                qWarning("TunnelDeck: could not be added to the login items: %s", qPrintable(error));
+        }
+        Preferences::setLoginItemOffered();
+    }
 
     backend.start();
     return QApplication::exec();

@@ -331,6 +331,7 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     connect(m_page, &ConnectionPage::codeAnswered, this, &MainWindow::codeAnswered);
     connect(m_page, &ConnectionPage::signInRequested, this, &MainWindow::signInRequested);
     connect(m_page, &ConnectionPage::signInCancelled, this, &MainWindow::signInCancelled);
+    connect(m_page, &ConnectionPage::keepUpStopped, this, &MainWindow::keepUpStopped);
     connect(m_page, &ConnectionPage::tabChanged, this, [this](ConnectionPage::Tab tab) {
         if (tab == ConnectionPage::Configuration)
             loadConfiguration();

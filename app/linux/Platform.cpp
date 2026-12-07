@@ -27,3 +27,18 @@ void *Platform::watchClicksElsewhere(std::function<void()>)
 }
 
 void Platform::stopWatching(void *) {}
+
+// for now: the desktops each have their own way
+void Platform::watchNetwork(std::function<void(bool)>) {}
+
+Platform::LoginItem Platform::loginItem()
+{
+    return LoginItem::Unsupported;
+}
+
+QString Platform::setLoginItem(bool)
+{
+    return QStringLiteral("not supported here");
+}
+
+void Platform::showLoginItems() {}

@@ -56,7 +56,16 @@ signals:
     void codeAnswered(const QString &profileId, const QString &code);
     void signInRequested(const QString &profileId);
     void signInCancelled(const QString &profileId);
+    // no more attempts to connect it again in its hours
+    void keepUpStopped(const QString &profileId);
     void tabChanged(ConnectionPage::Tab tab);
+
+public:
+    // for the tests
+    Ui::Chip *keepUpChip() const { return m_keepUp; }
+    Ui::Button *stopKeepUpButton() const { return m_stopKeepUp; }
+    QString noteTitle() const;
+    QString noteText() const;
 
 private:
     void fillHero(const AppState &state, qint64 now);
@@ -79,6 +88,7 @@ private:
     Ui::Pill *m_pill;
     Ui::Chip *m_stack;
     Ui::Chip *m_primary;
+    Ui::Chip *m_keepUp;
     Ui::Button *m_main;
     Ui::Button *m_second;
     Ui::IconButton *m_more;
@@ -89,6 +99,7 @@ private:
     Ui::Text *m_noteText;
     Ui::Text *m_number;
     CodeEntry *m_code;
+    Ui::Button *m_stopKeepUp;
 
     QWidget *m_tiles;
     Tile *m_uptime;

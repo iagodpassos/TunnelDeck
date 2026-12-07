@@ -40,6 +40,11 @@ public slots:
     void signInStage(const QString &id, const QString &text, const QString &number = {}, bool needsUser = false);
     // an empty error: the service took the connection, or the user gave up
     void signInFinished(const QString &id, const QString &error);
+    // Connects it for KeepUp: a failure is said by connectFailed only.
+    void connectQuietly(const QString &id);
+    // The profiles kept up in their hours: KeepUp signs them in again, not
+    // signInAgain().
+    void setKeptUp(const QSet<QString> &ids);
 
 signals:
     void stateChanged(const AppState &state);
@@ -49,6 +54,9 @@ signals:
     // a Cisco profile connects through a sign-in in the app's browser,
     // which reports to signInStage() and signInFinished()
     void signInNeeded(const QString &id);
+    // connecting it failed before the service had it, or the service
+    // refused to; `error` for people
+    void connectFailed(const QString &id, const QString &error);
 
 private:
     void finish(const QByteArray &json);
@@ -58,8 +66,9 @@ private:
     void signInAgain();
     QString name(const QString &id) const;
     // runs `call` off the main thread, then reports how it went
-    void run(const QString &id, std::function<char *()> call);
-    void actionDone(const QString &id, const QByteArray &json);
+    void run(const QString &id, std::function<char *()> call, bool connecting = false);
+    void actionDone(const QString &id, const QByteArray &json, bool connecting);
+    void connectionFailed(const QString &id, const QString &error);
     // the last state read, with what is pending
     void publish();
     // how often to read the state; `busy`: a connection is on its way
@@ -77,4 +86,7 @@ private:
     QHash<QString, QString> m_sessions;
     // signed in again after they expired, until they connect
     QSet<QString> m_signedInAgain;
+    QSet<QString> m_keptUp;
+    // connecting for KeepUp: no message for a failure
+    QSet<QString> m_quiet;
 };

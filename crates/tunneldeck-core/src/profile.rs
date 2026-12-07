@@ -108,8 +108,55 @@ pub struct Profile {
     /// Canonical field name -> the name that field has in the credential.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub aliases: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_up: Option<KeepUp>,
     #[serde(flatten)]
     pub params: StackParams,
+}
+
+/// The hours a connection is kept up in: the app connects it again when it
+/// drops, and, if asked, when they begin. Only the app reads it, while it
+/// runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeepUp {
+    /// "HH:MM", local time. Hours that end before they begin go past
+    /// midnight; the same time for both is the whole day.
+    pub from: String,
+    pub to: String,
+    /// The days the hours begin on: 1 is Monday, 7 Sunday.
+    pub days: Vec<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub connect_at_start: bool,
+}
+
+impl KeepUp {
+    pub fn validate(&self) -> Result<(), Invalid> {
+        for t in [&self.from, &self.to] {
+            if minutes(t).is_none() {
+                return Err(Invalid { what: "keep_up", reason: format!("{t:?} is not a time like 08:00") });
+            }
+        }
+        if self.days.is_empty() {
+            return Err(Invalid { what: "keep_up", reason: "no day".into() });
+        }
+        let mut seen = BTreeSet::new();
+        for d in &self.days {
+            if !(1..=7).contains(d) || !seen.insert(d) {
+                return Err(Invalid { what: "keep_up", reason: format!("day {d}") });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Minutes since midnight of an "HH:MM".
+fn minutes(t: &str) -> Option<u32> {
+    let (h, m) = t.split_once(':')?;
+    if h.len() != 2 || m.len() != 2 || !h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
 }
 
 impl Profile {
@@ -121,6 +168,9 @@ impl Profile {
         validate::id(&self.id)?;
         if self.name.trim().is_empty() {
             return Err(Invalid { what: "name", reason: "empty".into() });
+        }
+        if let Some(k) = &self.keep_up {
+            k.validate()?;
         }
         match &self.credential {
             CredentialRef::OnePassword { vault, item, account } => {
@@ -246,7 +296,15 @@ mod tests {
     }
 
     fn profile(id: &str, params: StackParams) -> Profile {
-        Profile { id: id.into(), name: id.into(), primary: false, credential: op("VPN"), aliases: BTreeMap::new(), params }
+        Profile {
+            id: id.into(),
+            name: id.into(),
+            primary: false,
+            credential: op("VPN"),
+            aliases: BTreeMap::new(),
+            keep_up: None,
+            params,
+        }
     }
 
     #[test]
@@ -286,10 +344,35 @@ mod tests {
             profile("x", cisco_with(|hosts, _| hosts.push("login example.com".into()))),
             profile("x", cisco_with(|_, ua| *ua = Some("a\nb".into()))),
             Profile { credential: op("--help"), ..profile("x", StackParams::Forti {}) },
+            Profile { keep_up: Some(hours("8:00", "18:00", &[1])), ..profile("x", StackParams::Forti {}) },
+            Profile { keep_up: Some(hours("08:00", "24:00", &[1])), ..profile("x", StackParams::Forti {}) },
+            Profile { keep_up: Some(hours("08:00", "18:00", &[])), ..profile("x", StackParams::Forti {}) },
+            Profile { keep_up: Some(hours("08:00", "18:00", &[0])), ..profile("x", StackParams::Forti {}) },
+            Profile { keep_up: Some(hours("08:00", "18:00", &[1, 1])), ..profile("x", StackParams::Forti {}) },
         ];
         for p in bad {
             assert!(p.validate().is_err(), "{p:?}");
         }
+    }
+
+    fn hours(from: &str, to: &str, days: &[u8]) -> KeepUp {
+        KeepUp { from: from.into(), to: to.into(), days: days.to_vec(), connect_at_start: false }
+    }
+
+    #[test]
+    fn keeps_its_hours() {
+        let json = r#"{"id": "a", "name": "A", "stack": "forti",
+            "credential": {"source": "1password", "vault": "Work", "item": "VPN A"},
+            "keep_up": {"from": "22:00", "to": "06:30", "days": [1, 2, 3, 4, 5], "connect_at_start": true}}"#;
+        let p: Profile = serde_json::from_str(json).unwrap();
+        p.validate().unwrap();
+        let k = p.keep_up.as_ref().unwrap();
+        assert_eq!((k.from.as_str(), k.to.as_str(), k.connect_at_start), ("22:00", "06:30", true));
+        // without hours, nothing is written for them
+        let none = serde_json::to_value(Profile { keep_up: None, ..p.clone() }).unwrap();
+        assert!(none.get("keep_up").is_none());
+        let off = serde_json::to_value(Profile { keep_up: Some(hours("00:00", "00:00", &[7])), ..p }).unwrap();
+        assert_eq!(off["keep_up"], serde_json::json!({"from": "00:00", "to": "00:00", "days": [7]}));
     }
 
     #[test]

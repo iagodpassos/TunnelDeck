@@ -62,6 +62,10 @@
             <translation>Mais</translation>
         </message>
         <message>
+            <source>Stop Trying</source>
+            <translation>Parar</translation>
+        </message>
+        <message>
             <source>Connected for</source>
             <translation>Conectada há</translation>
         </message>
@@ -135,6 +139,15 @@
             <translation>%1 · %2</translation>
         </message>
         <message>
+            <source>%1 to %2</source>
+            <comment>kept up from a time to another</comment>
+            <translation>%1 às %2</translation>
+        </message>
+        <message>
+            <source>Kept connected: connected again should it drop between %1 and %2, on %3. Change it under Configuration.</source>
+            <translation>Mantida conectada: conectada de novo se cair entre %1 e %2, em: %3. Altere em Configuração.</translation>
+        </message>
+        <message>
             <source>Connect Again</source>
             <translation>Conectar de novo</translation>
         </message>
@@ -188,6 +201,53 @@
         <message>
             <source>The time to give the code ran out.</source>
             <translation>O prazo para informar o código acabou.</translation>
+        </message>
+        <message>
+            <source>Dropped at %1: connecting it again</source>
+            <translation>Caiu às %1: conectando de novo</translation>
+        </message>
+        <message>
+            <source>Connecting it for its hours</source>
+            <translation>Conectando no seu horário</translation>
+        </message>
+        <message>
+            <source>Attempt %1 of %2 under way.</source>
+            <translation>Tentativa %1 de %2 em andamento.</translation>
+        </message>
+        <message>
+            <source>Attempt %1 of %2 once there is a network.</source>
+            <translation>Tentativa %1 de %2 assim que houver rede.</translation>
+        </message>
+        <message>
+            <source>Attempt %1 of %2 in %3.</source>
+            <translation>Tentativa %1 de %2 em %3.</translation>
+        </message>
+        <message>
+            <source>The last attempt failed: %1</source>
+            <translation>A última tentativa falhou: %1</translation>
+        </message>
+        <message>
+            <source>Why it dropped: %1</source>
+            <translation>Por que caiu: %1</translation>
+        </message>
+        <message>
+            <source>It stays disconnected</source>
+            <translation>Fica desconectada</translation>
+        </message>
+        <message>
+            <source>The gateway refused the credentials, so it is not tried again: check them in 1Password, then connect it.</source>
+            <translation>O gateway recusou as credenciais, então não há nova tentativa: confira no 1Password e conecte.</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n attempt(s) to connect it again failed, the last at %1: %2</source>
+            <translation>
+                <numerusform>%n tentativa de reconectar falhou, às %1: %2</numerusform>
+                <numerusform>%n tentativas de reconectar falharam, a última às %1: %2</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Left alone until %1, when its hours end.</source>
+            <translation>Fica assim até as %1, quando termina o horário.</translation>
         </message>
         <message>
             <source>The session expired</source>
@@ -422,6 +482,14 @@
         <message>
             <source>Connected outside TunnelDeck (%1)</source>
             <translation>Conectada fora do TunnelDeck (%1)</translation>
+        </message>
+        <message>
+            <source>Waiting for a network to connect again</source>
+            <translation>Esperando a rede para conectar de novo</translation>
+        </message>
+        <message>
+            <source>Connecting again soon (attempt %1 of %2)</source>
+            <translation>Conectando de novo em breve (tentativa %1 de %2)</translation>
         </message>
         <message>
             <source>Disconnected</source>
@@ -675,6 +743,64 @@
         <message>
             <source>Not found; no connection needs it.</source>
             <translation>Não encontrado; nenhuma conexão precisa dele.</translation>
+        </message>
+    </context>
+    <context>
+        <name>KeepUp</name>
+        <message numerus="yes">
+            <source>it did not connect within %n minute(s)</source>
+            <translation>
+                <numerusform>não conectou em %n minuto</numerusform>
+                <numerusform>não conectou em %n minutos</numerusform>
+            </translation>
+        </message>
+    </context>
+    <context>
+        <name>KeepUpEditor</name>
+        <message>
+            <source>Keep it connected</source>
+            <translation>Manter conectada</translation>
+        </message>
+        <message>
+            <source>Connect it again when it drops in these hours</source>
+            <translation>Conectar de novo quando cair neste horário</translation>
+        </message>
+        <message>
+            <source>From</source>
+            <translation>De</translation>
+        </message>
+        <message>
+            <source>To</source>
+            <translation>Até</translation>
+        </message>
+        <message>
+            <source>to</source>
+            <comment>from a time to another</comment>
+            <translation>às</translation>
+        </message>
+        <message>
+            <source>Also connect it when they begin</source>
+            <translation>Conectar também no início do horário</translation>
+        </message>
+        <message>
+            <source>And when the app opens within them. Not after you disconnect it: then it is left alone until they end.</source>
+            <translation>E quando o app abre dentro dele. Não depois que você desconecta: aí fica assim até o horário terminar.</translation>
+        </message>
+        <message>
+            <source>Hours</source>
+            <translation>Horário</translation>
+        </message>
+        <message>
+            <source>Days</source>
+            <translation>Dias</translation>
+        </message>
+        <message>
+            <source>the whole day</source>
+            <translation>o dia inteiro</translation>
+        </message>
+        <message>
+            <source>past midnight, into the next day</source>
+            <translation>passa da meia-noite, até o dia seguinte</translation>
         </message>
     </context>
     <context>
@@ -998,6 +1124,25 @@
             <translation>A sessão de %1 expirou</translation>
         </message>
         <message>
+            <source>%1 dropped: connecting it again</source>
+            <translation>%1 caiu: conectando de novo</translation>
+        </message>
+        <message>
+            <source>%1 stays disconnected</source>
+            <translation>%1 fica desconectada</translation>
+        </message>
+        <message>
+            <source>The gateway refused the credentials: it is not tried again.</source>
+            <translation>O gateway recusou as credenciais: não há nova tentativa.</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n attempt(s) to connect it again failed: %1</source>
+            <translation>
+                <numerusform>%n tentativa de reconectar falhou: %1</numerusform>
+                <numerusform>%n tentativas de reconectar falharam: %1</numerusform>
+            </translation>
+        </message>
+        <message>
             <source>%1 lost its connection</source>
             <translation>%1 perdeu a conexão</translation>
         </message>
@@ -1131,6 +1276,10 @@
         <message>
             <source>A field's name cannot have a line break or a double quote.</source>
             <translation>O nome de um campo não pode ter quebra de linha nem aspas duplas.</translation>
+        </message>
+        <message>
+            <source>Keep Connected needs at least one day.</source>
+            <translation>Manter conectada precisa de pelo menos um dia.</translation>
         </message>
         <message>
             <source>Remove…</source>
@@ -1275,6 +1424,14 @@
         <message>
             <source>Use the browser's own</source>
             <translation>Usar o do próprio navegador</translation>
+        </message>
+        <message>
+            <source>Keep Connected</source>
+            <translation>Manter Conectada</translation>
+        </message>
+        <message>
+            <source>While TunnelDeck is open, a connection that drops in these hours is connected again: right away, after a minute and after five more. If none of them works, or the gateway refuses the credentials, it stays disconnected.</source>
+            <translation>Com o TunnelDeck aberto, uma conexão que cai neste horário é conectada de novo: na hora, depois de um minuto e depois de mais cinco. Se nenhuma tentativa der certo, ou se o gateway recusar as credenciais, ela fica desconectada.</translation>
         </message>
         <message>
             <source>The Item's Fields</source>
@@ -1652,6 +1809,10 @@
             <translation>o gateway recusou a sessão: faça login de novo</translation>
         </message>
         <message>
+            <source>the login reached the gateway's time limit: sign in again</source>
+            <translation>o login chegou ao limite de tempo do gateway: entre de novo</translation>
+        </message>
+        <message>
             <source>the gateway keeps asking for a client certificate</source>
             <translation>o gateway continua pedindo um certificado de cliente</translation>
         </message>
@@ -2019,6 +2180,26 @@
             <translation>Um clique com a tecla Control pressionada conta como clique com o botão direito.</translation>
         </message>
         <message>
+            <source>Startup</source>
+            <translation>Inicialização</translation>
+        </message>
+        <message>
+            <source>Connections kept up in their hours are connected again only while TunnelDeck is open.</source>
+            <translation>As conexões mantidas no seu horário só são conectadas de novo com o TunnelDeck aberto.</translation>
+        </message>
+        <message>
+            <source>Open TunnelDeck at login</source>
+            <translation>Abrir o TunnelDeck ao iniciar a sessão</translation>
+        </message>
+        <message>
+            <source>macOS did not allow it: %1</source>
+            <translation>O macOS não permitiu: %1</translation>
+        </message>
+        <message>
+            <source>Open Login Items…</source>
+            <translation>Abrir Itens de Início…</translation>
+        </message>
+        <message>
             <source>Always on the Local Network</source>
             <translation>Sempre pela rede local</translation>
         </message>
@@ -2049,6 +2230,10 @@
         <message>
             <source>Settings</source>
             <translation>Ajustes</translation>
+        </message>
+        <message>
+            <source>It opens once you allow it in System Settings, under General and Login Items.</source>
+            <translation>Ele abre depois que você permitir em Ajustes do Sistema, em Geral e Itens de Início.</translation>
         </message>
         <message>
             <source>Remove %1</source>

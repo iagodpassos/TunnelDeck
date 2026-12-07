@@ -32,6 +32,11 @@ QString Describe::status(const ConnectionRow &row)
     if (row.external)
         return row.iface.isEmpty() ? tr("Connected outside TunnelDeck")
                                    : tr("Connected outside TunnelDeck (%1)").arg(row.iface);
+    if (row.keepUp.phase == KeepUpInfo::Phase::Waiting) {
+        if (row.keepUp.offline)
+            return tr("Waiting for a network to connect again");
+        return tr("Connecting again soon (attempt %1 of %2)").arg(row.keepUp.attempt + 1).arg(row.keepUp.attempts);
+    }
     if (!row.managed)
         return tr("Disconnected");
     if (row.session == u"connected") {
@@ -65,6 +70,8 @@ QString Describe::brief(const ConnectionRow &row, qint64 now)
     }
     if (row.external)
         return tr("Connected outside TunnelDeck");
+    if (row.keepUp.phase == KeepUpInfo::Phase::Waiting)
+        return tr("Reconnecting…");
     if (!row.managed)
         return tr("Disconnected");
     if (row.session == u"connected") {
@@ -93,6 +100,8 @@ Tone Describe::tone(const ConnectionRow &row)
         return row.pendingNeedsUser ? Tone::Input : Tone::Busy;
     if (row.external)
         return Tone::Up;
+    if (row.keepUp.phase == KeepUpInfo::Phase::Waiting)
+        return Tone::Again;
     if (!row.managed)
         return Tone::Idle;
     if (row.session == u"connected")

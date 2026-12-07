@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QString>
+
 #include <functional>
 
 class QMenu;
@@ -37,5 +39,24 @@ void bringToFront(QWidget *window);
 // what this returned. Only where the system does not do that for a popup.
 void *watchClicksElsewhere(std::function<void()> then);
 void stopWatching(void *watch);
+
+// Calls `changed` with whether there is a way to the internet, now and
+// on each change, on the main thread. Where it cannot tell, it never calls.
+void watchNetwork(std::function<void(bool online)> changed);
+
+// Whether the app opens when the user logs in.
+enum class LoginItem {
+    // not here, or not from this copy: the tests, a build
+    Unsupported,
+    Off,
+    On,
+    // on, once the user allows it in System Settings
+    NeedsApproval,
+};
+LoginItem loginItem();
+// Empty, or what went wrong.
+QString setLoginItem(bool on);
+// Opens the system's list of login items.
+void showLoginItems();
 
 } // namespace Platform

@@ -87,6 +87,12 @@ void fillChips(Ui::FlowLayout *layout, const QStringList &items)
 // How many routes the overview shows before "all of them".
 constexpr int RoutesAtAGlance = 16;
 
+// "18:39", in the user's format
+QString clock(qint64 seconds)
+{
+    return QLocale().toString(QDateTime::fromSecsSinceEpoch(seconds).time(), QLocale::ShortFormat);
+}
+
 } // namespace
 
 // One of the numbers under the connection's name.
@@ -141,6 +147,7 @@ ConnectionPage::ConnectionPage(QWidget *configuration, QWidget *parent)
     m_stack = new Ui::Chip;
     m_primary = new Ui::Chip;
     m_primary->set(Icons::Name::Star, tr("Primary"));
+    m_keepUp = new Ui::Chip;
     m_main = new Ui::Button({}, Ui::Button::Kind::Primary);
     m_main->setLarge(true);
     m_second = new Ui::Button({}, Ui::Button::Kind::Plain);
@@ -158,7 +165,13 @@ ConnectionPage::ConnectionPage(QWidget *configuration, QWidget *parent)
     facts->addStretch(1);
     auto *who = new QVBoxLayout;
     who->setSpacing(6);
-    who->addWidget(m_name);
+    // the hours beside the name, where there is room
+    auto *title = new QHBoxLayout;
+    title->setSpacing(10);
+    title->addWidget(m_name);
+    title->addWidget(m_keepUp, 0, Qt::AlignVCenter);
+    title->addStretch(1);
+    who->addLayout(title);
     who->addLayout(facts);
     auto *heroLayout = new QHBoxLayout(m_hero);
     heroLayout->setContentsMargins(20, 18, 18, 18);
@@ -184,6 +197,9 @@ ConnectionPage::ConnectionPage(QWidget *configuration, QWidget *parent)
         emit codeAnswered(id, code);
         fillNote(QDateTime::currentSecsSinceEpoch());
     });
+    m_stopKeepUp = new Ui::Button(tr("Stop Trying"), Ui::Button::Kind::Plain);
+    m_stopKeepUp->hide();
+    connect(m_stopKeepUp, &QPushButton::clicked, this, [this] { emit keepUpStopped(m_row.id); });
     auto *noteWords = new QVBoxLayout;
     noteWords->setSpacing(3);
     noteWords->addWidget(m_noteTitle);
@@ -195,6 +211,7 @@ ConnectionPage::ConnectionPage(QWidget *configuration, QWidget *parent)
     noteLayout->addWidget(m_ring);
     noteLayout->addWidget(m_number);
     noteLayout->addLayout(noteWords, 1);
+    noteLayout->addWidget(m_stopKeepUp, 0, Qt::AlignVCenter);
 
     // ---- the numbers
     m_tiles = new QWidget;
@@ -422,6 +439,14 @@ void ConnectionPage::fillHero(const AppState &state, qint64 now)
     m_pill->setToolTip(Describe::status(row));
     m_stack->set(std::nullopt, row.iface.isEmpty() ? row.stack : tr("%1 · %2", "type · interface").arg(row.stack, row.iface));
     m_primary->setVisible(row.primary);
+    const KeepUpInfo &keep = row.keepUp;
+    m_keepUp->setVisible(keep.has);
+    if (keep.has) {
+        m_keepUp->set(Icons::Name::Clock, tr("%1 to %2", "kept up from a time to another").arg(keep.from, keep.to));
+        m_keepUp->setToolTip(tr("Kept connected: connected again should it drop between %1 and %2, on %3. "
+                                "Change it under Configuration.")
+                                 .arg(keep.from, keep.to, keep.days));
+    }
     m_hero->setWash(row.id.isEmpty() ? QString() : Describe::key(row), 0.18);
     m_hero->setGlow(tone == Tone::Idle ? std::nullopt : std::optional(tone));
 
@@ -479,10 +504,12 @@ void ConnectionPage::fillHero(const AppState &state, qint64 now)
 void ConnectionPage::fillNote(qint64 now)
 {
     const ConnectionRow &row = m_row;
+    const KeepUpInfo &keep = row.keepUp;
     std::optional<Tone> tone;
     QString title;
     QString text;
     bool ring = false;
+    bool stop = false;
     QString number;
     if (row.pending && !row.approveNumber.isEmpty()) {
         tone = Tone::Input;
@@ -508,6 +535,42 @@ void ConnectionPage::fillNote(qint64 now)
                       int(left));
         else
             text = tr("The time to give the code ran out.");
+    } else if (keep.retrying()) {
+        // on its way back in its hours
+        tone = Tone::Again;
+        stop = true;
+        // the attempt under way, or the next one
+        const int attempt = keep.phase == KeepUpInfo::Phase::Waiting ? keep.attempt + 1 : keep.attempt;
+        const int failures = attempt - 1;
+        title = keep.droppedAt > 0 ? tr("Dropped at %1: connecting it again").arg(clock(keep.droppedAt))
+                                   : tr("Connecting it for its hours");
+        if (keep.phase == KeepUpInfo::Phase::Trying)
+            text = tr("Attempt %1 of %2 under way.").arg(attempt).arg(keep.attempts);
+        else if (keep.offline)
+            text = tr("Attempt %1 of %2 once there is a network.").arg(attempt).arg(keep.attempts);
+        else
+            text = tr("Attempt %1 of %2 in %3.")
+                       .arg(attempt)
+                       .arg(keep.attempts)
+                       .arg(Describe::duration(qMax<qint64>(0, keep.next - now)));
+        if (!keep.why.isEmpty() && (failures > 0 || keep.droppedAt > 0))
+            text += u'\n'
+                    + (failures > 0 ? tr("The last attempt failed: %1").arg(keep.why)
+                                    : tr("Why it dropped: %1").arg(keep.why));
+    } else if (keep.phase == KeepUpInfo::Phase::GaveUp && !row.pending && !row.connected()) {
+        tone = Tone::Failed;
+        title = tr("It stays disconnected");
+        if (keep.refused)
+            text = tr("The gateway refused the credentials, so it is not tried again: check them in 1Password, "
+                      "then connect it.");
+        else
+            text = tr("%n attempt(s) to connect it again failed, the last at %1: %2", nullptr, keep.attempt)
+                       .arg(clock(keep.lastTry), keep.why);
+    } else if (keep.phase == KeepUpInfo::Phase::Paused && !row.pending && !row.connected()) {
+        tone = row.failed() ? Tone::Failed : Tone::Idle;
+        title = row.failed() ? tr("The connection failed") : tr("Not connected");
+        text = row.failed() ? row.detail + u'\n' : QString();
+        text += tr("Left alone until %1, when its hours end.").arg(keep.to);
     } else if (row.managed && row.expired() && !row.pending) {
         tone = Tone::Warning;
         title = tr("The session expired");
@@ -538,6 +601,7 @@ void ConnectionPage::fillNote(qint64 now)
         text = tr("Its routes and DNS go in place when it connects, and come out when it disconnects.");
     }
     m_code->setVisible(row.needsCode());
+    m_stopKeepUp->setVisible(stop);
     // what waits for the user stays in sight over the form too
     m_note->setVisible(tone.has_value() && (tab() != Configuration || *tone == Tone::Input));
     if (!tone)
@@ -554,6 +618,16 @@ void ConnectionPage::fillNote(qint64 now)
     m_noteTitle->setTextIfChanged(title);
     m_noteText->setTextIfChanged(text);
     m_noteText->setVisible(!text.isEmpty());
+}
+
+QString ConnectionPage::noteTitle() const
+{
+    return m_note->isHidden() ? QString() : m_noteTitle->text();
+}
+
+QString ConnectionPage::noteText() const
+{
+    return m_noteText->isHidden() ? QString() : m_noteText->text();
 }
 
 void ConnectionPage::fillTiles(qint64 now)
