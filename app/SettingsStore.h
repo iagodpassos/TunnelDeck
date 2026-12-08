@@ -10,7 +10,8 @@
 // JSON: "ok", and "error" and "field" when it refused.
 //
 // Saving takes a moment and is done in place; reading an item from
-// 1Password, which may wait for an approval, and running the tools are not.
+// 1Password, which may wait for an approval, saving a secret, which the
+// keychain may ask about, the passwords file and running the tools are not.
 // The tests put a store of their own in its place.
 class SettingsStore : public QObject
 {
@@ -30,12 +31,23 @@ public:
     virtual void readTools();
     // removes what TunnelDeck may of what dead sessions left; answered by cleaned()
     virtual void clean();
+    // The secrets of a saved profile kept on this computer, as
+    // {"password": "...", "psk": null}: a value saves it, null or "" removes
+    // it. The keychain may ask first. Answered by secretsSaved(), with
+    // "vault" when the passwords file needs its master password.
+    virtual void putSecrets(int token, const QString &id, const QJsonObject &secrets);
+    // The passwords file: Create, Unlock or Change with `password`, or Lock.
+    // Argon2 takes a moment; answered by vaultDone().
+    enum class VaultAction { Create, Unlock, Change, Lock };
+    virtual void vault(int token, VaultAction action, const QString &password);
 
 signals:
     void checked(int token, const QJsonObject &result);
     void toolsRead(const QJsonObject &result);
     // "removed" and "failed", lists for people
     void cleaned(const QJsonObject &result);
+    void secretsSaved(int token, const QJsonObject &result);
+    void vaultDone(int token, const QJsonObject &result);
     // profiles.json was written
     void changed();
 

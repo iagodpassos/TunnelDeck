@@ -19,6 +19,7 @@
 #include "Translations.h"
 #include "TrayController.h"
 #include "TrayIcon.h"
+#include "VaultPrompt.h"
 #include "ui/Widgets.h"
 
 #include <QAction>
@@ -61,6 +62,20 @@ public:
     QList<QJsonObject> settings;
     QList<std::pair<int, QJsonObject>> checks;
     int toolReads = 0;
+    struct SecretsPut
+    {
+        int token;
+        QString id;
+        QJsonObject secrets;
+    };
+    QList<SecretsPut> secretPuts;
+    struct VaultCall
+    {
+        int token;
+        VaultAction action;
+        QString password;
+    };
+    QList<VaultCall> vaultCalls;
 
     static QJsonObject fixture(const QString &part)
     {
@@ -120,12 +135,22 @@ public:
         if (!refusal.isEmpty())
             return std::exchange(refusal, {});
         data[u"settings"_s] = s;
+        if (s.contains(u"onepassword"_s))
+            data[u"onepassword_on"_s] = s[u"onepassword"_s];
         emit changed();
         return {{u"ok"_s, true}};
     }
 
     void check(int token, const QJsonObject &profile) override { checks.append({token, profile}); }
     void readTools() override { ++toolReads; }
+    void putSecrets(int token, const QString &id, const QJsonObject &secrets) override
+    {
+        secretPuts.append({token, id, secrets});
+    }
+    void vault(int token, VaultAction action, const QString &password) override
+    {
+        vaultCalls.append({token, action, password});
+    }
 };
 
 // The fixture is written by the Rust tests, from the code that feeds the app.
@@ -165,6 +190,27 @@ private:
                     if (QAbstractButton *b = box->button(which))
                         b->click();
                 }
+            }
+        });
+    }
+
+    // the master password sheet that comes next is given `password`, and
+    // the store says it went well
+    void answerVault(FakeStore *store, const QString &password, bool *seen = nullptr)
+    {
+        QTimer::singleShot(0, this, [store, password, seen] {
+            for (QWidget *w : QApplication::topLevelWidgets()) {
+                auto *prompt = qobject_cast<VaultPrompt *>(w);
+                if (!prompt || !prompt->isVisible())
+                    continue;
+                if (seen)
+                    *seen = true;
+                QTest::keyClicks(prompt->passwordField()->edit(), password);
+                if (prompt->againField())
+                    QTest::keyClicks(prompt->againField()->edit(), password);
+                prompt->goButton()->click();
+                if (!store->vaultCalls.isEmpty())
+                    emit store->vaultDone(store->vaultCalls.last().token, {{u"ok"_s, true}});
             }
         });
     }
@@ -1128,6 +1174,38 @@ private slots:
         QVERIFY(!page.cleanButton()->isVisibleTo(&page));
     }
 
+    void noticesIgnoreAServiceThatDoesNotAnswer()
+    {
+        Notices notices;
+        AppState s = m_state;
+        s.profiles[3].managed = true;
+        s.profiles[3].session = u"connected"_s;
+        s.profiles[3].iface = u"utun12"_s;
+        s.profiles[3].since = 1000;
+        // the app opens before the service takes it: the connections are not known yet
+        AppState unknown = s;
+        unknown.service.kind = ServiceState::Kind::Outdated;
+        unknown.profiles[3].managed = false;
+        unknown.profiles[3].session.clear();
+        QVERIFY(notices.update(unknown, 1000).posted.isEmpty());
+        // then it does, and Lab was up all along
+        QVERIFY(notices.update(s, 1100).posted.isEmpty());
+        // the service restarts (Update…) and takes the tunnel back
+        unknown.service.kind = ServiceState::Kind::NotRunning;
+        auto changes = notices.update(unknown, 1200);
+        QVERIFY(changes.posted.isEmpty());
+        QVERIFY(changes.withdrawn.isEmpty());
+        QVERIFY(notices.update(s, 1210).posted.isEmpty());
+        // and a real disconnection still is news, with the time since it came up
+        AppState down = s;
+        down.profiles[3].managed = false;
+        down.profiles[3].session.clear();
+        changes = notices.update(down, 4600);
+        QCOMPARE(changes.posted.size(), 1);
+        QCOMPARE(changes.posted[0].title, u"Lab is disconnected"_s);
+        QCOMPARE(changes.posted[0].body, u"It was up for 1 h 0 min."_s);
+    }
+
     void noticesSayWhatWasAsked()
     {
         Notices notices;
@@ -1174,38 +1252,6 @@ private slots:
         QCOMPARE(changes.posted[0].title, u"Depot is disconnected"_s);
 
         // one that dropped and came back is not a new connection
-    void noticesIgnoreAServiceThatDoesNotAnswer()
-    {
-        Notices notices;
-        AppState s = m_state;
-        s.profiles[3].managed = true;
-        s.profiles[3].session = u"connected"_s;
-        s.profiles[3].iface = u"utun12"_s;
-        s.profiles[3].since = 1000;
-        // the app opens before the service takes it: the connections are not known yet
-        AppState unknown = s;
-        unknown.service.kind = ServiceState::Kind::Outdated;
-        unknown.profiles[3].managed = false;
-        unknown.profiles[3].session.clear();
-        QVERIFY(notices.update(unknown, 1000).posted.isEmpty());
-        // then it does, and Lab was up all along
-        QVERIFY(notices.update(s, 1100).posted.isEmpty());
-        // the service restarts (Update…) and takes the tunnel back
-        unknown.service.kind = ServiceState::Kind::NotRunning;
-        auto changes = notices.update(unknown, 1200);
-        QVERIFY(changes.posted.isEmpty());
-        QVERIFY(changes.withdrawn.isEmpty());
-        QVERIFY(notices.update(s, 1210).posted.isEmpty());
-        // and a real disconnection still is news, with the time since it came up
-        AppState down = s;
-        down.profiles[3].managed = false;
-        down.profiles[3].session.clear();
-        changes = notices.update(down, 4600);
-        QCOMPARE(changes.posted.size(), 1);
-        QCOMPARE(changes.posted[0].title, u"Lab is disconnected"_s);
-        QCOMPARE(changes.posted[0].body, u"It was up for 1 h 0 min."_s);
-    }
-
         s.profiles[3].managed = true;
         s.profiles[3].session = u"connected"_s;
         notices.update(s, 5000);
@@ -1671,6 +1717,286 @@ private slots:
         QVERIFY(editor->showProfile(u"lab"_s));
         emit store.checked(store.checks.last().first, result);
         QVERIFY(editor->mark(u"host"_s).isEmpty());
+    }
+
+    void profileFormKeepsCredentialsHere()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        ProfileForm form(&store);
+        form.resize(720, 900);
+        form.setData(store.data);
+        form.show();
+        QVERIFY(form.showProfile(u"depot"_s));
+        QCOMPARE(form.source(), u"local"_s);
+        QVERIFY(form.sourceChoice());
+        QCOMPARE(form.sourceChoice()->current(), 1);
+        QCOMPARE(form.field(u"local:host"_s)->text(), u"vpn.depot.example"_s);
+        QCOMPARE(form.field(u"local:username"_s)->text(), u"bob"_s);
+        QCOMPARE(form.field(u"local:routes"_s)->text(), u"10.30.0.0/16"_s);
+        // no item, no look at it, no names for its fields; FortiGate has no psk
+        QVERIFY(!form.field(u"vault"_s) && !form.checkButton() && !form.field(u"alias:host"_s));
+        QVERIFY(!form.field(u"local:psk"_s));
+        // the password kept is never shown, only said to be there
+        QLineEdit *password = form.field(u"local:password"_s)->edit();
+        QVERIFY(password->text().isEmpty());
+        QCOMPARE(password->echoMode(), QLineEdit::Password);
+        QCOMPARE(password->placeholderText(), u"Saved: type to replace it"_s);
+        QVERIFY(form.forgetButton(u"password"_s));
+        QVERIFY(!form.isDirty());
+        shot(&form, u"form-local"_s);
+
+        // a new password: the profile is the same, only the keychain hears of it
+        QTest::keyClicks(password, u"s3cret"_s);
+        QVERIFY(form.isDirty());
+        QCOMPARE(form.pendingSecrets(), (QJsonObject{{u"password"_s, u"s3cret"_s}}));
+        QVERIFY(!form.draft()[u"credential"_s].toObject()[u"fields"_s].toObject().contains(u"password"_s));
+        QVERIFY(!form.save());
+        QVERIFY(store.puts.isEmpty());
+        QCOMPARE(store.secretPuts.size(), 1);
+        QCOMPARE(store.secretPuts[0].id, u"depot"_s);
+        QCOMPARE(store.secretPuts[0].secrets, (QJsonObject{{u"password"_s, u"s3cret"_s}}));
+        QCOMPARE(form.status(), u"Saving the password…"_s);
+        QVERIFY(!form.saveButton()->isEnabled());
+        QSignalSpy saved(&form, &ProfileForm::saved);
+        emit store.secretsSaved(store.secretPuts[0].token, {{u"ok"_s, true}});
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(form.status(), u"Saved."_s);
+        QVERIFY(!form.isDirty());
+        QVERIFY(form.field(u"local:password"_s)->text().isEmpty());
+
+        // forgotten on Save
+        form.forgetButton(u"password"_s)->click();
+        QCOMPARE(form.pendingSecrets(), (QJsonObject{{u"password"_s, QJsonValue::Null}}));
+        QVERIFY(!form.save());
+        QVERIFY(store.secretPuts.last().secrets[u"password"_s].isNull());
+
+        // the passwords file is locked: its master password, then again
+        bool asked = false;
+        answerVault(&store, u"correct horse"_s, &asked);
+        emit store.secretsSaved(store.secretPuts.last().token,
+                                {{u"ok"_s, false},
+                                 {u"vault"_s, u"locked"_s},
+                                 {u"error"_s, u"the passwords file is locked: its master password is needed"_s}});
+        QVERIFY(asked);
+        QCOMPARE(store.vaultCalls.size(), 1);
+        QCOMPARE(store.vaultCalls[0].action, SettingsStore::VaultAction::Unlock);
+        QCOMPARE(store.vaultCalls[0].password, u"correct horse"_s);
+        QCOMPARE(store.secretPuts.size(), 3);
+        QVERIFY(store.secretPuts.last().secrets[u"password"_s].isNull());
+        // the keychain says no
+        emit store.secretsSaved(store.secretPuts.last().token,
+                                {{u"ok"_s, false}, {u"error"_s, u"User canceled the operation."_s}});
+        QCOMPARE(form.status(), u"The password was not saved: User canceled the operation."_s);
+        QVERIFY(form.saveButton()->isEnabled());
+
+        // what the library refuses is said under its field
+        QVERIFY(form.showProfile(u"depot"_s));
+        QTest::keyClicks(form.field(u"local:port"_s)->edit(), u"x"_s);
+        store.refusal = {{u"ok"_s, false}, {u"field"_s, u"port"_s}, {u"error"_s, u"invalid port: \"x\""_s}};
+        QVERIFY(!form.save());
+        QVERIFY(form.field(u"local:port"_s)->hasProblem());
+        QCOMPARE(form.status(), u"Not saved: see the field in red."_s);
+        store.refusal = {{u"ok"_s, false}, {u"field"_s, u"host"_s}, {u"error"_s, u"invalid host: empty"_s}};
+        QVERIFY(!form.save());
+        QVERIFY(form.field(u"local:host"_s)->hasProblem());
+
+        // removing it says where its passwords go
+        QVERIFY(form.showProfile(u"depot"_s));
+        answer(QMessageBox::Cancel);
+        form.removeCurrent();
+        QVERIFY(store.removed.isEmpty());
+    }
+
+    void profileFormSwitchesSource()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        ProfileForm form(&store);
+        form.resize(720, 900);
+        form.setData(store.data);
+        form.show();
+        QVERIFY(form.showProfile(u"acme"_s));
+        QCOMPARE(form.source(), u"1password"_s);
+        form.sourceChoice()->setCurrent(1);
+        QTRY_COMPARE(form.source(), u"local"_s);
+        QVERIFY(form.field(u"local:host"_s));
+        QVERIFY(form.field(u"local:host"_s)->text().isEmpty());
+        QVERIFY(form.isDirty());
+        QCOMPARE(form.draft()[u"credential"_s].toObject(), (QJsonObject{{u"source"_s, u"local"_s}}));
+        QTest::keyClicks(form.field(u"local:host"_s)->edit(), u"vpn.example.com"_s);
+        // and back: the item is still there, as it was saved
+        form.sourceChoice()->setCurrent(0);
+        QTRY_COMPARE(form.source(), u"1password"_s);
+        QCOMPARE(form.field(u"item"_s)->text(), u"VPN Acme"_s);
+        QVERIFY(!form.isDirty());
+        form.sourceChoice()->setCurrent(1);
+        QTRY_VERIFY(form.field(u"local:host"_s));
+        QCOMPARE(form.field(u"local:host"_s)->text(), u"vpn.example.com"_s);
+
+        // with 1Password off, a new one is kept here, with nothing to choose
+        store.data[u"onepassword_on"_s] = false;
+        form.setData(store.data);
+        form.startNew(u"forti"_s);
+        QCOMPARE(form.source(), u"local"_s);
+        QVERIFY(!form.sourceChoice());
+        QTest::keyClicks(form.field(u"name"_s)->edit(), u"New Depot"_s);
+        QTest::keyClicks(form.field(u"local:host"_s)->edit(), u"vpn.example.com"_s);
+        QTest::keyClicks(form.field(u"local:username"_s)->edit(), u"bob"_s);
+        QTest::keyClicks(form.field(u"local:password"_s)->edit(), u"s3cret"_s);
+        QSignalSpy saved(&form, &ProfileForm::saved);
+        QVERIFY(!form.save());
+        const QJsonObject cred = store.puts.last().first[u"credential"_s].toObject();
+        QCOMPARE(cred, (QJsonObject{{u"source"_s, u"local"_s},
+                                    {u"fields"_s, QJsonObject{{u"host"_s, u"vpn.example.com"_s}, {u"username"_s, u"bob"_s}}}}));
+        QCOMPARE(store.secretPuts.last().id, u"new-depot"_s);
+        // said added once its password is kept
+        QVERIFY(saved.isEmpty());
+        QVERIFY(!form.isDrafting());
+        emit store.secretsSaved(store.secretPuts.last().token,
+                                {{u"ok"_s, false}, {u"error"_s, u"User canceled the operation."_s}});
+        QCOMPARE(form.status(), u"New Depot was added, but not its password: User canceled the operation."_s);
+        QVERIFY(form.save() == false);
+        emit store.secretsSaved(store.secretPuts.last().token, {{u"ok"_s, true}});
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(saved[0][0].toString(), u"new-depot"_s);
+
+        // a profile on 1Password while it is off says so
+        QVERIFY(form.showProfile(u"acme"_s));
+        QVERIFY(form.sourceChoice());
+        const auto warned = [&form] {
+            for (const Ui::Text *t : form.findChildren<Ui::Text *>()) {
+                if (t->isVisibleTo(&form) && t->text().startsWith(u"1Password is turned off"_s))
+                    return true;
+            }
+            return false;
+        };
+        // shown as the form is laid out
+        QTRY_VERIFY(warned());
+    }
+
+    void settingsPageKeepsSecrets()
+    {
+        QVERIFY(Translations::install(QLocale(QLocale::English, QLocale::UnitedStates)));
+        const auto plain = qScopeGuard([] { Translations::uninstall(); });
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        SettingsPage window(&store);
+        window.resize(720, 1200);
+        window.setData(store.data);
+        window.show();
+        QVERIFY(window.onePasswordSwitch()->isChecked());
+        QVERIFY(window.onePasswordDetails()->isVisibleTo(&window));
+        QVERIFY(window.onePasswordWarning().isEmpty());
+        QVERIFY(window.secretsText().contains(u"macOS keychain"_s));
+        QVERIFY(window.secretsText().contains(u"1 password kept."_s));
+        QVERIFY(!window.secretsChoice()->isVisibleTo(&window));
+        shot(&window, u"settings-secrets"_s);
+
+        // off: the connections on 1Password say so
+        window.onePasswordSwitch()->click();
+        QCOMPARE(store.settings.last()[u"onepassword"_s], QJsonValue(false));
+        QVERIFY(!window.onePasswordDetails()->isVisibleTo(&window));
+        QCOMPARE(window.onePasswordWarning(),
+                 u"4 connections read their credentials from 1Password, and do not connect while this is off."_s);
+        window.onePasswordSwitch()->click();
+        QCOMPARE(store.settings.last()[u"onepassword"_s], QJsonValue(true));
+        QVERIFY(window.onePasswordWarning().isEmpty());
+
+        // on Linux, with the passwords file
+        const auto shown = [&window](const QString &text) {
+            for (Ui::Button *b : window.findChildren<Ui::Button *>()) {
+                if (b->text() == text && b->isVisibleTo(&window))
+                    return b;
+            }
+            return static_cast<Ui::Button *>(nullptr);
+        };
+        QJsonObject data = store.data;
+        data[u"secrets"_s] = QJsonObject{{u"kind"_s, u"file"_s}, {u"file"_s, u"locked"_s}, {u"stored"_s, QJsonObject{}}};
+        window.setData(data);
+        QVERIFY(window.secretsChoice()->isVisibleTo(&window));
+        QCOMPARE(window.secretsChoice()->current(), 1);
+        QVERIFY(window.secretsText().contains(u"Locked"_s));
+        QVERIFY(shown(u"Unlock…"_s) && !shown(u"Create…"_s) && !shown(u"Lock"_s));
+        shot(&window, u"settings-secrets-file"_s);
+        bool asked = false;
+        answerVault(&store, u"correct horse"_s, &asked);
+        shown(u"Unlock…"_s)->click();
+        QVERIFY(asked);
+        QCOMPARE(store.vaultCalls.last().action, SettingsStore::VaultAction::Unlock);
+        data[u"secrets"_s] = QJsonObject{{u"kind"_s, u"file"_s}, {u"file"_s, u"open"_s}, {u"stored"_s, QJsonObject{}}};
+        window.setData(data);
+        QVERIFY(shown(u"Lock"_s) && shown(u"Change Master Password…"_s));
+        shown(u"Lock"_s)->click();
+        QCOMPARE(store.vaultCalls.last().action, SettingsStore::VaultAction::Lock);
+        data[u"secrets"_s] = QJsonObject{{u"kind"_s, u"file"_s}, {u"file"_s, u"missing"_s}, {u"stored"_s, QJsonObject{}}};
+        window.setData(data);
+        QVERIFY(shown(u"Create…"_s));
+        // the keyring: nothing to open here
+        window.secretsChoice()->setCurrent(0);
+        QVERIFY(!store.settings.last().contains(u"secrets"_s));
+        window.secretsChoice()->setCurrent(1);
+        QCOMPARE(store.settings.last()[u"secrets"_s].toString(), u"file"_s);
+    }
+
+    void masterPassword()
+    {
+        FakeStore store;
+        QWidget parent;
+        parent.show();
+        // made: twice the same, long enough
+        VaultPrompt make(&store, VaultPrompt::Mode::Create, &parent);
+        make.show();
+        QTest::keyClicks(make.passwordField()->edit(), u"short"_s);
+        QTest::keyClicks(make.againField()->edit(), u"short"_s);
+        make.goButton()->click();
+        QCOMPARE(make.problem(), u"At least 8 character(s)."_s);
+        QVERIFY(store.vaultCalls.isEmpty());
+        make.passwordField()->edit()->setText(u"correct horse"_s);
+        make.againField()->edit()->setText(u"correct house"_s);
+        make.goButton()->click();
+        QCOMPARE(make.problem(), u"The two are not the same."_s);
+        make.againField()->edit()->setText(u"correct horse"_s);
+        make.goButton()->click();
+        QCOMPARE(store.vaultCalls.size(), 1);
+        QCOMPARE(store.vaultCalls[0].action, SettingsStore::VaultAction::Create);
+        QVERIFY(!make.goButton()->isEnabled());
+        shot(&make, u"vault-create"_s);
+        emit store.vaultDone(store.vaultCalls[0].token, {{u"ok"_s, true}});
+        QCOMPARE(make.result(), int(QDialog::Accepted));
+
+        // opened: a wrong one is said, and tried again
+        VaultPrompt open(&store, VaultPrompt::Mode::Unlock, &parent);
+        open.show();
+        QVERIFY(!open.againField());
+        QTest::keyClicks(open.passwordField()->edit(), u"wrong horse"_s);
+        open.goButton()->click();
+        emit store.vaultDone(store.vaultCalls.last().token,
+                             {{u"ok"_s, false}, {u"error"_s, u"the master password is not the right one"_s}});
+        QCOMPARE(open.problem(), u"That is not the master password."_s);
+        QVERIFY(open.passwordField()->hasProblem());
+        QVERIFY(open.isVisible());
+        // an answer for another sheet is not this one's
+        emit store.vaultDone(store.vaultCalls[0].token, {{u"ok"_s, true}});
+        QVERIFY(open.isVisible());
+
+        // a connection that finds the file locked asks, then connects
+        QCOMPARE(ServiceText::vault(u"the passwords file is locked: its master password is needed"_s),
+                 ServiceText::Vault::Locked);
+        QCOMPARE(ServiceText::vault(u"there is no passwords file yet: choose its master password first"_s),
+                 ServiceText::Vault::Missing);
+        QCOMPARE(ServiceText::vault(u"the server refused the username or password"_s), ServiceText::Vault::Fine);
+        MainWindow window(&store);
+        window.resize(1000, 700);
+        window.setState(m_state);
+        window.show();
+        QSignalSpy connecting(&window, &MainWindow::connectRequested);
+        bool asked = false;
+        answerVault(&store, u"correct horse"_s, &asked);
+        window.unlockToConnect(u"depot"_s, false);
+        QVERIFY(asked);
+        QCOMPARE(connecting.size(), 1);
+        QCOMPARE(connecting[0][0].toString(), u"depot"_s);
     }
 
     void settingsPage()

@@ -9,6 +9,11 @@
 namespace ServiceText {
 
 QString translate(const QString &text);
+
+// What a failure says of the passwords file: whether it needs its master
+// password, or to be made first.
+enum class Vault { Fine, Locked, Missing };
+Vault vault(const QString &error);
 // openvpn's steps (AUTH, GET_CONFIG...), as words
 QString step(const QString &step);
 

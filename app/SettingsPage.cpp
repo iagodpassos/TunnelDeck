@@ -4,6 +4,7 @@
 #include "Preferences.h"
 #include "ServiceText.h"
 #include "SettingsStore.h"
+#include "VaultPrompt.h"
 #include "ui/Widgets.h"
 
 #include <QEvent>
@@ -126,7 +127,27 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     auto *inside = new QWidget;
     QVBoxLayout *opBox = nullptr;
     Ui::Card *op = group(Icons::Name::Key, tr("1Password"),
-                         tr("TunnelDeck reads the credentials with 1Password's command line tool, op."), &opBox);
+                         tr("Connections can read their credentials from 1Password items, with its command line "
+                            "tool, op. Otherwise they are kept on this computer."),
+                         &opBox);
+    m_opSwitch = new Ui::Switch;
+    m_opSwitch->setAccessibleName(tr("Read credentials from 1Password"));
+    connect(m_opSwitch, &QAbstractButton::toggled, this, &SettingsPage::setOnePassword);
+    auto *opWords = new QVBoxLayout;
+    opWords->setSpacing(1);
+    opWords->addWidget(new Ui::Text(tr("Read credentials from 1Password")));
+    auto *opMore = new Ui::Text(tr("Each connection then chooses: an item in 1Password, or this computer."), 0.88,
+                                QFont::Normal, Ui::Text::Ink::Faint);
+    opMore->setWordWrap(true);
+    opWords->addWidget(opMore);
+    auto *opLine = new QHBoxLayout;
+    opLine->setSpacing(12);
+    opLine->addLayout(opWords, 1);
+    opLine->addWidget(m_opSwitch, 0, Qt::AlignVCenter);
+    m_opOff = new Ui::Text({}, 0.92);
+    m_opOff->setTone(Tone::Warning);
+    m_opOff->setWordWrap(true);
+    m_opOff->hide();
     m_opState = new Ui::Text;
     m_opState->setWordWrap(true);
     m_opState->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -147,10 +168,62 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
                               0.88, QFont::Normal, Ui::Text::Ink::Faint);
     hint->setWordWrap(true);
     m_opNote = failure();
-    opBox->addWidget(m_opState);
-    opBox->addLayout(row);
-    opBox->addWidget(hint);
+    m_opDetails = new QWidget;
+    auto *details = new QVBoxLayout(m_opDetails);
+    details->setContentsMargins(0, 4, 0, 0);
+    details->setSpacing(10);
+    details->addWidget(m_opState);
+    details->addLayout(row);
+    details->addWidget(hint);
+    opBox->addLayout(opLine);
+    opBox->addWidget(m_opOff);
+    opBox->addWidget(m_opDetails);
     opBox->addWidget(m_opNote);
+
+    QVBoxLayout *vaultBox = nullptr;
+    Ui::Card *vault = group(Icons::Name::Shield, tr("Passwords on This Computer"),
+                            tr("For the connections whose credentials are kept here: their passwords and pre-shared "
+                               "keys. The rest of what they need is in TunnelDeck's settings."),
+                            &vaultBox);
+    m_vaultWhere = new Ui::Text;
+    m_vaultWhere->setWordWrap(true);
+    m_vaultChoice = new Ui::Segmented({tr("Keyring"), tr("Passwords File")});
+    m_vaultChoice->setAccessibleDescription(tr("Where the passwords are kept"));
+    connect(m_vaultChoice, &Ui::Segmented::currentChanged, this, &SettingsPage::chooseSecrets);
+    m_vaultChoiceRow = new QWidget;
+    auto *choiceLine = new QHBoxLayout(m_vaultChoiceRow);
+    choiceLine->setContentsMargins(0, 0, 0, 0);
+    choiceLine->setSpacing(12);
+    choiceLine->addWidget(new Ui::Text(tr("Kept in")), 1);
+    choiceLine->addWidget(m_vaultChoice);
+    m_vaultState = new Ui::Text;
+    m_vaultState->setWordWrap(true);
+    m_vaultCreate = new Ui::Button(tr("Create…"), Ui::Button::Kind::Tinted);
+    m_vaultCreate->setGlyph(Icons::Name::Plus);
+    connect(m_vaultCreate, &QPushButton::clicked, this, [this] { openVault(int(VaultPrompt::Mode::Create)); });
+    m_vaultUnlock = new Ui::Button(tr("Unlock…"), Ui::Button::Kind::Tinted);
+    m_vaultUnlock->setGlyph(Icons::Name::Key);
+    connect(m_vaultUnlock, &QPushButton::clicked, this, [this] { openVault(int(VaultPrompt::Mode::Unlock)); });
+    m_vaultLock = new Ui::Button(tr("Lock"));
+    connect(m_vaultLock, &QPushButton::clicked, this, &SettingsPage::lockVault);
+    m_vaultChange = new Ui::Button(tr("Change Master Password…"));
+    connect(m_vaultChange, &QPushButton::clicked, this, [this] { openVault(int(VaultPrompt::Mode::Change)); });
+    auto *vaultButtons = new QHBoxLayout;
+    vaultButtons->setSpacing(8);
+    vaultButtons->addWidget(m_vaultCreate);
+    vaultButtons->addWidget(m_vaultUnlock);
+    vaultButtons->addWidget(m_vaultLock);
+    vaultButtons->addWidget(m_vaultChange);
+    vaultButtons->addStretch(1);
+    m_vaultHint = new Ui::Text({}, 0.88, QFont::Normal, Ui::Text::Ink::Faint);
+    m_vaultHint->setWordWrap(true);
+    m_vaultNote = failure();
+    vaultBox->addWidget(m_vaultChoiceRow);
+    vaultBox->addWidget(m_vaultWhere);
+    vaultBox->addWidget(m_vaultState);
+    vaultBox->addLayout(vaultButtons);
+    vaultBox->addWidget(m_vaultHint);
+    vaultBox->addWidget(m_vaultNote);
 
     QVBoxLayout *noticeBox = nullptr;
     Ui::Card *notices = group(Icons::Name::Bell, tr("Notifications"),
@@ -284,6 +357,7 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     layout->addWidget(intro);
     layout->addSpacing(2);
     layout->addWidget(op);
+    layout->addWidget(vault);
     layout->addWidget(icon);
     layout->addWidget(m_loginCard);
     layout->addWidget(notices);
@@ -301,6 +375,7 @@ void SettingsPage::setData(const QJsonObject &editable)
     m_settings = editable[u"settings"_s].toObject();
     fillHosts();
     fillOp();
+    fillSecrets();
     for (int i = 0; i < m_notify.size(); ++i)
         m_notify[i]->setCheckedQuietly(Preferences::notifies(Kinds[i]));
     for (int i = 0; i < m_clicks.size(); ++i)
@@ -417,8 +492,49 @@ Ui::Switch *SettingsPage::notifySwitch(int kind) const
     return m_notify.value(kind);
 }
 
+QString SettingsPage::onePasswordWarning() const
+{
+    return m_opOff->isVisible() ? m_opOff->text() : QString();
+}
+
+QString SettingsPage::secretsText() const
+{
+    QStringList out;
+    for (const Ui::Text *t : {m_vaultWhere, m_vaultState, m_vaultNote}) {
+        if (t->isVisibleTo(this) && !t->text().isEmpty())
+            out.append(t->text());
+    }
+    return out.join(u'\n');
+}
+
+void SettingsPage::setOnePassword(bool on)
+{
+    QJsonObject settings = m_settings;
+    settings[u"onepassword"_s] = on;
+    if (!saveSettings(settings, m_opNote)) {
+        m_opSwitch->setCheckedQuietly(!on);
+        return;
+    }
+    // until the settings are read again
+    m_data[u"onepassword_on"_s] = on;
+    fillOp();
+}
+
 void SettingsPage::fillOp()
 {
+    const bool on = m_data[u"onepassword_on"_s].toBool();
+    m_opSwitch->setCheckedQuietly(on);
+    m_opDetails->setVisible(on);
+    int using1P = 0;
+    for (const QJsonValue &p : m_data[u"profiles"_s].toArray()) {
+        if (p[u"credential"_s][u"source"_s].toString() == u"1password")
+            ++using1P;
+    }
+    m_opOff->setText(tr("%n connection(s) read their credentials from 1Password, and do not connect while this is "
+                        "off.",
+                        nullptr, using1P));
+    m_opOff->setVisible(!on && using1P > 0);
+
     const QString set = m_settings[u"op_path"_s].toString();
     const QString found = m_data[u"op_found"_s].toString();
     m_opField->setText(set);
@@ -462,4 +578,85 @@ void SettingsPage::chooseOp()
         return;
     m_opField->setText(file);
     saveOp();
+}
+
+void SettingsPage::fillSecrets()
+{
+    const QJsonObject secrets = m_data[u"secrets"_s].toObject();
+    const QString kind = secrets[u"kind"_s].toString();
+    int stored = 0;
+    const QJsonObject byProfile = secrets[u"stored"_s].toObject();
+    for (auto it = byProfile.begin(); it != byProfile.end(); ++it)
+        stored += int(it.value().toArray().size());
+
+    const bool onLinux = kind == u"keyring" || kind == u"file";
+    m_vaultChoiceRow->setVisible(onLinux);
+    m_vaultChoice->blockSignals(true);
+    m_vaultChoice->setCurrent(kind == u"file" ? 1 : 0);
+    m_vaultChoice->blockSignals(false);
+    for (Ui::Button *b : {m_vaultCreate, m_vaultUnlock, m_vaultLock, m_vaultChange})
+        b->hide();
+    m_vaultState->hide();
+    m_vaultState->setInk(Ui::Text::Ink::Secondary);
+
+    const QString count = tr("%n password(s) kept.", nullptr, stored);
+    if (kind == u"keychain") {
+        m_vaultWhere->setText(tr("In the macOS keychain, as TunnelDeck's. %1").arg(count));
+        m_vaultHint->setText(tr("After an update of TunnelDeck, macOS may ask once whether it may read them: choose "
+                                "Always Allow."));
+    } else if (kind == u"keyring") {
+        m_vaultWhere->setText(tr("In the keyring of your session, GNOME Keyring or KWallet, which asks for its own "
+                                 "password when it is locked. %1")
+                                  .arg(count));
+        m_vaultHint->setText(tr("Changing where they are does not move the passwords already kept: type them again "
+                                "in each connection."));
+    } else {
+        m_vaultWhere->setText(tr("In a file of TunnelDeck's own, encrypted with a master password, which is asked "
+                                 "once each time TunnelDeck opens. %1")
+                                  .arg(count));
+        m_vaultHint->setText(tr("Changing where they are does not move the passwords already kept: type them again "
+                                "in each connection."));
+        const QString file = secrets[u"file"_s].toString();
+        m_vaultState->show();
+        if (file == u"missing") {
+            m_vaultState->setText(tr("Not created yet: it is made with its master password."));
+            m_vaultCreate->show();
+        } else if (file == u"locked") {
+            m_vaultState->setTone(Tone::Warning);
+            m_vaultState->setText(tr("Locked: connections kept here wait for its master password."));
+            m_vaultUnlock->show();
+        } else {
+            m_vaultState->setTone(Tone::Up);
+            m_vaultState->setText(tr("Open until TunnelDeck quits."));
+            m_vaultLock->show();
+            m_vaultChange->show();
+        }
+    }
+    const QString error = secrets[u"error"_s].toString();
+    m_vaultNote->setText(error.isEmpty() ? QString()
+                                         : tr("They could not be listed: %1").arg(ServiceText::translate(error)));
+    m_vaultNote->setVisible(!error.isEmpty());
+}
+
+void SettingsPage::chooseSecrets(int index)
+{
+    QJsonObject settings = m_settings;
+    if (index == 1)
+        settings[u"secrets"_s] = u"file"_s;
+    else
+        // the keyring is what holds when nothing is said
+        settings.remove(u"secrets"_s);
+    if (!saveSettings(settings, m_vaultNote))
+        fillSecrets();
+    // the store's state comes with the settings read again
+}
+
+void SettingsPage::openVault(int mode)
+{
+    VaultPrompt::ask(m_store, VaultPrompt::Mode(mode), window());
+}
+
+void SettingsPage::lockVault()
+{
+    m_store->vault(-1, SettingsStore::VaultAction::Lock, {});
 }

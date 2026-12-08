@@ -23,8 +23,12 @@ pub struct SessionFile {
 /// Whether a script's connection is the one `profile` describes: named
 /// after the profile, or with the name the scripts derive from the item.
 pub fn is_connection_of(conn: &str, profile: &Profile) -> bool {
-    let CredentialRef::OnePassword { item, .. } = &profile.credential;
-    conn.strip_prefix("vpn-").unwrap_or(conn) == profile.id || conn == conn_of_item(item)
+    let named = conn.strip_prefix("vpn-").unwrap_or(conn) == profile.id;
+    match &profile.credential {
+        CredentialRef::OnePassword { item, .. } => named || conn == conn_of_item(item),
+        // the scripts only ever read 1Password
+        CredentialRef::Local { .. } => named,
+    }
 }
 
 /// Lowercase, with every run of *bytes* outside `a-z0-9` turned into one

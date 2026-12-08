@@ -17,11 +17,11 @@ use tunneldeck_core::ipsec::config as ipsec;
 use tunneldeck_core::onepassword::Item;
 use tunneldeck_core::openconnect;
 use tunneldeck_core::openvpn::config::MAX_CONFIG;
-use tunneldeck_core::profile::{Profile, ProfileSet, Stack, StackParams};
+use tunneldeck_core::profile::{CredentialRef, Profile, ProfileSet, Stack, StackParams};
 use tunneldeck_core::secret::Secret;
 use tunneldeck_core::validate;
 
-use crate::onepassword::{self, FetchError};
+use crate::credential::{self, CredentialError};
 use crate::saml::Session;
 use crate::service::{self, Endpoint, ServiceError};
 
@@ -32,9 +32,12 @@ pub enum ConnectError {
     #[error("{0} signs in through a browser: connect it from the TunnelDeck app")]
     SignIn(String),
     #[error(transparent)]
-    Fetch(#[from] FetchError),
+    Credential(#[from] CredentialError),
     #[error("the item has no {0:?} field")]
     Missing(&'static str),
+    /// For a profile kept on this computer.
+    #[error("{0:?} is not filled in for this connection")]
+    NotFilledIn(&'static str),
     #[error("the item's {field:?} field: {reason}")]
     Field { field: &'static str, reason: String },
     #[error("{path}: {reason}")]
@@ -45,8 +48,8 @@ pub enum ConnectError {
     Service(#[from] ServiceError),
 }
 
-/// Reads the credential (one call to 1Password, which may ask for approval)
-/// and asks the service to connect. Returns once the service has accepted;
+/// Reads the credential (one call to 1Password, which may ask for approval,
+/// or the keychain) and asks the service to connect. Returns once the service has accepted;
 /// how the connection goes is in [`service::sessions`].
 pub fn connect(endpoint: &Endpoint, set: &ProfileSet, id: &str) -> Result<(), ConnectError> {
     let profile = set.get(id).ok_or_else(|| ConnectError::NoProfile(id.into()))?;
@@ -55,8 +58,16 @@ pub fn connect(endpoint: &Endpoint, set: &ProfileSet, id: &str) -> Result<(), Co
     }
     // before 1Password asks for anything: the service may not be able to
     let client = service::ready(endpoint)?;
-    let item = onepassword::fetch(&set.settings, &profile.credential)?;
-    send(client, request(set, profile, &item)?)
+    let item = credential::fetch(set, profile)?;
+    send(client, request(set, profile, &item).map_err(|e| in_its_words(profile, e))?)
+}
+
+/// What is missing from a profile kept here is not in any item.
+pub fn in_its_words(profile: &Profile, e: ConnectError) -> ConnectError {
+    match (e, &profile.credential) {
+        (ConnectError::Missing(field), CredentialRef::Local { .. }) => ConnectError::NotFilledIn(field),
+        (e, _) => e,
+    }
 }
 
 /// Hands a connection to the service.

@@ -157,6 +157,8 @@ int main(int argc, char **argv)
     QObject::connect(&store, &SettingsStore::changed, &keepUp, loadHours);
     QObject::connect(&keepUp, &KeepUp::connectRequested, &backend, &Backend::connectQuietly);
     QObject::connect(&backend, &Backend::connectFailed, &keepUp, &KeepUp::attemptFailed);
+    // later: the failure is told to everyone before the sheet waits for the user
+    QObject::connect(&backend, &Backend::vaultNeeded, &panel, &MainWindow::unlockToConnect, Qt::QueuedConnection);
     Platform::watchNetwork([&keepUp](bool online) { keepUp.setOnline(online); });
     QObject::connect(&backend, &Backend::actionFailed, &app, &showActionFailure);
     // the code goes in the connection's page, in the window

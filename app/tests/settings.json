@@ -221,6 +221,7 @@
       ]
     },
     "ok": true,
+    "onepassword_on": true,
     "op_found": "/opt/homebrew/bin/op",
     "path": "/Users/someone/Library/Application Support/TunnelDeck/profiles.json",
     "profiles": [
@@ -277,8 +278,29 @@
         "ike": "aes256-sha256-modp2048",
         "name": "Lab",
         "stack": "ipsec"
+      },
+      {
+        "credential": {
+          "fields": {
+            "host": "vpn.depot.example",
+            "routes": "10.30.0.0/16",
+            "username": "bob"
+          },
+          "source": "local"
+        },
+        "id": "depot",
+        "name": "Depot",
+        "stack": "forti"
       }
     ],
+    "secrets": {
+      "kind": "keychain",
+      "stored": {
+        "depot": [
+          "password"
+        ]
+      }
+    },
     "settings": {
       "always_local_hosts": [
         "192.0.2.53"

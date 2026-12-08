@@ -48,6 +48,15 @@ impl Item {
         Ok(Self { title: raw.title, fields: raw.fields })
     }
 
+    /// The same, for a profile kept on this computer: its fields, by name.
+    pub fn from_fields(title: impl Into<String>, fields: impl IntoIterator<Item = (String, Secret)>) -> Self {
+        let fields = fields
+            .into_iter()
+            .map(|(name, value)| RawField { label: Some(name.clone()), id: name, value: Some(value) })
+            .collect();
+        Self { title: title.into(), fields }
+    }
+
     /// The first non-empty field with this label or, failing that, this id.
     pub fn get(&self, name: &str) -> Option<&Secret> {
         let filled = |f: &&RawField| f.value.as_ref().is_some_and(|v| !v.expose().trim().is_empty());
@@ -90,6 +99,18 @@ mod tests {
         {"id": "routes", "type": "STRING", "label": "other", "value": "10.0.0.0/8"}
       ]
     }"#;
+
+    #[test]
+    fn from_fields_reads_like_an_item() {
+        let item = Item::from_fields(
+            "Acme",
+            [("username".to_owned(), Secret::new("alice")), ("routes".to_owned(), Secret::new(" "))],
+        );
+        assert_eq!(item.title, "Acme");
+        assert_eq!(item.get("username").unwrap().expose(), "alice");
+        assert!(item.get("routes").is_none());
+        assert_eq!(item.filled_labels(), ["username", "routes"]);
+    }
 
     #[test]
     fn label_first_then_id_and_empty_is_absent() {

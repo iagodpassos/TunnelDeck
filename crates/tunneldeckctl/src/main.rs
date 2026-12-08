@@ -1,5 +1,6 @@
 //! Command line companion of TunnelDeck.
 
+use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -8,10 +9,15 @@ use std::{fmt, fs, io};
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use tunneldeck_client::service::{self, Endpoint, Status};
-use tunneldeck_client::{collect, connect, doctor, onepassword, paths, saml, store};
+use tunneldeck_client::connect::ConnectError;
+use tunneldeck_client::credential::{self, CredentialError};
+use tunneldeck_client::settings::{self, EditError};
+use tunneldeck_client::vault::{self, VaultError};
+use tunneldeck_client::{collect, connect, doctor, paths, saml, store};
 use tunneldeck_core::cisco;
 use tunneldeck_core::overview::{self, State};
 use tunneldeck_core::profile::StackParams;
+use tunneldeck_core::secret::Secret;
 use tunneldeck_core::session::{SessionInfo, SessionState};
 use tunneldeck_core::snapshot::{self, NetworkSnapshot};
 use tunneldeck_core::{import, validate};
@@ -74,6 +80,14 @@ enum Cmd {
     /// Read a profile's credentials and show which fields are filled
     /// (never their values); 1Password may ask for approval
     Fetch { profile: String },
+    /// Save a secret of a profile kept on this computer, typed without
+    /// echo (or read from the standard input); an empty one removes it
+    Secret {
+        profile: String,
+        /// password or psk
+        #[arg(default_value = "password")]
+        field: String,
+    },
     /// Ask the gateway of a SAML profile how it logs in, without logging in
     SamlCheck { profile: String },
     /// Connect a profile through the service; 1Password may ask for approval
@@ -127,6 +141,7 @@ fn main() -> ExitCode {
             import_profiles(&dir, dns_conf.as_deref(), primary.as_deref(), write)
         }
         Cmd::Fetch { profile } => fetch(&profile),
+        Cmd::Secret { profile, field } => put_secret(&profile, &field),
         Cmd::SamlCheck { profile } => saml_check(&profile),
         Cmd::Connect { profile, no_wait, socket } => connect_profile(&profile, !no_wait, &endpoint(socket)),
         Cmd::Answer { profile, socket } => answer(&profile, &endpoint(socket)),
@@ -350,14 +365,124 @@ fn import_profiles(
 fn fetch(id: &str) -> anyhow::Result<bool> {
     let set = store::load(&paths::profiles())?;
     let profile = set.get(id).with_context(|| format!("no profile {id:?}"))?;
-    let item = onepassword::fetch(&set.settings, &profile.credential)?;
+    let item = with_vault(|| Ok(credential::fetch(&set, profile)?))?;
     outln!("{}: {}", item.title, item.filled_labels().join(", "));
     Ok(true)
 }
 
+fn put_secret(id: &str, field: &str) -> anyhow::Result<bool> {
+    let value = if io::stdin().is_terminal() {
+        read_hidden(&format!("{field} of {id}: "))?
+    } else {
+        read_line_secret()?
+    };
+    let removing = value.is_empty();
+    let secrets = BTreeMap::from([(field.to_owned(), Some(value))]);
+    with_vault(|| Ok(settings::put_secrets(&paths::profiles(), id, secrets.clone())?))?;
+    outln!("{id}: {field} {}", if removing { "removed" } else { "saved" });
+    Ok(true)
+}
+
+/// What the passwords file needs, if that is why `e` happened: `Some(true)`
+/// to be made, `Some(false)` to be unlocked.
+fn vault_needs(e: &anyhow::Error) -> Option<bool> {
+    fn from_credential(c: &CredentialError) -> Option<&VaultError> {
+        match c {
+            CredentialError::Vault(v) => Some(v),
+            _ => None,
+        }
+    }
+    let v = e
+        .downcast_ref::<VaultError>()
+        .or_else(|| e.downcast_ref::<CredentialError>().and_then(from_credential))
+        .or_else(|| match e.downcast_ref::<ConnectError>() {
+            Some(ConnectError::Credential(c)) => from_credential(c),
+            _ => None,
+        })
+        .or_else(|| match e.downcast_ref::<EditError>() {
+            Some(EditError::Vault(v)) => Some(v),
+            _ => None,
+        });
+    match v {
+        Some(VaultError::NoFile) => Some(true),
+        Some(VaultError::Locked) => Some(false),
+        _ => None,
+    }
+}
+
+/// Runs `f`; if the passwords file needs its master password, asks for it
+/// on the terminal and runs `f` again. It stays open until this exits.
+fn with_vault<T>(mut f: impl FnMut() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let e = match f() {
+        Err(e) => e,
+        ok => return ok,
+    };
+    let Some(missing) = vault_needs(&e) else { return Err(e) };
+    if !io::stdin().is_terminal() {
+        return Err(e);
+    }
+    let path = vault::file_path();
+    if missing {
+        eprintln!(
+            "TunnelDeck keeps these passwords in a file of its own, encrypted with a master password.\n\
+             Choose one, of at least 8 characters: it cannot be recovered."
+        );
+        let first = read_hidden("New master password: ")?;
+        let again = read_hidden("The same again: ")?;
+        if first != again {
+            bail!("the two master passwords differ");
+        }
+        vault::file::create(&path, &first)?;
+    } else {
+        let mut tries = 0;
+        loop {
+            match vault::file::unlock(&path, &read_hidden("Master password: ")?) {
+                Ok(()) => break,
+                Err(VaultError::WrongPassword) if tries < 2 => {
+                    eprintln!("That is not it.");
+                    tries += 1;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    f()
+}
+
+/// A line from the terminal, not shown as it is typed.
+fn read_hidden(prompt: &str) -> anyhow::Result<Secret> {
+    use std::os::fd::AsRawFd;
+    let fd = io::stdin().as_raw_fd();
+    eprint!("{prompt}");
+    let mut term = std::mem::MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: tcgetattr fills `term` when it returns 0, which is checked.
+    let saved = (unsafe { libc::tcgetattr(fd, term.as_mut_ptr()) } == 0).then(|| unsafe { term.assume_init() });
+    if let Some(t) = saved {
+        let mut quiet = t;
+        quiet.c_lflag &= !libc::ECHO;
+        quiet.c_lflag |= libc::ECHONL;
+        // SAFETY: a termios read from the same descriptor, changed in its flags.
+        unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &quiet) };
+    }
+    let read = read_line_secret();
+    if let Some(t) = saved {
+        // SAFETY: as it was.
+        unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &t) };
+    }
+    read
+}
+
+fn read_line_secret() -> anyhow::Result<Secret> {
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    let len = line.trim_end_matches(['\n', '\r']).len();
+    line.truncate(len);
+    Ok(Secret::new(line))
+}
+
 fn connect_profile(id: &str, wait: bool, endpoint: &Endpoint) -> anyhow::Result<bool> {
     let set = store::load(&paths::profiles())?;
-    connect::connect(endpoint, &set, id)?;
+    with_vault(|| Ok(connect::connect(endpoint, &set, id)?))?;
     if !wait {
         outln!("{id}: accepted");
         return Ok(true);

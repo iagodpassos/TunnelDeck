@@ -37,7 +37,8 @@ pub fn locate(settings: &Settings) -> Option<PathBuf> {
 /// Reads the whole item in one call: each call may ask for approval.
 pub fn fetch(settings: &Settings, credential: &CredentialRef) -> Result<Item, FetchError> {
     let op = locate(settings).ok_or(FetchError::NotFound)?;
-    let out = run_on_its_own(&mut command(&op, credential), TIMEOUT)?;
+    let mut cmd = command(&op, credential).ok_or_else(|| FetchError::Failed("not a 1Password item".into()))?;
+    let out = run_on_its_own(&mut cmd, TIMEOUT)?;
     if !out.status.success() {
         return Err(FetchError::Failed(out.stderr));
     }
@@ -46,14 +47,14 @@ pub fn fetch(settings: &Settings, credential: &CredentialRef) -> Result<Item, Fe
     Ok(Item::parse(json)?)
 }
 
-fn command(op: &Path, credential: &CredentialRef) -> Command {
-    let CredentialRef::OnePassword { vault, item, account } = credential;
+fn command(op: &Path, credential: &CredentialRef) -> Option<Command> {
+    let CredentialRef::OnePassword { vault, item, account } = credential else { return None };
     let mut cmd = Command::new(op);
     cmd.args(["item", "get", item, "--vault", vault, "--format", "json"]);
     if let Some(account) = account {
         cmd.args(["--account", account]);
     }
-    cmd
+    Some(cmd)
 }
 
 #[cfg(test)]
@@ -64,7 +65,7 @@ mod tests {
     fn one_call_with_everything() {
         let credential =
             CredentialRef::OnePassword { vault: "Work".into(), item: "VPN A".into(), account: Some("acme".into()) };
-        let cmd = command(Path::new("/x/op"), &credential);
+        let cmd = command(Path::new("/x/op"), &credential).unwrap();
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(args, ["item", "get", "VPN A", "--vault", "Work", "--format", "json", "--account", "acme"]);
     }

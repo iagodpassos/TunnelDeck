@@ -25,8 +25,10 @@ yet.
    clients check that the other end of the socket is root. Release builds
    only connect to the installed service: an environment variable could be
    set by any process of the user.
-4. **Secrets ending up on disk or in logs.** Profiles only say where the
-   credentials are. Secrets do not show up when printed for debugging, error
+4. **Secrets ending up on disk or in logs.** Profiles hold no secrets: they
+   say where the credentials are, or hold the parts that are not secret (see
+   "Credentials kept on this computer" below). Secrets do not show up when
+   printed for debugging, error
    messages never quote the data they came from, and memory is wiped when
    they are dropped (best effort: copies made by parsers and allocators are
    out of reach).
@@ -207,7 +209,8 @@ Cisco Secure Access logs in through the identity provider's web page, in a
 window of the app (WebKit on macOS). It runs as the user, outside the
 service, and handles the account's password:
 
-- The password comes from 1Password and is only given to the page through
+- The password comes from 1Password or the keychain and is only given to
+  the page through
   a JavaScript world of the app's own, which the page's scripts cannot
   read. The script ([app/saml/autofill.js](../app/saml/autofill.js)) checks
   that the page is https and on one of the profile's identity provider
@@ -229,6 +232,39 @@ The app starts `op` so that `op` answers for itself to macOS's privacy
 controls (as Terminal does for the programs it starts). Otherwise macOS
 holds TunnelDeck responsible for it and keeps it out of the 1Password app's
 data, and `op` finds no account. This gives `op` no access it would not have
+## Credentials kept on this computer
+
+A profile reads its credentials from a 1Password item or keeps them here.
+The integration with 1Password can be turned off in the settings, and is off
+on a new installation until a profile uses it. Kept here, what is not secret
+(gateway, user name, routes...) is in `profiles.json`, and the password and
+the pre-shared key are kept apart, where each system keeps passwords:
+
+- **macOS**: the user's login keychain, as generic passwords of the service
+  `io.github.iagodpassos.tunneldeck`, named `<profile>/<field>`. The keychain
+  gives them without asking only to the program that saved them; any other,
+  `tunneldeckctl` included, makes macOS ask the user. Signed ad hoc, the app
+  is known to the keychain by the hash of its build, so after each update
+  macOS asks once again ("Always Allow").
+- **Linux**: the Secret Service (GNOME Keyring, KWallet), as items with the
+  attributes `application`, `profile` and `field`. Once the keyring is
+  unlocked, any program of the session can read them over D-Bus: that is
+  the desktop's model, not TunnelDeck's.
+- **Linux without a keyring**: a file of TunnelDeck's own, `secrets.json`
+  beside `profiles.json` (mode 0600), encrypted with XChaCha20-Poly1305
+  under a key that Argon2id derives from a master password (64 MiB, 3
+  passes, a random salt). The names of the entries are in the clear, so that
+  the app knows what is kept while the file is locked, but authenticated with
+  the rest: changed, the file no longer opens. The key stays in the memory of
+  the process that opened the file until it ends or locks it; the master
+  password is not kept at all. Each change writes the whole file anew, beside
+  it, and moves it in place. A forgotten master password cannot be
+  recovered: the secrets have to be typed again.
+
+The secrets are read only when connecting (or by a check the user asks
+for), and reach the service as those from 1Password do. Removing a profile,
+or moving it to 1Password, removes them.
+
 from a terminal; 1Password still asks the user to approve each use.
 
 ## Reporting a problem

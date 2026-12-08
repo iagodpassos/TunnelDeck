@@ -5,6 +5,7 @@
 pub mod clean;
 pub mod collect;
 pub mod connect;
+pub mod credential;
 pub mod doctor;
 pub mod ffi;
 pub mod onepassword;
@@ -14,3 +15,4 @@ pub mod saml;
 pub mod service;
 pub mod settings;
 pub mod store;
+pub mod vault;

@@ -1399,6 +1399,22 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>This Computer</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Where the credentials are</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Credentials</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>1Password is turned off in Settings: this connection does not connect until it is turned on again, or its credentials are kept on this computer.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Everything a connection needs is read from this item, at once, each time it connects.</source>
             <translation type="unfinished" />
         </message>
@@ -1467,6 +1483,10 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Signs in through a browser window, which TunnelDeck fills in with the account kept here.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Signs in through a browser window, which TunnelDeck fills in with the item's account.</source>
             <translation type="unfinished" />
         </message>
@@ -1527,6 +1547,86 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Gateway</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Port</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>User name</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Realm</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Certificates</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Second gateway</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Pre-shared key</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Identity</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Remote networks</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Routes</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Kept local</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>DNS servers</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>DNS domains</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A host name or an IPv4 address.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A port number, from 1 to 65535.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>SHA-256 digests, 64 hexadecimal digits each, separated by spaces or commas.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Networks such as 10.1.0.0/16, separated by spaces or commas.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>IPv4 addresses, separated by spaces or commas.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Domain names, separated by spaces or commas.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Optional</source>
             <translation type="unfinished" />
         </message>
@@ -1540,6 +1640,42 @@
         </message>
         <message>
             <source>Name of %1 in the item</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the macOS keychain</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the keyring of your session</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck's passwords file</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>On This Computer</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Kept by TunnelDeck: the password and the pre-shared key in %1, the rest in its settings. Saved passwords are never shown again.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Saved: type to replace it</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Forget</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Forget the saved %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Forgotten when you save</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -1572,6 +1708,22 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Saving the pre-shared key…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Saving the password…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 was added, but not its password: %2</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The password was not saved: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Add the new connection?</source>
             <translation type="unfinished" />
         </message>
@@ -1585,6 +1737,10 @@
         </message>
         <message>
             <source>Its item stays in 1Password.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Its passwords go from this computer too.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -1671,6 +1827,10 @@
         </message>
         <message>
             <source>OpenVPN configurations (*.ovpn *.conf);;All files (*)</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Needed for this kind of connection.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -2142,6 +2302,54 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>%1 reads its credentials from 1Password, which is turned off in TunnelDeck's settings</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the passwords file is locked: its master password is needed</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>there is no passwords file yet: choose its master password first</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the master password is not the right one</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the master password needs at least %1 characters</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the passwords file: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>it is damaged</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>it exists already</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the keyring (GNOME Keyring or KWallet): %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>this system has no keychain TunnelDeck can use</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 is not filled in for this connection</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>its credentials are not kept on this computer</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>the 1Password CLI (op) was not found</source>
             <translation type="unfinished" />
         </message>
@@ -2221,7 +2429,15 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>TunnelDeck reads the credentials with 1Password's command line tool, op.</source>
+            <source>Connections can read their credentials from 1Password items, with its command line tool, op. Otherwise they are kept on this computer.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Read credentials from 1Password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Each connection then chooses: an item in 1Password, or this computer.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -2238,6 +2454,46 @@
         </message>
         <message>
             <source>Apps do not see your shell's PATH. Leave it blank and TunnelDeck looks in /opt/homebrew/bin, /usr/local/bin and /usr/bin.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Passwords on This Computer</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>For the connections whose credentials are kept here: their passwords and pre-shared keys. The rest of what they need is in TunnelDeck's settings.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Keyring</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Passwords File</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Where the passwords are kept</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Kept in</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Create…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Unlock…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Lock</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Change Master Password…</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -2380,6 +2636,13 @@
             <source>A full path, starting with /.</source>
             <translation type="unfinished" />
         </message>
+        <message numerus="yes">
+            <source>%n connection(s) read their credentials from 1Password, and do not connect while this is off.</source>
+            <translation>
+                <numerusform>%n connection reads its credentials from 1Password, and does not connect while this is off.</numerusform>
+                <numerusform>%n connections read their credentials from 1Password, and do not connect while this is off.</numerusform>
+            </translation>
+        </message>
         <message>
             <source>Using %1.</source>
             <translation type="unfinished" />
@@ -2398,6 +2661,49 @@
         </message>
         <message>
             <source>Choose 1Password's Command Line Tool</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>%n password(s) kept.</source>
+            <translation>
+                <numerusform>%n password kept.</numerusform>
+                <numerusform>%n passwords kept.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>In the macOS keychain, as TunnelDeck's. %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>After an update of TunnelDeck, macOS may ask once whether it may read them: choose Always Allow.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>In the keyring of your session, GNOME Keyring or KWallet, which asks for its own password when it is locked. %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Changing where they are does not move the passwords already kept: type them again in each connection.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>In a file of TunnelDeck's own, encrypted with a master password, which is asked once each time TunnelDeck opens. %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Not created yet: it is made with its master password.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Locked: connections kept here wait for its master password.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Open until TunnelDeck quits.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>They could not be listed: %1</source>
             <translation type="unfinished" />
         </message>
     </context>
@@ -2447,6 +2753,76 @@
         <message>
             <source>%1 (%2)</source>
             <comment>connection (interface)</comment>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
+        <name>VaultPrompt</name>
+        <message>
+            <source>Choose a Master Password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The passwords of the connections kept on this computer go in a file of TunnelDeck's own, encrypted with this password. It cannot be recovered: forgotten, the passwords have to be typed again.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Create</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Unlock the Passwords File</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The passwords of the connections kept on this computer are encrypted with your master password. The file stays open until TunnelDeck quits, or you lock it in Settings.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Unlock</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Change the Master Password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The passwords file is encrypted again with the new one. The old one no longer opens it.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Change</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Master password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>New master password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The same again</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>At least %n character(s).</source>
+            <translation>
+                <numerusform>At least %n character.</numerusform>
+                <numerusform>At least %n characters.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Cancel</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The two are not the same.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>That is not the master password.</source>
             <translation type="unfinished" />
         </message>
     </context>

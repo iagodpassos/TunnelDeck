@@ -1399,6 +1399,22 @@
             <translation>A que fica ligada o dia todo: aparece em primeiro em todo lugar. Só uma pode ser.</translation>
         </message>
         <message>
+            <source>This Computer</source>
+            <translation>Este Computador</translation>
+        </message>
+        <message>
+            <source>Where the credentials are</source>
+            <translation>Onde ficam as credenciais</translation>
+        </message>
+        <message>
+            <source>Credentials</source>
+            <translation>Credenciais</translation>
+        </message>
+        <message>
+            <source>1Password is turned off in Settings: this connection does not connect until it is turned on again, or its credentials are kept on this computer.</source>
+            <translation>O 1Password está desligado nos Ajustes: esta conexão não conecta até ele ser ligado de novo, ou até as credenciais dela ficarem neste computador.</translation>
+        </message>
+        <message>
             <source>Everything a connection needs is read from this item, at once, each time it connects.</source>
             <translation>Tudo o que a conexão precisa é lido deste item, de uma vez, a cada conexão.</translation>
         </message>
@@ -1467,6 +1483,10 @@
             <translation>Propostas ESP</translation>
         </message>
         <message>
+            <source>Signs in through a browser window, which TunnelDeck fills in with the account kept here.</source>
+            <translation>Faz o login numa janela de navegador, que o TunnelDeck preenche com a conta guardada aqui.</translation>
+        </message>
+        <message>
             <source>Signs in through a browser window, which TunnelDeck fills in with the item's account.</source>
             <translation>Faz o login numa janela de navegador, que o TunnelDeck preenche com a conta do item.</translation>
         </message>
@@ -1527,6 +1547,86 @@
             <translation>Obrigatório</translation>
         </message>
         <message>
+            <source>Gateway</source>
+            <translation>Gateway</translation>
+        </message>
+        <message>
+            <source>Port</source>
+            <translation>Porta</translation>
+        </message>
+        <message>
+            <source>User name</source>
+            <translation>Usuário</translation>
+        </message>
+        <message>
+            <source>Password</source>
+            <translation>Senha</translation>
+        </message>
+        <message>
+            <source>Realm</source>
+            <translation>Realm</translation>
+        </message>
+        <message>
+            <source>Certificates</source>
+            <translation>Certificados</translation>
+        </message>
+        <message>
+            <source>Second gateway</source>
+            <translation>Segundo gateway</translation>
+        </message>
+        <message>
+            <source>Pre-shared key</source>
+            <translation>Chave pré-compartilhada</translation>
+        </message>
+        <message>
+            <source>Identity</source>
+            <translation>Identidade</translation>
+        </message>
+        <message>
+            <source>Remote networks</source>
+            <translation>Redes remotas</translation>
+        </message>
+        <message>
+            <source>Routes</source>
+            <translation>Rotas</translation>
+        </message>
+        <message>
+            <source>Kept local</source>
+            <translation>Ficam locais</translation>
+        </message>
+        <message>
+            <source>DNS servers</source>
+            <translation>Servidores DNS</translation>
+        </message>
+        <message>
+            <source>DNS domains</source>
+            <translation>Domínios DNS</translation>
+        </message>
+        <message>
+            <source>A host name or an IPv4 address.</source>
+            <translation>Um nome de host ou um endereço IPv4.</translation>
+        </message>
+        <message>
+            <source>A port number, from 1 to 65535.</source>
+            <translation>Um número de porta, de 1 a 65535.</translation>
+        </message>
+        <message>
+            <source>SHA-256 digests, 64 hexadecimal digits each, separated by spaces or commas.</source>
+            <translation>Resumos SHA-256, de 64 dígitos hexadecimais cada, separados por espaços ou vírgulas.</translation>
+        </message>
+        <message>
+            <source>Networks such as 10.1.0.0/16, separated by spaces or commas.</source>
+            <translation>Redes como 10.1.0.0/16, separadas por espaços ou vírgulas.</translation>
+        </message>
+        <message>
+            <source>IPv4 addresses, separated by spaces or commas.</source>
+            <translation>Endereços IPv4, separados por espaços ou vírgulas.</translation>
+        </message>
+        <message>
+            <source>Domain names, separated by spaces or commas.</source>
+            <translation>Nomes de domínio, separados por espaços ou vírgulas.</translation>
+        </message>
+        <message>
             <source>Optional</source>
             <translation>Opcional</translation>
         </message>
@@ -1541,6 +1641,42 @@
         <message>
             <source>Name of %1 in the item</source>
             <translation>Nome de %1 no item</translation>
+        </message>
+        <message>
+            <source>the macOS keychain</source>
+            <translation>as chaves do macOS</translation>
+        </message>
+        <message>
+            <source>the keyring of your session</source>
+            <translation>o chaveiro da sua sessão</translation>
+        </message>
+        <message>
+            <source>TunnelDeck's passwords file</source>
+            <translation>o arquivo de senhas do TunnelDeck</translation>
+        </message>
+        <message>
+            <source>On This Computer</source>
+            <translation>Neste Computador</translation>
+        </message>
+        <message>
+            <source>Kept by TunnelDeck: the password and the pre-shared key in %1, the rest in its settings. Saved passwords are never shown again.</source>
+            <translation>Guardado pelo TunnelDeck: a senha e a chave pré-compartilhada em %1, o resto nos ajustes dele. Senhas salvas nunca mais são mostradas.</translation>
+        </message>
+        <message>
+            <source>Saved: type to replace it</source>
+            <translation>Salva: digite para trocar</translation>
+        </message>
+        <message>
+            <source>Forget</source>
+            <translation>Esquecer</translation>
+        </message>
+        <message>
+            <source>Forget the saved %1</source>
+            <translation>Esquecer a %1 salva</translation>
+        </message>
+        <message>
+            <source>Forgotten when you save</source>
+            <translation>Esquecida ao salvar</translation>
         </message>
         <message>
             <source>Add</source>
@@ -1572,6 +1708,22 @@
             <translation>Salvo.</translation>
         </message>
         <message>
+            <source>Saving the pre-shared key…</source>
+            <translation>Salvando a chave pré-compartilhada…</translation>
+        </message>
+        <message>
+            <source>Saving the password…</source>
+            <translation>Salvando a senha…</translation>
+        </message>
+        <message>
+            <source>%1 was added, but not its password: %2</source>
+            <translation>%1 foi adicionada, mas não a senha dela: %2</translation>
+        </message>
+        <message>
+            <source>The password was not saved: %1</source>
+            <translation>A senha não foi salva: %1</translation>
+        </message>
+        <message>
             <source>Add the new connection?</source>
             <translation>Adicionar a nova conexão?</translation>
         </message>
@@ -1586,6 +1738,10 @@
         <message>
             <source>Its item stays in 1Password.</source>
             <translation>O item continua no 1Password.</translation>
+        </message>
+        <message>
+            <source>Its passwords go from this computer too.</source>
+            <translation>As senhas dela também saem deste computador.</translation>
         </message>
         <message>
             <source>Remove</source>
@@ -1672,6 +1828,10 @@
         <message>
             <source>OpenVPN configurations (*.ovpn *.conf);;All files (*)</source>
             <translation>Configurações do OpenVPN (*.ovpn *.conf);;Todos os arquivos (*)</translation>
+        </message>
+        <message>
+            <source>Needed for this kind of connection.</source>
+            <translation>Necessário para este tipo de conexão.</translation>
         </message>
         <message>
             <source>Not saved: see the field in red.</source>
@@ -2142,6 +2302,54 @@
             <translation>o serviço deu uma resposta inesperada</translation>
         </message>
         <message>
+            <source>%1 reads its credentials from 1Password, which is turned off in TunnelDeck's settings</source>
+            <translation>%1 lê as credenciais do 1Password, que está desligado nos ajustes do TunnelDeck</translation>
+        </message>
+        <message>
+            <source>the passwords file is locked: its master password is needed</source>
+            <translation>o arquivo de senhas está trancado: falta a senha-mestra</translation>
+        </message>
+        <message>
+            <source>there is no passwords file yet: choose its master password first</source>
+            <translation>ainda não há arquivo de senhas: escolha antes a senha-mestra</translation>
+        </message>
+        <message>
+            <source>the master password is not the right one</source>
+            <translation>a senha-mestra não é essa</translation>
+        </message>
+        <message>
+            <source>the master password needs at least %1 characters</source>
+            <translation>a senha-mestra precisa de pelo menos %1 caracteres</translation>
+        </message>
+        <message>
+            <source>the passwords file: %1</source>
+            <translation>o arquivo de senhas: %1</translation>
+        </message>
+        <message>
+            <source>it is damaged</source>
+            <translation>está danificado</translation>
+        </message>
+        <message>
+            <source>it exists already</source>
+            <translation>ele já existe</translation>
+        </message>
+        <message>
+            <source>the keyring (GNOME Keyring or KWallet): %1</source>
+            <translation>o chaveiro (GNOME Keyring ou KWallet): %1</translation>
+        </message>
+        <message>
+            <source>this system has no keychain TunnelDeck can use</source>
+            <translation>este sistema não tem um chaveiro que o TunnelDeck possa usar</translation>
+        </message>
+        <message>
+            <source>%1 is not filled in for this connection</source>
+            <translation>%1 não foi preenchido nesta conexão</translation>
+        </message>
+        <message>
+            <source>its credentials are not kept on this computer</source>
+            <translation>as credenciais dela não ficam neste computador</translation>
+        </message>
+        <message>
             <source>the 1Password CLI (op) was not found</source>
             <translation>a CLI do 1Password (op) não foi encontrada</translation>
         </message>
@@ -2221,8 +2429,16 @@
             <translation>1Password</translation>
         </message>
         <message>
-            <source>TunnelDeck reads the credentials with 1Password's command line tool, op.</source>
-            <translation>O TunnelDeck lê as credenciais com a ferramenta de linha de comando do 1Password, o op.</translation>
+            <source>Connections can read their credentials from 1Password items, with its command line tool, op. Otherwise they are kept on this computer.</source>
+            <translation>As conexões podem ler as credenciais de itens do 1Password, com a ferramenta de linha de comando dele, o op. Senão, elas ficam neste computador.</translation>
+        </message>
+        <message>
+            <source>Read credentials from 1Password</source>
+            <translation>Ler credenciais do 1Password</translation>
+        </message>
+        <message>
+            <source>Each connection then chooses: an item in 1Password, or this computer.</source>
+            <translation>Aí cada conexão escolhe: um item no 1Password, ou este computador.</translation>
         </message>
         <message>
             <source>Path of op</source>
@@ -2239,6 +2455,46 @@
         <message>
             <source>Apps do not see your shell's PATH. Leave it blank and TunnelDeck looks in /opt/homebrew/bin, /usr/local/bin and /usr/bin.</source>
             <translation>Apps não enxergam o PATH do seu terminal. Deixe em branco e o TunnelDeck procura em /opt/homebrew/bin, /usr/local/bin e /usr/bin.</translation>
+        </message>
+        <message>
+            <source>Passwords on This Computer</source>
+            <translation>Senhas Neste Computador</translation>
+        </message>
+        <message>
+            <source>For the connections whose credentials are kept here: their passwords and pre-shared keys. The rest of what they need is in TunnelDeck's settings.</source>
+            <translation>Das conexões cujas credenciais ficam aqui: as senhas e as chaves pré-compartilhadas. O resto do que elas precisam fica nos ajustes do TunnelDeck.</translation>
+        </message>
+        <message>
+            <source>Keyring</source>
+            <translation>Chaveiro</translation>
+        </message>
+        <message>
+            <source>Passwords File</source>
+            <translation>Arquivo de Senhas</translation>
+        </message>
+        <message>
+            <source>Where the passwords are kept</source>
+            <translation>Onde ficam as senhas</translation>
+        </message>
+        <message>
+            <source>Kept in</source>
+            <translation>Guardadas em</translation>
+        </message>
+        <message>
+            <source>Create…</source>
+            <translation>Criar…</translation>
+        </message>
+        <message>
+            <source>Unlock…</source>
+            <translation>Destrancar…</translation>
+        </message>
+        <message>
+            <source>Lock</source>
+            <translation>Trancar</translation>
+        </message>
+        <message>
+            <source>Change Master Password…</source>
+            <translation>Trocar a Senha-Mestra…</translation>
         </message>
         <message>
             <source>Notifications</source>
@@ -2380,6 +2636,13 @@
             <source>A full path, starting with /.</source>
             <translation>Um caminho completo, começando com /.</translation>
         </message>
+        <message numerus="yes">
+            <source>%n connection(s) read their credentials from 1Password, and do not connect while this is off.</source>
+            <translation>
+                <numerusform>%n conexão lê as credenciais do 1Password e não conecta enquanto isto estiver desligado.</numerusform>
+                <numerusform>%n conexões leem as credenciais do 1Password e não conectam enquanto isto estiver desligado.</numerusform>
+            </translation>
+        </message>
         <message>
             <source>Using %1.</source>
             <translation>Usando %1.</translation>
@@ -2399,6 +2662,49 @@
         <message>
             <source>Choose 1Password's Command Line Tool</source>
             <translation>Escolher a ferramenta de linha de comando do 1Password</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n password(s) kept.</source>
+            <translation>
+                <numerusform>%n senha guardada.</numerusform>
+                <numerusform>%n senhas guardadas.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>In the macOS keychain, as TunnelDeck's. %1</source>
+            <translation>Nas chaves do macOS, em nome do TunnelDeck. %1</translation>
+        </message>
+        <message>
+            <source>After an update of TunnelDeck, macOS may ask once whether it may read them: choose Always Allow.</source>
+            <translation>Depois de uma atualização do TunnelDeck, o macOS pode perguntar uma vez se ele pode lê-las: escolha Permitir Sempre.</translation>
+        </message>
+        <message>
+            <source>In the keyring of your session, GNOME Keyring or KWallet, which asks for its own password when it is locked. %1</source>
+            <translation>No chaveiro da sua sessão, GNOME Keyring ou KWallet, que pede a própria senha quando está trancado. %1</translation>
+        </message>
+        <message>
+            <source>Changing where they are does not move the passwords already kept: type them again in each connection.</source>
+            <translation>Mudar o lugar não leva junto as senhas já guardadas: digite-as de novo em cada conexão.</translation>
+        </message>
+        <message>
+            <source>In a file of TunnelDeck's own, encrypted with a master password, which is asked once each time TunnelDeck opens. %1</source>
+            <translation>Num arquivo do próprio TunnelDeck, cifrado com uma senha-mestra, pedida uma vez a cada vez que o TunnelDeck abre. %1</translation>
+        </message>
+        <message>
+            <source>Not created yet: it is made with its master password.</source>
+            <translation>Ainda não foi criado: ele nasce com a senha-mestra.</translation>
+        </message>
+        <message>
+            <source>Locked: connections kept here wait for its master password.</source>
+            <translation>Trancado: as conexões guardadas aqui esperam a senha-mestra.</translation>
+        </message>
+        <message>
+            <source>Open until TunnelDeck quits.</source>
+            <translation>Aberto até o TunnelDeck fechar.</translation>
+        </message>
+        <message>
+            <source>They could not be listed: %1</source>
+            <translation>Não foi possível listá-las: %1</translation>
         </message>
     </context>
     <context>
@@ -2448,6 +2754,76 @@
             <source>%1 (%2)</source>
             <comment>connection (interface)</comment>
             <translation>%1 (%2)</translation>
+        </message>
+    </context>
+    <context>
+        <name>VaultPrompt</name>
+        <message>
+            <source>Choose a Master Password</source>
+            <translation>Escolha uma Senha-Mestra</translation>
+        </message>
+        <message>
+            <source>The passwords of the connections kept on this computer go in a file of TunnelDeck's own, encrypted with this password. It cannot be recovered: forgotten, the passwords have to be typed again.</source>
+            <translation>As senhas das conexões guardadas neste computador vão para um arquivo do próprio TunnelDeck, cifrado com esta senha. Ela não pode ser recuperada: se for esquecida, as senhas terão de ser digitadas de novo.</translation>
+        </message>
+        <message>
+            <source>Create</source>
+            <translation>Criar</translation>
+        </message>
+        <message>
+            <source>Unlock the Passwords File</source>
+            <translation>Destrancar o Arquivo de Senhas</translation>
+        </message>
+        <message>
+            <source>The passwords of the connections kept on this computer are encrypted with your master password. The file stays open until TunnelDeck quits, or you lock it in Settings.</source>
+            <translation>As senhas das conexões guardadas neste computador estão cifradas com a sua senha-mestra. O arquivo fica aberto até o TunnelDeck fechar, ou até você trancá-lo nos Ajustes.</translation>
+        </message>
+        <message>
+            <source>Unlock</source>
+            <translation>Destrancar</translation>
+        </message>
+        <message>
+            <source>Change the Master Password</source>
+            <translation>Trocar a Senha-Mestra</translation>
+        </message>
+        <message>
+            <source>The passwords file is encrypted again with the new one. The old one no longer opens it.</source>
+            <translation>O arquivo de senhas é cifrado de novo com a nova. A antiga não o abre mais.</translation>
+        </message>
+        <message>
+            <source>Change</source>
+            <translation>Trocar</translation>
+        </message>
+        <message>
+            <source>Master password</source>
+            <translation>Senha-mestra</translation>
+        </message>
+        <message>
+            <source>New master password</source>
+            <translation>Nova senha-mestra</translation>
+        </message>
+        <message>
+            <source>The same again</source>
+            <translation>Repita</translation>
+        </message>
+        <message numerus="yes">
+            <source>At least %n character(s).</source>
+            <translation>
+                <numerusform>Pelo menos %n caractere.</numerusform>
+                <numerusform>Pelo menos %n caracteres.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Cancel</source>
+            <translation>Cancelar</translation>
+        </message>
+        <message>
+            <source>The two are not the same.</source>
+            <translation>As duas não são iguais.</translation>
+        </message>
+        <message>
+            <source>That is not the master password.</source>
+            <translation>Essa não é a senha-mestra.</translation>
         </message>
     </context>
     <context>

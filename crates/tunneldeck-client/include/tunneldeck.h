@@ -36,6 +36,22 @@ char *td_settings_json(void);
  * "id": "..."} or a failure naming the "field" at fault, if any. */
 char *td_profile_put(const char *profile_json, const char *replacing);
 
+/* Saves or removes the secrets of a saved profile kept on this computer:
+ * {"password": "...", "psk": null}; a value saves it, null or "" removes
+ * it. Returns as td_connect does, with "vault": "locked" or "missing" when
+ * the passwords file needs its master password, or a new one. The keychain
+ * may ask: call it off the main thread. */
+char *td_profile_secrets_put(const char *profile_id, const char *secrets_json);
+
+/* The passwords file, on a Linux without a keyring: made with a master
+ * password, opened for as long as the process runs (or until locked), or
+ * given another master password once open. Return as td_connect does;
+ * Argon2 takes a moment: call them off the main thread. */
+char *td_vault_create(const char *password);
+char *td_vault_unlock(const char *password);
+char *td_vault_change(const char *password);
+char *td_vault_lock(void);
+
 /* Removes a profile. Returns as td_connect does. */
 char *td_profile_remove(const char *profile_id);
 

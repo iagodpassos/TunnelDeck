@@ -4,6 +4,7 @@
 
 #include "ServiceText.h"
 #include "SettingsStore.h"
+#include "VaultPrompt.h"
 #include "ui/Widgets.h"
 
 #include <QDir>
@@ -38,6 +39,85 @@ QString kindLabel(const QString &stack)
     if (stack == u"cisco")
         return u"Cisco Secure Access"_s;
     return stack;
+}
+
+const QStringList Secrets{u"password"_s, u"psk"_s};
+
+// what a field kept here is called on the form
+QString localLabel(const QString &field)
+{
+    if (field == u"host")
+        return ProfileForm::tr("Gateway");
+    if (field == u"port")
+        return ProfileForm::tr("Port");
+    if (field == u"username")
+        return ProfileForm::tr("User name");
+    if (field == u"password")
+        return ProfileForm::tr("Password");
+    if (field == u"realm")
+        return ProfileForm::tr("Realm");
+    if (field == u"trusted_cert")
+        return ProfileForm::tr("Certificates");
+    if (field == u"host_backup")
+        return ProfileForm::tr("Second gateway");
+    if (field == u"psk")
+        return ProfileForm::tr("Pre-shared key");
+    if (field == u"local_id")
+        return ProfileForm::tr("Identity");
+    if (field == u"subnet")
+        return ProfileForm::tr("Remote networks");
+    if (field == u"routes")
+        return ProfileForm::tr("Routes");
+    if (field == u"routes_exclude")
+        return ProfileForm::tr("Kept local");
+    if (field == u"dns_servers")
+        return ProfileForm::tr("DNS servers");
+    if (field == u"dns_domain")
+        return ProfileForm::tr("DNS domains");
+    return field;
+}
+
+// an example where one says more than "needed"
+QString localExample(const QString &field)
+{
+    if (field == u"host")
+        return u"vpn.example.com"_s;
+    if (field == u"host_backup")
+        return u"vpn2.example.com"_s;
+    if (field == u"port")
+        return u"443"_s;
+    if (field == u"subnet" || field == u"routes")
+        return u"10.1.0.0/16, 10.2.0.0/16"_s;
+    if (field == u"routes_exclude")
+        return u"10.1.9.0/24"_s;
+    if (field == u"dns_servers")
+        return u"10.1.0.53"_s;
+    if (field == u"dns_domain")
+        return u"corp.example"_s;
+    return {};
+}
+
+// What a refusal of a field kept here means; empty: say what the library said
+QString localProblem(const QString &field)
+{
+    if (field == u"host" || field == u"host_backup")
+        return ProfileForm::tr("A host name or an IPv4 address.");
+    if (field == u"port")
+        return ProfileForm::tr("A port number, from 1 to 65535.");
+    if (field == u"trusted_cert")
+        return ProfileForm::tr("SHA-256 digests, 64 hexadecimal digits each, separated by spaces or commas.");
+    if (field == u"subnet" || field == u"routes" || field == u"routes_exclude")
+        return ProfileForm::tr("Networks such as 10.1.0.0/16, separated by spaces or commas.");
+    if (field == u"dns_servers")
+        return ProfileForm::tr("IPv4 addresses, separated by spaces or commas.");
+    if (field == u"dns_domain")
+        return ProfileForm::tr("Domain names, separated by spaces or commas.");
+    return {};
+}
+
+bool isMono(const QString &field)
+{
+    return !QStringList{u"username"_s, u"realm"_s, u"local_id"_s, u"password"_s, u"psk"_s}.contains(field);
 }
 
 QString fieldHint(const QString &field, const QString &stack)
@@ -200,6 +280,7 @@ ProfileForm::ProfileForm(SettingsStore *store, QWidget *parent)
     m_fade.setInterval(4s);
     connect(&m_fade, &QTimer::timeout, this, [this] { setStatus({}); });
     connect(m_store, &SettingsStore::checked, this, &ProfileForm::checked);
+    connect(m_store, &SettingsStore::secretsSaved, this, &ProfileForm::secretsSaved);
     edited();
 }
 
@@ -252,9 +333,11 @@ void ProfileForm::startNew(const QString &stack)
     QJsonObject p{{u"id"_s, u""_s}, {u"stack"_s, stack}};
     const QJsonObject before = m_drafting ? draft() : QJsonObject();
     p[u"name"_s] = before[u"name"_s].toString();
-    p[u"credential"_s] = before.contains(u"credential"_s)
-        ? before[u"credential"_s]
-        : QJsonObject{{u"source"_s, u"1password"_s}, {u"vault"_s, u""_s}, {u"item"_s, u""_s}};
+    // 1Password when it is used; this computer otherwise
+    p[u"credential"_s] = before.contains(u"credential"_s) ? before[u"credential"_s]
+        : m_data[u"onepassword_on"_s].toBool()
+        ? QJsonValue(QJsonObject{{u"source"_s, u"1password"_s}, {u"vault"_s, u""_s}, {u"item"_s, u""_s}})
+        : QJsonValue(QJsonObject{{u"source"_s, u"local"_s}});
     if (stack == u"ipsec") {
         p[u"ike"_s] = u""_s;
         p[u"esp"_s] = u""_s;
@@ -269,12 +352,20 @@ void ProfileForm::startNew(const QString &stack)
 
 void ProfileForm::clearForm()
 {
-    // a look at the item may still come back
+    // a look at the item, or the keychain, may still answer
     ++m_token;
+    ++m_secretsToken;
+    m_savingSecrets = false;
+    m_adding = false;
     m_original = {};
     m_baseline = {};
     m_replacing.clear();
     m_drafting = false;
+    m_kept.clear();
+    m_stored.clear();
+    m_forget.clear();
+    m_forgetButtons.clear();
+    m_sourceChoice = nullptr;
     m_fields.clear();
     m_notes.clear();
     m_markLabels.clear();
@@ -304,15 +395,36 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
     m_drafting = drafting;
     m_replacing = drafting ? QString() : profile[u"id"_s].toString();
     m_stack = profile[u"stack"_s].toString();
-    // a look at another profile's item may still come back
+    // a look at another profile's item, or its secrets, may still answer
     ++m_token;
+    ++m_secretsToken;
+    m_savingSecrets = false;
     m_fields.clear();
     m_notes.clear();
     m_markLabels.clear();
     m_marks.clear();
     m_stackChoice = nullptr;
+    m_sourceChoice = nullptr;
     m_browserAgent = nullptr;
     m_keepUp = nullptr;
+    m_check = nullptr;
+    m_checkBar = nullptr;
+    m_checkText = nullptr;
+    m_labels = nullptr;
+    m_forget.clear();
+    m_forgetButtons.clear();
+    const QJsonObject cred = profile[u"credential"_s].toObject();
+    m_local = cred[u"source"_s].toString() == u"local";
+    if (!m_switching) {
+        m_kept.clear();
+        m_adding = false;
+    }
+    m_stored.clear();
+    if (!m_replacing.isEmpty()) {
+        const QJsonArray kept = m_data[u"secrets"_s][u"stored"_s][m_replacing].toArray();
+        for (const QJsonValue &v : kept)
+            m_stored.insert(v.toString());
+    }
 
     // a new widget each time, the old one going with what it held: later,
     // as this may run from one of its own signals
@@ -390,35 +502,65 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
     general->addLayout(primaryRow, primaryAt, 1);
 
     // ---- where the credentials are
-    QGridLayout *op = addSection(u"1Password"_s, tr("Everything a connection needs is read from this item, at once, "
-                                                    "each time it connects."));
-    addField(op, u"vault"_s, tr("Vault"), tr("Work"));
-    addField(op, u"item"_s, tr("Item"), tr("VPN Acme"));
-    addField(op, u"account"_s, tr("Account"), tr("The usual one"),
-             tr("Only when 1Password has more than one account: its sign-in address or ID."));
-    m_check = new Ui::Button(tr("Read the Item"), Ui::Button::Kind::Tinted);
-    m_check->setGlyph(Icons::Name::Key);
-    connect(m_check, &QPushButton::clicked, this, &ProfileForm::check);
-    m_checkBar = new Ui::ActivityBar;
-    m_checkBar->hide();
-    m_checkText = new Ui::Text({}, 0.92, QFont::Normal, Ui::Text::Ink::Secondary);
-    m_checkText->setWordWrap(true);
-    m_checkText->setText(tr("Shows which fields are there and how many networks they hold, never their values. "
-                            "1Password may ask you to approve."));
-    auto *checkRow = new QVBoxLayout;
-    checkRow->setSpacing(6);
-    auto *checkButtons = new QHBoxLayout;
-    checkButtons->addWidget(m_check);
-    checkButtons->addWidget(m_checkBar, 1, Qt::AlignVCenter);
-    checkRow->addLayout(checkButtons);
-    checkRow->addWidget(m_checkText);
-    op->addLayout(checkRow, op->rowCount(), 1);
+    const bool opOn = m_data[u"onepassword_on"_s].toBool();
+    if (opOn || !m_local) {
+        m_formLayout->addSpacing(8);
+        m_sourceChoice = new Ui::Segmented({u"1Password"_s, tr("This Computer")});
+        m_sourceChoice->setAccessibleDescription(tr("Where the credentials are"));
+        m_sourceChoice->setCurrent(m_local ? 1 : 0);
+        connect(m_sourceChoice, &Ui::Segmented::currentChanged, this, [this](int i) {
+            QMetaObject::invokeMethod(this, [this, i] { setSource(i == 1); }, Qt::QueuedConnection);
+        });
+        auto *sourceRow = new QHBoxLayout;
+        sourceRow->addWidget(new Ui::Text(tr("Credentials"), 1.0, QFont::DemiBold));
+        sourceRow->addSpacing(10);
+        sourceRow->addWidget(m_sourceChoice);
+        sourceRow->addStretch(1);
+        m_formLayout->addLayout(sourceRow);
+        if (!opOn) {
+            auto *off = new Ui::Text(tr("1Password is turned off in Settings: this connection does not connect until "
+                                        "it is turned on again, or its credentials are kept on this computer."),
+                                     0.92);
+            off->setTone(Tone::Warning);
+            off->setWordWrap(true);
+            m_formLayout->addWidget(off);
+        }
+    }
+    if (m_local) {
+        addLocalFields(m_data[u"fields"_s].toObject()[m_stack].toArray());
+    } else {
+        QGridLayout *op = addSection(u"1Password"_s, tr("Everything a connection needs is read from this item, at "
+                                                        "once, each time it connects."));
+        addField(op, u"vault"_s, tr("Vault"), tr("Work"));
+        addField(op, u"item"_s, tr("Item"), tr("VPN Acme"));
+        addField(op, u"account"_s, tr("Account"), tr("The usual one"),
+                 tr("Only when 1Password has more than one account: its sign-in address or ID."));
+        m_check = new Ui::Button(tr("Read the Item"), Ui::Button::Kind::Tinted);
+        m_check->setGlyph(Icons::Name::Key);
+        connect(m_check, &QPushButton::clicked, this, &ProfileForm::check);
+        m_checkBar = new Ui::ActivityBar;
+        m_checkBar->hide();
+        m_checkText = new Ui::Text({}, 0.92, QFont::Normal, Ui::Text::Ink::Secondary);
+        m_checkText->setWordWrap(true);
+        m_checkText->setText(tr("Shows which fields are there and how many networks they hold, never their values. "
+                                "1Password may ask you to approve."));
+        auto *checkRow = new QVBoxLayout;
+        checkRow->setSpacing(6);
+        auto *checkButtons = new QHBoxLayout;
+        checkButtons->addWidget(m_check);
+        checkButtons->addWidget(m_checkBar, 1, Qt::AlignVCenter);
+        checkRow->addLayout(checkButtons);
+        checkRow->addWidget(m_checkText);
+        op->addLayout(checkRow, op->rowCount(), 1);
+    }
 
     // ---- what the kind needs besides
     if (m_stack == u"openvpn") {
         QGridLayout *g = addSection(u"OpenVPN"_s);
-        Ui::Field *file = addField(g, u"ovpn_file"_s, tr("Configuration"), tr("The one in the item's ovpn_file field"),
-                                   tr("A file here wins over the item's."), true);
+        Ui::Field *file = m_local
+            ? addField(g, u"ovpn_file"_s, tr("Configuration"), tr("Needed"), fieldHint(u"ovpn_file"_s, m_stack), true)
+            : addField(g, u"ovpn_file"_s, tr("Configuration"), tr("The one in the item's ovpn_file field"),
+                       tr("A file here wins over the item's."), true);
         auto *choose = new Ui::Button(tr("Choose…"));
         choose->setGlyph(Icons::Name::Folder);
         connect(choose, &QPushButton::clicked, this, &ProfileForm::chooseOvpn);
@@ -433,8 +575,11 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
         addField(g, u"esp"_s, tr("ESP proposals"), u"aes256-sha256"_s, {}, true);
     } else if (m_stack == u"cisco") {
         const QJsonObject defaults = m_data[u"defaults"_s].toObject();
-        QGridLayout *g = addSection(u"Cisco Secure Access"_s, tr("Signs in through a browser window, which "
-                                                                 "TunnelDeck fills in with the item's account."));
+        QGridLayout *g = addSection(u"Cisco Secure Access"_s,
+                                    m_local ? tr("Signs in through a browser window, which TunnelDeck fills in with "
+                                                 "the account kept here.")
+                                            : tr("Signs in through a browser window, which TunnelDeck fills in with "
+                                                 "the item's account."));
         addField(g, u"server"_s, tr("Server"), u"vpn.example.com"_s, {}, true);
         addField(g, u"usergroup"_s, tr("Group"), u"STAFF"_s, tr("What comes after the server in the address."),
                  true);
@@ -472,15 +617,23 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
     keep->addWidget(m_keepUp, keep->rowCount(), 0, 1, 2);
 
     // ---- the item's fields
-    addItemFields(m_data[u"fields"_s].toObject()[m_stack].toArray());
+    if (!m_local)
+        addItemFields(m_data[u"fields"_s].toObject()[m_stack].toArray());
     m_formLayout->addStretch(1);
 
     // ---- what it holds now
     m_fields[u"name"_s]->setText(profile[u"name"_s].toString());
-    const QJsonObject cred = profile[u"credential"_s].toObject();
-    m_fields[u"vault"_s]->setText(cred[u"vault"_s].toString());
-    m_fields[u"item"_s]->setText(cred[u"item"_s].toString());
-    m_fields[u"account"_s]->setText(cred[u"account"_s].toString());
+    if (m_local) {
+        const QJsonObject values = cred[u"fields"_s].toObject();
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            if (Ui::Field *f = m_fields.value(u"local:"_s + it.key()); f && !Secrets.contains(it.key()))
+                f->setText(it.value().toString());
+        }
+    } else {
+        m_fields[u"vault"_s]->setText(cred[u"vault"_s].toString());
+        m_fields[u"item"_s]->setText(cred[u"item"_s].toString());
+        m_fields[u"account"_s]->setText(cred[u"account"_s].toString());
+    }
     for (const QString &key : {u"ovpn_file"_s, u"ike"_s, u"esp"_s, u"server"_s, u"usergroup"_s}) {
         if (Ui::Field *f = m_fields.value(key))
             f->setText(profile[key].toString());
@@ -627,6 +780,91 @@ void ProfileForm::addItemFields(const QJsonArray &fields)
     m_formLayout->addWidget(card);
 }
 
+void ProfileForm::addLocalFields(const QJsonArray &fields)
+{
+    const QString kind = m_data[u"secrets"_s][u"kind"_s].toString();
+    const QString where = kind == u"keychain" ? tr("the macOS keychain")
+        : kind == u"keyring"                  ? tr("the keyring of your session")
+                                              : tr("TunnelDeck's passwords file");
+    QGridLayout *grid = addSection(tr("On This Computer"),
+                                   tr("Kept by TunnelDeck: the password and the pre-shared key in %1, the rest in its "
+                                      "settings. Saved passwords are never shown again.")
+                                       .arg(where));
+    for (const QJsonValue &v : fields) {
+        const QString name = v[u"name"_s].toString();
+        // the OpenVPN section has it
+        if (name == u"ovpn_file")
+            continue;
+        const bool required = v[u"required"_s].toBool();
+        const bool secret = Secrets.contains(name);
+        const bool kept = m_stored.contains(name);
+        QString placeholder = localExample(name);
+        if (secret && kept)
+            placeholder = tr("Saved: type to replace it");
+        else if (placeholder.isEmpty() || secret)
+            placeholder = required ? tr("Needed") : tr("Optional");
+        Ui::Field *f = addField(grid, u"local:"_s + name, localLabel(name), placeholder, fieldHint(name, m_stack),
+                                isMono(name));
+        if (!secret)
+            continue;
+        f->edit()->setEchoMode(QLineEdit::Password);
+        f->edit()->setInputMethodHints(Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
+        if (!kept)
+            continue;
+        auto *forget = new Ui::Button(tr("Forget"), Ui::Button::Kind::Link);
+        forget->setTone(Tone::Failed);
+        forget->setAccessibleName(tr("Forget the saved %1").arg(localLabel(name).toLower()));
+        connect(forget, &QPushButton::clicked, this, [this, name, f, forget] {
+            m_forget.insert(name);
+            f->setText({});
+            f->edit()->setPlaceholderText(tr("Forgotten when you save"));
+            forget->hide();
+            edited();
+        });
+        int r = 0, c = 0, rs = 0, cs = 0;
+        grid->getItemPosition(grid->indexOf(f), &r, &c, &rs, &cs);
+        grid->addWidget(forget, r, 2);
+        m_forgetButtons.insert(name, forget);
+    }
+}
+
+void ProfileForm::setSource(bool local)
+{
+    if (!m_form || local == m_local)
+        return;
+    QJsonObject p = draft();
+    m_kept.insert(source(), p[u"credential"_s]);
+    const QString to = local ? u"local"_s : u"1password"_s;
+    p[u"credential"_s] = m_kept.value(to, local ? QJsonValue(QJsonObject{{u"source"_s, to}})
+                                                : QJsonValue(QJsonObject{{u"source"_s, to}, {u"vault"_s, u""_s},
+                                                                         {u"item"_s, u""_s}}));
+    // still the same profile, with what it was saved as
+    const QJsonObject original = m_original;
+    const QJsonObject baseline = m_baseline;
+    m_switching = true;
+    build(p, m_drafting);
+    m_switching = false;
+    m_original = original;
+    m_baseline = baseline;
+    edited();
+}
+
+QJsonObject ProfileForm::pendingSecrets() const
+{
+    QJsonObject out;
+    if (!m_local)
+        return out;
+    for (const QString &name : Secrets) {
+        const Ui::Field *f = m_fields.value(u"local:"_s + name);
+        // what is typed is taken as it is: spaces may belong to it
+        if (f && !f->edit()->text().isEmpty())
+            out[name] = f->edit()->text();
+        else if (m_forget.contains(name))
+            out[name] = QJsonValue::Null;
+    }
+    return out;
+}
+
 QString ProfileForm::text(const QString &key) const
 {
     const Ui::Field *f = m_fields.value(key);
@@ -643,15 +881,31 @@ QJsonObject ProfileForm::draft() const
     else
         p.remove(u"primary"_s);
 
-    QJsonObject cred = p[u"credential"_s].toObject();
-    cred[u"source"_s] = u"1password"_s;
-    cred[u"vault"_s] = text(u"vault"_s);
-    cred[u"item"_s] = text(u"item"_s);
-    if (text(u"account"_s).isEmpty())
-        cred.remove(u"account"_s);
-    else
-        cred[u"account"_s] = text(u"account"_s);
-    p[u"credential"_s] = cred;
+    if (m_local) {
+        // never a secret: those go to the keychain
+        QJsonObject fields;
+        for (auto it = m_fields.cbegin(); it != m_fields.cend(); ++it) {
+            const QString name = it.key().mid(6);
+            if (it.key().startsWith(u"local:") && !Secrets.contains(name) && !it.value()->text().trimmed().isEmpty())
+                fields[name] = it.value()->text().trimmed();
+        }
+        QJsonObject cred{{u"source"_s, u"local"_s}};
+        if (!fields.isEmpty())
+            cred[u"fields"_s] = fields;
+        p[u"credential"_s] = cred;
+    } else {
+        QJsonObject cred = p[u"credential"_s].toObject();
+        if (cred[u"source"_s].toString() != u"1password")
+            cred = {};
+        cred[u"source"_s] = u"1password"_s;
+        cred[u"vault"_s] = text(u"vault"_s);
+        cred[u"item"_s] = text(u"item"_s);
+        if (text(u"account"_s).isEmpty())
+            cred.remove(u"account"_s);
+        else
+            cred[u"account"_s] = text(u"account"_s);
+        p[u"credential"_s] = cred;
+    }
 
     // the aliases of fields not shown stay as they were
     QJsonObject aliases = p[u"aliases"_s].toObject();
@@ -706,16 +960,16 @@ QJsonObject ProfileForm::draft() const
 
 bool ProfileForm::isDirty() const
 {
-    return m_form && draft() != m_baseline;
+    return m_form && (draft() != m_baseline || !pendingSecrets().isEmpty());
 }
 
 void ProfileForm::edited()
 {
     const bool dirty = isDirty();
     m_save->setText(m_drafting ? tr("Add") : tr("Save"));
-    m_save->setEnabled(m_drafting || dirty);
+    m_save->setEnabled((m_drafting || dirty) && !m_savingSecrets);
     m_discard->setText(m_drafting ? tr("Cancel") : tr("Discard Changes"));
-    m_discard->setEnabled(m_drafting || dirty);
+    m_discard->setEnabled((m_drafting || dirty) && !m_savingSecrets);
     if (dirty)
         m_fade.stop();
 }
@@ -751,27 +1005,96 @@ void ProfileForm::updateHeader()
 
 bool ProfileForm::save()
 {
+    if (m_savingSecrets)
+        return false;
     if (!m_form || (!m_drafting && !isDirty()))
         return true;
     clearProblems();
-    const QJsonObject result = m_store->putProfile(draft(), m_replacing);
-    if (!result[u"ok"_s].toBool()) {
-        refuse(result[u"field"_s].toString(), result[u"error"_s].toString());
-        return false;
-    }
-    const QString id = result[u"id"_s].toString();
-    // what the library made of it: tidied, with its id
-    const QJsonObject fresh = m_store->load();
-    if (fresh[u"ok"_s].toBool()) {
-        m_data = fresh;
-        m_profiles = fresh[u"profiles"_s].toArray();
+    const QJsonObject secrets = pendingSecrets();
+    QString id = m_replacing;
+    if (m_drafting || draft() != m_baseline) {
+        const QJsonObject result = m_store->putProfile(draft(), m_replacing);
+        if (!result[u"ok"_s].toBool()) {
+            refuse(result[u"field"_s].toString(), result[u"error"_s].toString());
+            return false;
+        }
+        m_adding = m_adding || m_drafting;
+        id = result[u"id"_s].toString();
+        // what the library made of it: tidied, with its id
+        const QJsonObject fresh = m_store->load();
+        if (fresh[u"ok"_s].toBool()) {
+            m_data = fresh;
+            m_profiles = fresh[u"profiles"_s].toArray();
+        }
     }
     m_drafting = false;
-    showProfile(id);
-    setStatus(tr("Saved."), int(Tone::Up));
-    m_fade.start();
-    emit saved(id);
-    return true;
+    if (secrets.isEmpty()) {
+        m_adding = false;
+        showProfile(id);
+        setStatus(tr("Saved."), int(Tone::Up));
+        m_fade.start();
+        emit saved(id);
+        return true;
+    }
+    // The profile is saved; the form stays as it is, a saved profile with
+    // its secrets still to go
+    m_replacing = id;
+    for (const QJsonValue &v : std::as_const(m_profiles)) {
+        if (v[u"id"_s].toString() == id)
+            m_original = v.toObject();
+    }
+    m_baseline = draft();
+    updateHeader();
+    saveSecrets(secrets);
+    return false;
+}
+
+void ProfileForm::saveSecrets(const QJsonObject &secrets)
+{
+    m_savingSecrets = true;
+    m_fade.stop();
+    setStatus(secrets.contains(u"psk"_s) && !secrets.contains(u"password"_s) ? tr("Saving the pre-shared key…")
+                                                                             : tr("Saving the password…"),
+              int(Tone::Busy));
+    edited();
+    m_store->putSecrets(++m_secretsToken, m_replacing, secrets);
+}
+
+void ProfileForm::secretsSaved(int token, const QJsonObject &result)
+{
+    if (token != m_secretsToken || !m_savingSecrets)
+        return;
+    m_savingSecrets = false;
+    const QString id = m_replacing;
+    if (result[u"ok"_s].toBool()) {
+        const QJsonObject fresh = m_store->load();
+        if (fresh[u"ok"_s].toBool()) {
+            m_data = fresh;
+            m_profiles = fresh[u"profiles"_s].toArray();
+        }
+        m_adding = false;
+        showProfile(id);
+        setStatus(tr("Saved."), int(Tone::Up));
+        m_fade.start();
+        emit saved(id);
+        return;
+    }
+    const QString error = result[u"error"_s].toString();
+    const ServiceText::Vault vault = ServiceText::vault(error);
+    if (vault != ServiceText::Vault::Fine) {
+        const auto mode = vault == ServiceText::Vault::Missing ? VaultPrompt::Mode::Create : VaultPrompt::Mode::Unlock;
+        if (VaultPrompt::ask(m_store, mode, window())) {
+            saveSecrets(pendingSecrets());
+            return;
+        }
+    }
+    const QString why = ServiceText::translate(error);
+    if (m_adding)
+        setStatus(tr("%1 was added, but not its password: %2").arg(m_original[u"name"_s].toString(), why),
+                  int(Tone::Failed));
+    else
+        setStatus(tr("The password was not saved: %1").arg(why), int(Tone::Failed));
+    edited();
 }
 
 void ProfileForm::discard()
@@ -817,7 +1140,7 @@ void ProfileForm::removeCurrent()
     QMessageBox box(QMessageBox::Warning, window()->windowTitle(), tr("Remove %1?").arg(name),
                     QMessageBox::Cancel, this);
     box.setTextFormat(Qt::PlainText);
-    box.setInformativeText(tr("Its item stays in 1Password."));
+    box.setInformativeText(m_local ? tr("Its passwords go from this computer too.") : tr("Its item stays in 1Password."));
     QPushButton *remove = box.addButton(tr("Remove"), QMessageBox::DestructiveRole);
     box.setDefaultButton(QMessageBox::Cancel);
     box.setWindowModality(Qt::WindowModal);
@@ -928,6 +1251,24 @@ void ProfileForm::chooseOvpn()
 
 void ProfileForm::refuse(const QString &field, const QString &error)
 {
+    // what is kept here is refused by the name of its field
+    const QString key = m_fields.contains(u"local:"_s + field) ? u"local:"_s + field : field;
+    if (m_local && m_fields.contains(key) && (key != field || error.endsWith(u": empty"))) {
+        Ui::Field *f = m_fields.value(key);
+        Ui::Text *note = m_notes.value(key);
+        // "invalid <field>: <reason>"
+        const QString reason = error.section(u": "_s, 1);
+        const QString words = localProblem(field);
+        f->setProblem(true);
+        note->setText(reason == u"empty"   ? tr("Needed for this kind of connection.")
+                      : !words.isEmpty() ? words
+                                         : ServiceText::translate(reason.isEmpty() ? error : reason));
+        note->show();
+        f->setFocus();
+        m_scroll->ensureWidgetVisible(f, 20, 60);
+        setStatus(tr("Not saved: see the field in red."), int(Tone::Failed));
+        return;
+    }
     const QString words = problemFor(field);
     Ui::Field *f = m_fields.value(field);
     Ui::Text *note = m_notes.value(field);

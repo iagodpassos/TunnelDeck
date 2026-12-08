@@ -55,6 +55,9 @@ public:
     void showNew();
     // the connection waiting for a code, in front, with the field ready
     void showCode(const QString &profileId);
+    // the passwords file needs its master password (or to be made) before
+    // the connection can read its secrets: asks, then connects it
+    void unlockToConnect(const QString &profileId, bool missing);
     // the sign-in's page, at its connection, in front
     void showSignIn(const QString &profileId, QWidget *view);
     View view() const { return m_view; }
@@ -137,6 +140,7 @@ private:
     QHash<QString, qint64> m_codesAsked;
     QJsonObject m_data;
     bool m_dataRead = false;
+    bool m_unlocking = false;
     QString m_loadProblem;
 
     QLineEdit *m_search;

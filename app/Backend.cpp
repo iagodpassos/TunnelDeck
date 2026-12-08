@@ -1,5 +1,6 @@
 #include "Backend.h"
 #include "Reopen.h"
+#include "ServiceText.h"
 
 #include "tunneldeck.h"
 
@@ -164,6 +165,13 @@ void Backend::signInFinished(const QString &id, const QString &error)
 
 void Backend::connectionFailed(const QString &id, const QString &error)
 {
+    // the window asks for the master password, and connects it again
+    if (const ServiceText::Vault vault = ServiceText::vault(error); vault != ServiceText::Vault::Fine) {
+        m_quiet.remove(id);
+        emit vaultNeeded(id, vault == ServiceText::Vault::Missing);
+        emit connectFailed(id, error);
+        return;
+    }
     // KeepUp says it when it gives up, not at each attempt
     if (!m_quiet.remove(id))
         emit actionFailed(name(id), error);

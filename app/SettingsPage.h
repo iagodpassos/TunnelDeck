@@ -15,9 +15,10 @@ class Switch;
 class Text;
 } // namespace Ui
 
-// What holds for every connection: where 1Password's tool is, what a click
-// on the icon opens, the notifications, and the hosts that stay on the
-// local network. A page of the main window.
+// What holds for every connection: whether credentials may come from
+// 1Password and where its tool is, where the passwords kept on this
+// computer are, what a click on the icon opens, the notifications, and the
+// hosts that stay on the local network. A page of the main window.
 class SettingsPage : public QWidget
 {
     Q_OBJECT
@@ -33,6 +34,15 @@ public:
     QStringList hosts() const;
     Ui::Field *opField() const { return m_opField; }
     QString opText() const;
+    Ui::Switch *onePasswordSwitch() const { return m_opSwitch; }
+    // the path of op and what was found, shown with the switch on
+    QWidget *onePasswordDetails() const { return m_opDetails; }
+    // the connections left without credentials while it is off
+    QString onePasswordWarning() const;
+    // where the passwords kept here are, and how the file stands
+    QString secretsText() const;
+    // on Linux: the keyring or the passwords file
+    Ui::Segmented *secretsChoice() const { return m_vaultChoice; }
     Ui::Switch *notifySwitch(int kind) const;
     // what a click on the icon opens: 0 the window, 1 the quick panel; no
     // right one but on a Mac
@@ -47,6 +57,11 @@ private:
     void fillLogin();
     void saveOp();
     void chooseOp();
+    void setOnePassword(bool on);
+    void fillSecrets();
+    void chooseSecrets(int index);
+    void openVault(int mode);
+    void lockVault();
 
     SettingsStore *m_store;
     QJsonObject m_data;
@@ -58,9 +73,23 @@ private:
     Ui::Button *m_addHost = nullptr;
     Ui::Text *m_hostNote = nullptr;
 
+    Ui::Switch *m_opSwitch = nullptr;
+    QWidget *m_opDetails = nullptr;
+    Ui::Text *m_opOff = nullptr;
     Ui::Text *m_opState = nullptr;
     Ui::Field *m_opField = nullptr;
     Ui::Text *m_opNote = nullptr;
+
+    Ui::Text *m_vaultWhere = nullptr;
+    QWidget *m_vaultChoiceRow = nullptr;
+    Ui::Segmented *m_vaultChoice = nullptr;
+    Ui::Text *m_vaultState = nullptr;
+    Ui::Button *m_vaultCreate = nullptr;
+    Ui::Button *m_vaultUnlock = nullptr;
+    Ui::Button *m_vaultLock = nullptr;
+    Ui::Button *m_vaultChange = nullptr;
+    Ui::Text *m_vaultHint = nullptr;
+    Ui::Text *m_vaultNote = nullptr;
     QList<Ui::Switch *> m_notify;
     QList<Ui::Segmented *> m_clicks;
     Ui::Card *m_loginCard = nullptr;

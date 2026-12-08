@@ -25,13 +25,16 @@ class Text;
 } // namespace Ui
 
 // One connection's configuration: what TunnelDeck keeps of it (its name,
-// where its credentials are in 1Password, what its kind needs) and the
-// names the item gives its fields. Shown in the connection's Configuration
-// tab, and for a new connection.
+// where its credentials are, what its kind needs) and, for a 1Password
+// item, the names it gives its fields. Shown in the connection's
+// Configuration tab, and for a new connection.
 //
-// Never a secret: a look at the item tells which fields were found and how
-// many networks they hold, not what they hold. Changes are saved with
-// Save; the connection uses them the next time it comes up.
+// Credentials kept on this computer are typed here: the password and the
+// pre-shared key go to the keychain (or the passwords file) once the
+// profile is saved, and are never shown again, only said to be there. A
+// look at a 1Password item tells which fields were found and how many
+// networks they hold, not what they hold. Changes are saved with Save; the
+// connection uses them the next time it comes up.
 class ProfileForm : public QWidget
 {
     Q_OBJECT
@@ -59,9 +62,17 @@ public:
     // the form, as profiles.json has a profile
     QJsonObject draft() const;
 
-    // "name", "vault", "item", "account", the kind's own ("server"...) and
-    // "alias:<field>"
+    // "name", "vault", "item", "account", the kind's own ("server"...),
+    // "alias:<field>" and, kept here, "local:<field>"
     Ui::Field *field(const QString &name) const { return m_fields.value(name); }
+    // "1password" or "local"
+    QString source() const { return m_local ? QStringLiteral("local") : QStringLiteral("1password"); }
+    // null when there is nothing to choose
+    Ui::Segmented *sourceChoice() const { return m_sourceChoice; }
+    // what Save gives the keychain: a field's new value, or null to forget it
+    QJsonObject pendingSecrets() const;
+    // shown beside a secret that is kept
+    Ui::Button *forgetButton(const QString &field) const { return m_forgetButtons.value(field); }
     Ui::Switch *primarySwitch() const { return m_primary; }
     KeepUpEditor *keepUpEditor() const { return m_keepUp; }
     Ui::Segmented *stackChoice() const { return m_stackChoice; }
@@ -95,6 +106,12 @@ private:
     Ui::Field *addField(QGridLayout *grid, const QString &key, const QString &label, const QString &placeholder,
                         const QString &hint = {}, bool mono = false);
     void addItemFields(const QJsonArray &fields);
+    void addLocalFields(const QJsonArray &fields);
+    void setSource(bool local);
+    // after the profile: the keychain may ask, the passwords file may need
+    // its master password
+    void saveSecrets(const QJsonObject &secrets);
+    void secretsSaved(int token, const QJsonObject &result);
     void chooseOvpn();
     void edited();
     void updateHeader();
@@ -117,6 +134,19 @@ private:
     QJsonObject m_original;
     QJsonObject m_baseline;
     int m_token = 0;
+    int m_secretsToken = 0;
+    bool m_savingSecrets = false;
+    // a new one, said saved once its secrets are
+    bool m_adding = false;
+    bool m_local = false;
+    // what each source held, to go back to while the form is shown
+    QHash<QString, QJsonValue> m_kept;
+    bool m_switching = false;
+    // the secrets kept for the profile shown, and those to forget
+    QSet<QString> m_stored;
+    QSet<QString> m_forget;
+    QHash<QString, Ui::Button *> m_forgetButtons;
+    Ui::Segmented *m_sourceChoice = nullptr;
 
     QScrollArea *m_scroll;
     QWidget *m_form = nullptr;

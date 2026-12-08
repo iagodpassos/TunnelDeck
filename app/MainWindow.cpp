@@ -9,6 +9,7 @@
 #include "ServiceText.h"
 #include "SettingsPage.h"
 #include "SettingsStore.h"
+#include "VaultPrompt.h"
 #include "ui/Widgets.h"
 
 #include <QAbstractButton>
@@ -622,6 +623,18 @@ void MainWindow::about()
 }
 
 // ---- what is shown
+
+void MainWindow::unlockToConnect(const QString &profileId, bool missing)
+{
+    if (m_unlocking)
+        return;
+    m_unlocking = true;
+    present();
+    const bool open = VaultPrompt::ask(m_store, missing ? VaultPrompt::Mode::Create : VaultPrompt::Mode::Unlock, this);
+    m_unlocking = false;
+    if (open)
+        emit connectRequested(profileId);
+}
 
 void MainWindow::present()
 {

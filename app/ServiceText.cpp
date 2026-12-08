@@ -94,6 +94,18 @@ const char *const Texts[] = {
     QT_TRANSLATE_NOOP("ServiceText", "%1: it changed since it was found"),
     QT_TRANSLATE_NOOP("ServiceText", "the service gave an unexpected answer"),
     // the app's side: the credentials and the service
+    QT_TRANSLATE_NOOP("ServiceText", "%1 reads its credentials from 1Password, which is turned off in TunnelDeck's settings"),
+    QT_TRANSLATE_NOOP("ServiceText", "the passwords file is locked: its master password is needed"),
+    QT_TRANSLATE_NOOP("ServiceText", "there is no passwords file yet: choose its master password first"),
+    QT_TRANSLATE_NOOP("ServiceText", "the master password is not the right one"),
+    QT_TRANSLATE_NOOP("ServiceText", "the master password needs at least %1 characters"),
+    QT_TRANSLATE_NOOP("ServiceText", "the passwords file: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "it is damaged"),
+    QT_TRANSLATE_NOOP("ServiceText", "it exists already"),
+    QT_TRANSLATE_NOOP("ServiceText", "the keyring (GNOME Keyring or KWallet): %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "this system has no keychain TunnelDeck can use"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1 is not filled in for this connection"),
+    QT_TRANSLATE_NOOP("ServiceText", "its credentials are not kept on this computer"),
     QT_TRANSLATE_NOOP("ServiceText", "the 1Password CLI (op) was not found"),
     QT_TRANSLATE_NOOP("ServiceText", "running op: %1"),
     QT_TRANSLATE_NOOP("ServiceText", "the item has no %1 field"),
@@ -158,6 +170,16 @@ QString ServiceText::translate(const QString &text)
         return fill(QCoreApplication::translate("ServiceText", p.source), args);
     }
     return text;
+}
+
+ServiceText::Vault ServiceText::vault(const QString &error)
+{
+    // as the library words them, whatever came before
+    if (error.contains(u"the passwords file is locked: its master password is needed"))
+        return Vault::Locked;
+    if (error.contains(u"there is no passwords file yet: choose its master password first"))
+        return Vault::Missing;
+    return Vault::Fine;
 }
 
 QString ServiceText::step(const QString &step)

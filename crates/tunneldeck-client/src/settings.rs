@@ -10,12 +10,15 @@ use std::path::Path;
 use serde::Serialize;
 use tunneldeck_core::cisco;
 use tunneldeck_core::onepassword::Item;
-use tunneldeck_core::profile::{CredentialRef, Profile, ProfileSet, Settings, Stack, StackParams};
+use tunneldeck_core::profile::{CredentialRef, Profile, ProfileSet, SECRET_FIELDS, Settings, Stack, StackParams};
+use tunneldeck_core::secret::Secret;
 use tunneldeck_core::validate::{self, Invalid};
 
-use crate::connect::{self, ItemField};
-use crate::onepassword::{self, FetchError};
+use crate::connect::{self, ConnectError, ItemField};
+use crate::credential::{self, CredentialError};
+use crate::onepassword;
 use crate::store::{self, StoreError};
+use crate::vault::{self, VaultError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EditError {
@@ -26,6 +29,8 @@ pub enum EditError {
     Invalid(#[from] Invalid),
     #[error("there is no profile {0:?}")]
     NoProfile(String),
+    #[error(transparent)]
+    Vault(#[from] VaultError),
 }
 
 impl EditError {
@@ -50,6 +55,35 @@ pub struct Editable {
     pub defaults: Defaults,
     /// The item's fields each stack reads.
     pub fields: BTreeMap<Stack, Vec<ItemField>>,
+    /// Whether the 1Password integration is on, set or not.
+    pub onepassword_on: bool,
+    pub secrets: Secrets,
+}
+
+/// Where the secrets of the profiles kept here are, and which of them are
+/// kept: never a value.
+#[derive(Debug, Serialize)]
+pub struct Secrets {
+    #[serde(flatten)]
+    pub vault: vault::State,
+    /// Profile id -> the fields kept for it.
+    pub stored: BTreeMap<String, Vec<String>>,
+    /// What kept them from being listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl Secrets {
+    pub fn read(settings: &Settings) -> Self {
+        let mut stored: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let found = vault::stored(settings);
+        for name in found.as_ref().into_iter().flatten() {
+            if let Some((profile, field)) = name.split_once('/') {
+                stored.entry(profile.to_owned()).or_default().push(field.to_owned());
+            }
+        }
+        Self { vault: vault::state(settings), stored, error: found.err().map(|e| e.to_string()) }
+    }
 }
 
 #[derive(Serialize)]
@@ -60,10 +94,12 @@ pub struct Defaults {
 
 pub fn editable(path: &Path) -> Result<Editable, StoreError> {
     let set = store::load(path)?;
-    Ok(editable_of(set, path, onepassword::locate(&Settings::default()).as_deref()))
+    let secrets = Secrets::read(&set.settings);
+    Ok(editable_of(set, path, onepassword::locate(&Settings::default()).as_deref(), secrets))
 }
 
-pub fn editable_of(set: ProfileSet, path: &Path, op_found: Option<&Path>) -> Editable {
+pub fn editable_of(set: ProfileSet, path: &Path, op_found: Option<&Path>, secrets: Secrets) -> Editable {
+    let onepassword_on = set.onepassword_on();
     let fields = [Stack::OpenVpn, Stack::Forti, Stack::Ipsec, Stack::Cisco]
         .into_iter()
         .map(|s| (s, connect::item_fields(s)))
@@ -78,6 +114,8 @@ pub fn editable_of(set: ProfileSet, path: &Path, op_found: Option<&Path>) -> Edi
             web_user_agent: cisco::DEFAULT_WEB_USER_AGENT,
         },
         fields,
+        onepassword_on,
+        secrets,
     }
 }
 
@@ -87,6 +125,7 @@ pub fn editable_of(set: ProfileSet, path: &Path, op_found: Option<&Path>) -> Edi
 pub fn put_profile(path: &Path, mut profile: Profile, replacing: Option<&str>) -> Result<String, EditError> {
     tidy(&mut profile);
     let mut set = store::load(path)?;
+    let was_local = replacing.and_then(|id| set.get(id)).is_some_and(|p| matches!(p.credential, CredentialRef::Local { .. }));
     match replacing {
         Some(id) => {
             profile.id = id.to_owned();
@@ -108,9 +147,57 @@ pub fn put_profile(path: &Path, mut profile: Profile, replacing: Option<&str>) -
         }
     }
     check_fields(&profile)?;
+    check_local(&set, &profile)?;
     set.validate()?;
     store::save(path, &set)?;
+    // what a removed profile left under this id, or what this one kept
+    // before going to 1Password, is not its: a locked passwords file keeps
+    // it until the next time
+    if replacing.is_none() || (was_local && !matches!(profile.credential, CredentialRef::Local { .. })) {
+        let _ = vault::forget(&set.settings, &profile.id);
+    }
     Ok(profile.id)
+}
+
+/// The secrets of a profile kept here: a value saves it, `None` removes it.
+pub fn put_secrets(path: &Path, id: &str, secrets: BTreeMap<String, Option<Secret>>) -> Result<(), EditError> {
+    let set = store::load(path)?;
+    let profile = set.get(id).ok_or_else(|| EditError::NoProfile(id.into()))?;
+    if !matches!(profile.credential, CredentialRef::Local { .. }) {
+        return Err(Invalid { what: "credential", reason: "its credentials are not kept on this computer".into() }.into());
+    }
+    for (field, value) in &secrets {
+        let Some(field) = SECRET_FIELDS.iter().find(|f| *f == field) else {
+            return Err(Invalid { what: "fields", reason: format!("{field:?} is not a secret") }.into());
+        };
+        if let Some(v) = value {
+            validate::config_value(field, v.expose())?;
+        }
+        vault::put(&set.settings, id, field, value.as_ref().filter(|v| !v.is_empty()))?;
+    }
+    Ok(())
+}
+
+/// The values of a profile kept here, tried as a connection would read them,
+/// with stand-ins for the secrets: what is wrong is refused at once, by the
+/// field's name.
+fn check_local(set: &ProfileSet, profile: &Profile) -> Result<(), Invalid> {
+    let CredentialRef::Local { fields } = &profile.credential else { return Ok(()) };
+    let mut values: Vec<(String, Secret)> = fields.iter().map(|(k, v)| (k.clone(), Secret::new(v.clone()))).collect();
+    values.extend(SECRET_FIELDS.iter().map(|f| ((*f).to_owned(), Secret::new("x"))));
+    let item = Item::from_fields(profile.name.clone(), values);
+    let tried = match &profile.params {
+        StackParams::Cisco { .. } => connect::routing(set, profile, &item).map(drop),
+        _ => connect::request(set, profile, &item).map(drop),
+    };
+    match tried {
+        Ok(()) => Ok(()),
+        Err(ConnectError::Missing(what)) => Err(Invalid { what, reason: "empty".into() }),
+        Err(ConnectError::Field { field, reason }) => Err(Invalid { what: field, reason }),
+        Err(ConnectError::Invalid(e)) => Err(e),
+        Err(ConnectError::File { path, reason }) => Err(Invalid { what: "ovpn_file", reason: format!("{path}: {reason}") }),
+        Err(e) => Err(Invalid { what: "fields", reason: e.to_string() }),
+    }
 }
 
 pub fn remove_profile(path: &Path, id: &str) -> Result<(), EditError> {
@@ -121,6 +208,9 @@ pub fn remove_profile(path: &Path, id: &str) -> Result<(), EditError> {
         return Err(EditError::NoProfile(id.into()));
     }
     store::save(path, &set)?;
+    // what it kept goes with it; a locked passwords file keeps it until a
+    // profile with the same id saves its own
+    let _ = vault::forget(&set.settings, id);
     Ok(())
 }
 
@@ -170,12 +260,12 @@ pub struct FieldCheck {
 
 /// Reads the item of `profile`, which need not be saved yet: one call to
 /// 1Password, which may ask for approval.
-pub fn check(path: &Path, profile: &Profile) -> Result<Check, FetchError> {
+pub fn check(path: &Path, profile: &Profile) -> Result<Check, CredentialError> {
     let mut profile = profile.clone();
     tidy(&mut profile);
     // the shared settings: where op is, the hosts kept local
     let set = store::load(path).unwrap_or_default();
-    let item = onepassword::fetch(&set.settings, &profile.credential)?;
+    let item = credential::fetch(&set, &profile)?;
     Ok(check_item(&set, &profile, &item))
 }
 
@@ -215,10 +305,20 @@ pub fn check_item(set: &ProfileSet, profile: &Profile, item: &Item) -> Check {
 /// What the form leaves blank means "not set".
 fn tidy(profile: &mut Profile) {
     profile.name = profile.name.trim().to_owned();
-    let CredentialRef::OnePassword { vault, item, account } = &mut profile.credential;
-    *vault = vault.trim().to_owned();
-    *item = item.trim().to_owned();
-    *account = account.take().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty());
+    match &mut profile.credential {
+        CredentialRef::OnePassword { vault, item, account } => {
+            *vault = vault.trim().to_owned();
+            *item = item.trim().to_owned();
+            *account = account.take().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty());
+        }
+        CredentialRef::Local { fields } => {
+            *fields = std::mem::take(fields)
+                .into_iter()
+                .map(|(k, v)| (k, v.trim().to_owned()))
+                .filter(|(_, v)| !v.is_empty())
+                .collect();
+        }
+    }
     profile.aliases = std::mem::take(&mut profile.aliases)
         .into_iter()
         .map(|(k, v)| (k, v.trim().to_owned()))
@@ -252,12 +352,13 @@ fn check_fields(profile: &Profile) -> Result<(), Invalid> {
     if profile.name.is_empty() {
         return Err(Invalid { what: "name", reason: "empty".into() });
     }
-    let CredentialRef::OnePassword { vault, item, account } = &profile.credential;
-    for (what, value) in [("vault", Some(vault)), ("item", Some(item)), ("account", account.as_ref())] {
-        if let Some(v) = value
-            && (v.is_empty() || v.starts_with('-'))
-        {
-            return Err(Invalid { what, reason: format!("{v:?}") });
+    if let CredentialRef::OnePassword { vault, item, account } = &profile.credential {
+        for (what, value) in [("vault", Some(vault)), ("item", Some(item)), ("account", account.as_ref())] {
+            if let Some(v) = value
+                && (v.is_empty() || v.starts_with('-'))
+            {
+                return Err(Invalid { what, reason: format!("{v:?}") });
+            }
         }
     }
     match &profile.params {
@@ -465,13 +566,74 @@ mod tests {
         set.profiles.push(Profile { id: "b".into(), name: "B".into(), ..set.profiles[0].clone() });
         store::save(&path, &set).unwrap();
         put_profile(&path, editable.profiles[0].clone(), Some(&a)).unwrap();
-        put_settings(&path, Settings { always_local_hosts: vec!["192.0.2.53".parse().unwrap(); 2], op_path: Some(" ".into()) })
+        put_settings(&path, Settings { always_local_hosts: vec!["192.0.2.53".parse().unwrap(); 2], op_path: Some(" ".into()), ..Default::default() })
             .unwrap();
         let set = store::load(&path).unwrap();
         assert_eq!(set.profiles.len(), 2);
-        assert_eq!(set.settings, Settings { always_local_hosts: vec!["192.0.2.53".parse().unwrap()], op_path: None });
+        assert_eq!(set.settings, Settings { always_local_hosts: vec!["192.0.2.53".parse().unwrap()], op_path: None, ..Default::default() });
         let relative = Settings { op_path: Some("op".into()), ..Default::default() };
         assert_eq!(put_settings(&path, relative).unwrap_err().field(), Some("op_path"));
+    }
+
+    fn local(name: &str, fields: &str) -> Profile {
+        profile(&format!(
+            r#"{{"id": "", "name": "{name}", "stack": "forti",
+                "credential": {{"source": "local", "fields": {fields}}}}}"#
+        ))
+    }
+
+    #[test]
+    fn keeps_a_profile_and_its_secrets_here() {
+        let dir = Dir::new("local");
+        let path = dir.path();
+        let vault = dir.0.join("secrets.json");
+        vault::TEST_FILE.set(Some(vault.clone()));
+
+        // what a connection needs is checked at once, by the field's name
+        let refused = |p: Profile| put_profile(&path, p, None).unwrap_err().field();
+        assert_eq!(refused(local("Depot", r#"{"username": "bob"}"#)), Some("host"));
+        assert_eq!(refused(local("Depot", r#"{"host": "vpn.example.com"}"#)), Some("username"));
+        assert_eq!(refused(local("Depot", r#"{"host": "vpn.example.com", "username": "bob", "port": "x"}"#)), Some("port"));
+        assert_eq!(refused(local("Depot", r#"{"host": "a", "username": "b", "password": "s3cret"}"#)), Some("fields"));
+        // the password is not one of them: it is kept apart
+        let id = put_profile(&path, local("Depot", r#"{"host": " vpn.example.com ", "username": "bob", "realm": " "}"#), None)
+            .unwrap();
+        let saved = store::load(&path).unwrap();
+        let CredentialRef::Local { fields } = &saved.get(&id).unwrap().credential else { panic!() };
+        assert_eq!(fields.len(), 2, "trimmed, and the empty one gone");
+
+        // its secrets need the passwords file
+        let secrets = |pairs: &[(&str, Option<&str>)]| {
+            pairs.iter().map(|(k, v)| ((*k).to_owned(), v.map(Secret::new))).collect::<BTreeMap<_, _>>()
+        };
+        assert!(matches!(put_secrets(&path, &id, secrets(&[("password", Some("s3cret"))])), Err(EditError::Vault(VaultError::NoFile))));
+        vault::file::create(&vault, &Secret::new("correct horse")).unwrap();
+        put_secrets(&path, &id, secrets(&[("password", Some("s3cret"))])).unwrap();
+        assert!(put_secrets(&path, &id, secrets(&[("username", Some("x"))])).is_err());
+        assert!(put_secrets(&path, "nobody", secrets(&[("password", Some("x"))])).is_err());
+        assert!(put_secrets(&path, &id, secrets(&[("password", Some("a\nb"))])).is_err());
+        let shown = editable(&path).unwrap();
+        assert_eq!(shown.secrets.stored[&id], ["password"]);
+        assert!(!shown.onepassword_on);
+        let json = serde_json::to_value(&shown).unwrap();
+        assert_eq!(json["secrets"]["kind"], "file");
+        assert_eq!(json["secrets"]["file"], "open");
+
+        // to 1Password: what was kept here goes
+        let mut p = forti("Depot");
+        p.id = id.clone();
+        put_profile(&path, p, Some(&id)).unwrap();
+        assert!(editable(&path).unwrap().secrets.stored.is_empty());
+        put_profile(&path, local("Depot", r#"{"host": "a", "username": "b"}"#), Some(&id)).unwrap();
+        put_secrets(&path, &id, secrets(&[("password", Some("s3cret")), ("psk", Some(""))])).unwrap();
+        // and when it is removed
+        remove_profile(&path, &id).unwrap();
+        assert!(editable(&path).unwrap().secrets.stored.is_empty());
+        assert!(matches!(put_secrets(&path, &id, secrets(&[])), Err(EditError::NoProfile(_))));
+        // a profile on 1Password has none
+        let other = put_profile(&path, forti("Acme"), None).unwrap();
+        assert!(put_secrets(&path, &other, secrets(&[("password", Some("x"))])).is_err());
+        vault::TEST_FILE.set(None);
     }
 
     #[test]

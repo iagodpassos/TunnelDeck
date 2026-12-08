@@ -2,7 +2,9 @@
 //!
 //! A profile never holds a secret. It names where the credentials live and
 //! carries only what does not change between connections; routes, DNS and
-//! the rest come from the credential source every time.
+//! the rest come from the credential source every time: a 1Password item,
+//! or, for a profile kept on this computer, its own `fields` beside the
+//! secrets the system's keychain keeps for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
@@ -43,6 +45,29 @@ pub enum CredentialRef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
     },
+    /// Kept on this computer: what is not secret here, by the names an item
+    /// would have, and the [`SECRET_FIELDS`] in the system's keychain.
+    #[serde(rename = "local")]
+    Local {
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        fields: BTreeMap<String, String>,
+    },
+}
+
+/// The fields that are secrets: those of a profile kept on this computer
+/// never go in `profiles.json`.
+pub const SECRET_FIELDS: [&str; 2] = ["password", "psk"];
+
+/// Where a profile kept on this computer has its secrets, on Linux (macOS
+/// has the keychain).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SecretStore {
+    /// The Secret Service: GNOME Keyring or KWallet.
+    #[default]
+    Keyring,
+    /// A file of TunnelDeck's own, encrypted with a master password.
+    File,
 }
 
 /// Who completes the SAML login of a Cisco profile.
@@ -184,6 +209,20 @@ impl Profile {
                     }
                 }
             }
+            CredentialRef::Local { fields } => {
+                for (name, value) in fields {
+                    let named = !name.is_empty()
+                        && name.len() <= 32
+                        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+                    if !named {
+                        return Err(Invalid { what: "fields", reason: format!("{name:?} is not a field name") });
+                    }
+                    if SECRET_FIELDS.contains(&name.as_str()) {
+                        return Err(Invalid { what: "fields", reason: format!("{name} is a secret: it is not kept here") });
+                    }
+                    validate::config_value("fields", value)?;
+                }
+            }
         }
         match &self.params {
             StackParams::OpenVpn { .. } | StackParams::Forti {} => Ok(()),
@@ -222,6 +261,13 @@ pub struct Settings {
     /// PATH, so it is looked for in the usual places when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub op_path: Option<String>,
+    /// Whether 1Password is used at all. Unset, it is when a profile reads
+    /// from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onepassword: Option<bool>,
+    /// Linux only: unset, the keyring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<SecretStore>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,6 +288,13 @@ impl Default for ProfileSet {
 impl ProfileSet {
     pub fn get(&self, id: &str) -> Option<&Profile> {
         self.profiles.iter().find(|p| p.id == id)
+    }
+
+    /// Whether the 1Password integration is on.
+    pub fn onepassword_on(&self) -> bool {
+        self.settings
+            .onepassword
+            .unwrap_or_else(|| self.profiles.iter().any(|p| matches!(p.credential, CredentialRef::OnePassword { .. })))
     }
 
     /// Primary first, then by name.
@@ -332,6 +385,44 @@ mod tests {
         assert_eq!(set.sorted().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["hq", "acme", "lab", "ops"]);
         let back: ProfileSet = serde_json::from_str(&serde_json::to_string(&set).unwrap()).unwrap();
         assert_eq!(back, set);
+    }
+
+    #[test]
+    fn keeps_local_credentials_without_their_secrets() {
+        let mut p = profile("acme", StackParams::Forti {});
+        p.credential = CredentialRef::Local {
+            fields: BTreeMap::from([("host".into(), "vpn.example.com".into()), ("port".into(), "10443".into())]),
+        };
+        p.validate().unwrap();
+        let json = serde_json::to_value(&p).unwrap();
+        assert_eq!(json["credential"], serde_json::json!({"source": "local",
+            "fields": {"host": "vpn.example.com", "port": "10443"}}));
+        assert_eq!(serde_json::from_value::<Profile>(json).unwrap(), p);
+        // with nothing yet
+        let bare: Profile = serde_json::from_value(serde_json::json!({"id": "b", "name": "B", "stack": "forti",
+            "credential": {"source": "local"}})).unwrap();
+        assert_eq!(bare.credential, CredentialRef::Local { fields: BTreeMap::new() });
+
+        for (name, value) in [("password", "x"), ("psk", "x"), ("Host", "x"), ("", "x"), ("host", "a\nb")] {
+            let mut bad = p.clone();
+            bad.credential = CredentialRef::Local { fields: BTreeMap::from([(name.into(), value.into())]) };
+            assert_eq!(bad.validate().unwrap_err().what, "fields", "{name}");
+        }
+    }
+
+    #[test]
+    fn onepassword_is_on_when_asked_or_used() {
+        let mut set = ProfileSet::default();
+        assert!(!set.onepassword_on());
+        set.profiles.push(profile("acme", StackParams::Forti {}));
+        assert!(set.onepassword_on());
+        set.settings.onepassword = Some(false);
+        assert!(!set.onepassword_on());
+        set.profiles[0].credential = CredentialRef::Local { fields: BTreeMap::new() };
+        set.settings.onepassword = None;
+        assert!(!set.onepassword_on());
+        set.settings.onepassword = Some(true);
+        assert!(set.onepassword_on());
     }
 
     #[test]

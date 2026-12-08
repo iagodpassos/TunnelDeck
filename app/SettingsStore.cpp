@@ -79,6 +79,52 @@ void SettingsStore::clean()
     runAsync([] { return td_clean(); }, [this](const QJsonObject &result) { emit cleaned(result); });
 }
 
+void SettingsStore::putSecrets(int token, const QString &id, const QJsonObject &secrets)
+{
+    const QByteArray rawId = id.toUtf8();
+    runAsync(
+        [rawId, json = compact(secrets)]() mutable {
+            char *out = td_profile_secrets_put(rawId.constData(), json.constData());
+            json.fill('\0');
+            return out;
+        },
+        [this, token](const QJsonObject &result) {
+            if (result[u"ok"_s].toBool())
+                emit changed();
+            emit secretsSaved(token, result);
+        });
+}
+
+void SettingsStore::vault(int token, VaultAction action, const QString &password)
+{
+    runAsync(
+        [action, raw = password.toUtf8()]() mutable {
+            char *out = nullptr;
+            switch (action) {
+            case VaultAction::Create:
+                out = td_vault_create(raw.constData());
+                break;
+            case VaultAction::Unlock:
+                out = td_vault_unlock(raw.constData());
+                break;
+            case VaultAction::Change:
+                out = td_vault_change(raw.constData());
+                break;
+            case VaultAction::Lock:
+                out = td_vault_lock();
+                break;
+            }
+            raw.fill('\0');
+            return out;
+        },
+        [this, token](const QJsonObject &result) {
+            // what the settings show of it changed
+            if (result[u"ok"_s].toBool())
+                emit changed();
+            emit vaultDone(token, result);
+        });
+}
+
 void SettingsStore::runAsync(std::function<char *()> call, std::function<void(const QJsonObject &)> done)
 {
     // 1Password may wait minutes for an approval: not something quitting

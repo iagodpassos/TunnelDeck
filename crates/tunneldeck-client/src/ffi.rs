@@ -3,6 +3,7 @@
 //! It is JSON in and JSON out, so the ABI stays at a couple of functions
 //! while the messages evolve.
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char};
 use std::fmt::Display;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -18,7 +19,8 @@ use zeroize::Zeroize;
 
 use crate::saml::Login;
 use crate::service::{self, Endpoint, Status};
-use crate::{clean, collect, connect, doctor, onepassword, paths, settings, store};
+use crate::vault::VaultError;
+use crate::{clean, collect, connect, credential, doctor, paths, settings, store, vault};
 
 #[derive(Serialize)]
 struct State {
@@ -194,6 +196,92 @@ pub unsafe extern "C" fn td_profile_put(profile_json: *const c_char, replacing: 
     })
 }
 
+/// Saves or removes the secrets of a saved profile kept on this computer,
+/// given as `{"password": "...", "psk": null}`: a value saves it, null or
+/// an empty one removes it. Returns as [`td_connect`] does; with
+/// `"vault": "locked"` or `"missing"` when the passwords file needs its
+/// master password, or a new one. The keychain may ask: call it off the
+/// main thread.
+///
+/// # Safety
+///
+/// Both must be null or valid C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_profile_secrets_put(profile_id: *const c_char, secrets_json: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let (id, json) = (unsafe { borrow(profile_id) }, unsafe { borrow(secrets_json) });
+    let Some(id) = id else { return into_c(failure("no profile given")) };
+    guarded(|| {
+        let secrets: BTreeMap<String, Option<Secret>> = match json.map(serde_json::from_str) {
+            Some(Ok(secrets)) => secrets,
+            // never quoted: it holds secrets
+            Some(Err(_)) => return failure("the secrets are not valid JSON"),
+            None => return failure("no secrets given"),
+        };
+        match settings::put_secrets(&paths::profiles(), id, secrets) {
+            Ok(()) => json!({"ok": true}).to_string(),
+            Err(e) => edit_failure(&e),
+        }
+    })
+}
+
+/// The passwords file, on a Linux without a keyring. `td_vault_create`
+/// makes it, with this master password; `td_vault_unlock` opens it for as
+/// long as this process runs, or until `td_vault_lock`; `td_vault_change`
+/// gives the open one another master password. They return as
+/// [`td_connect`] does; Argon2 takes a moment: call them off the main thread.
+///
+/// # Safety
+///
+/// `password` must be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_vault_create(password: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let password = unsafe { borrow(password) }.map(Secret::new);
+    guarded(|| vault_done(password.as_ref().map(|p| vault::file::create(&vault::file_path(), p))))
+}
+
+/// See [`td_vault_create`].
+///
+/// # Safety
+///
+/// `password` must be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_vault_unlock(password: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let password = unsafe { borrow(password) }.map(Secret::new);
+    guarded(|| vault_done(password.as_ref().map(|p| vault::file::unlock(&vault::file_path(), p))))
+}
+
+/// See [`td_vault_create`].
+///
+/// # Safety
+///
+/// `password` must be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_vault_change(password: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let password = unsafe { borrow(password) }.map(Secret::new);
+    guarded(|| vault_done(password.as_ref().map(|p| vault::file::change(&vault::file_path(), p))))
+}
+
+/// See [`td_vault_create`].
+#[unsafe(no_mangle)]
+pub extern "C" fn td_vault_lock() -> *mut c_char {
+    guarded(|| {
+        vault::file::lock(&vault::file_path());
+        json!({"ok": true}).to_string()
+    })
+}
+
+fn vault_done(result: Option<Result<(), VaultError>>) -> String {
+    match result {
+        Some(Ok(())) => json!({"ok": true}).to_string(),
+        Some(Err(e)) => failure(e),
+        None => failure("no master password given"),
+    }
+}
+
 /// Removes a profile. Returns as [`td_connect`] does.
 ///
 /// # Safety
@@ -273,8 +361,17 @@ fn into_c(json: String) -> *mut c_char {
     CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+/// With `"vault": "locked"` or `"missing"` when the passwords file needs its
+/// master password, or a new one: the app asks for it and tries again.
 fn failure(e: impl Display) -> String {
-    json!({"ok": false, "error": e.to_string()}).to_string()
+    let error = e.to_string();
+    let mut out = json!({"ok": false, "error": error});
+    if error.contains(&VaultError::Locked.to_string()) {
+        out["vault"] = json!("locked");
+    } else if error.contains(&VaultError::NoFile.to_string()) {
+        out["vault"] = json!("missing");
+    }
+    out.to_string()
 }
 
 /// # Safety
@@ -320,8 +417,8 @@ fn saml_begin(profile_id: &str) -> Result<(String, TdSamlLogin), String> {
     service::ready(&Endpoint::from_environment()).map_err(|e| e.to_string())?;
     // before the gateway hands out a login: approving this may take a while;
     // the item has the routes too
-    let item = onepassword::fetch(&set.settings, &profile.credential).map_err(|e| e.to_string())?;
-    let routing = connect::routing(&set, profile, &item).map_err(|e| e.to_string())?;
+    let item = credential::fetch(&set, profile).map_err(|e| e.to_string())?;
+    let routing = connect::routing(&set, profile, &item).map_err(|e| connect::in_its_words(profile, e).to_string())?;
     let username = item.resolve("username", &profile.aliases).map(|u| u.expose().to_owned());
     let password = item.resolve("password", &profile.aliases).cloned();
     drop(item);
@@ -603,7 +700,10 @@ mod tests {
                 {"id": "acme", "name": "Acme", "stack": "forti", "aliases": {"port": "porta"},
                  "credential": {"source": "1password", "vault": "Work", "item": "VPN Acme", "account": "acme"}},
                 {"id": "lab", "name": "Lab", "stack": "ipsec", "ike": "aes256-sha256-modp2048", "esp": "aes256-sha256",
-                 "credential": {"source": "1password", "vault": "Work", "item": "VPN Lab"}}]}"#,
+                 "credential": {"source": "1password", "vault": "Work", "item": "VPN Lab"}},
+                {"id": "depot", "name": "Depot", "stack": "forti",
+                 "credential": {"source": "local", "fields": {"host": "vpn.depot.example", "username": "bob",
+                                "routes": "10.30.0.0/16"}}}]}"#,
         )
         .unwrap();
         let acme = set.get("acme").unwrap().clone();
@@ -641,10 +741,16 @@ mod tests {
                 service: None,
             },
         ];
+        let secrets = settings::Secrets {
+            vault: vault::State { kind: vault::Kind::Keychain, file: None },
+            stored: BTreeMap::from([("depot".to_owned(), vec!["password".to_owned()])]),
+            error: None,
+        };
         let editable = settings::editable_of(
             set,
             Path::new("/Users/someone/Library/Application Support/TunnelDeck/profiles.json"),
             Some(Path::new("/opt/homebrew/bin/op")),
+            secrets,
         );
         let parse = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
         let fixture = json!({

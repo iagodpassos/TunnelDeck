@@ -158,17 +158,17 @@ a complete example: it is checked by the tests of both sides, and
 - `problems`: what could not be read. The rest is valid, but a list that is
   empty may only be so because of them.
 
-`td_connect(id)` reads the profile's credential (one call to 1Password,
-which may ask for approval) and, for OpenVPN, the `.ovpn` it names, and hands
-them to the service (a Cisco profile connects through its SAML login,
+`td_connect(id)` reads the profile's credentials (one call to 1Password,
+which may ask for approval, or the keychain) and, for OpenVPN, the `.ovpn` it
+names, and hands them to the service (a Cisco profile connects through its SAML login,
 below); `td_disconnect(id)` ends a connection or dismisses a
 failed one; `td_answer(id, code)` gives a connection in `needs_code` its
 one-time code. All block, `td_connect` for minutes if 1Password waits for the
 user, and answer `{"ok": true}` or `{"ok": false, "error": "..."}`. How the
 connection goes then shows in `td_state_json()`.
 
-The fields a profile's item may have, by stack (matched by label, then by
-id; a profile's `aliases` may name them otherwise):
+The fields a profile's credentials may have, by stack (in a 1Password item,
+matched by label, then by id; a profile's `aliases` may name them otherwise):
 
 | Stack | Fields |
 | --- | --- |
@@ -178,12 +178,48 @@ id; a profile's `aliases` may name them otherwise):
 | Cisco | `username`, `password` (to fill in the login page) |
 | All | `routes`, `routes_exclude`, `dns_servers`, `dns_domain`: lists, separated by spaces or commas; no `routes` is discovery; for Cisco, no `dns_domain` takes the gateway's domains |
 
+### Where the credentials are
+
+A profile's `credential` is a 1Password item or, kept on this computer, the
+fields above but the secrets:
+
+```json
+"credential": {"source": "1password", "vault": "Work", "item": "VPN Acme", "account": "acme"}
+"credential": {"source": "local", "fields": {"host": "vpn.example.com", "username": "alice"}}
+```
+
+`password` and `psk` are never among the `fields`: the library refuses them.
+They go to the macOS keychain, to the Secret Service on Linux (GNOME
+Keyring, KWallet) or, when the settings say `"secrets": "file"`, to a file
+encrypted with a master password (see `docs/security.md`), one entry per
+profile and field. A profile kept here is tried at once when it is saved, as
+a connection would read it, and refused by the name of the field at fault.
+
+The settings' `onepassword` turns the 1Password integration on or off; left
+out, it is on when some profile uses it. `td_settings_json()` gives the
+outcome as `onepassword_on`, and `secrets`: where they are (`kind`:
+`keychain`, `keyring` or `file`; for the file, `file`: `missing`, `locked`
+or `open`) and which are kept (`stored`: profile id to field names, never a
+value).
+
+- `td_profile_secrets_put(id, json)` saves a saved profile's secrets, given
+  as `{"password": "...", "psk": null}`: null or an empty one removes it.
+- `td_vault_create(password)`, `td_vault_unlock(password)`,
+  `td_vault_change(password)` and `td_vault_lock()` make, open, give another
+  master password to, or close the passwords file. It stays open in the
+  process that opened it, until it ends.
+
+A failure because the file needs its master password carries `"vault":
+"locked"` (or `"missing"`, not made yet): the app asks for it, then tries
+again. Removing a profile removes its secrets; so does moving it to
+1Password.
+
 ### The SAML login
 
 A Cisco profile connects in four calls:
 
 1. `td_saml_begin(profile_id, &login)` checks that the service answers,
-   reads the profile's item from 1Password (the account and the routes) and
+   reads the profile's credentials (the account and the routes) and
    asks the gateway how to log in. It answers
    `{"ok": true, "id", "name", "login_url", "final_url", "token_cookie",
    "error_cookie", "idp_hosts", "user_agent", "username", "has_password"}`

@@ -57,6 +57,9 @@ signals:
     // connecting it failed before the service had it, or the service
     // refused to; `error` for people
     void connectFailed(const QString &id, const QString &error);
+    // its secrets are in the passwords file, which needs its master
+    // password first (or to be made: `missing`)
+    void vaultNeeded(const QString &id, bool missing);
 
 private:
     void finish(const QByteArray &json);
