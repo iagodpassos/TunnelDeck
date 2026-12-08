@@ -19,7 +19,8 @@ use crate::session::SessionInfo;
 /// 4: IPsec (IKEv1, pre-shared key and XAuth).
 /// 5: Cisco Secure Access through openconnect, and the `expired` state.
 /// 6: `clean`, for what dead sessions left behind.
-pub const PROTOCOL_VERSION: u32 = 6;
+/// 7: `watch`, to hear of changes as they happen.
+pub const PROTOCOL_VERSION: u32 = 7;
 pub const MAX_FRAME: usize = 1 << 20;
 
 /// The service's configuration, which the installer writes as root: who may
@@ -64,6 +65,10 @@ pub enum Request {
     /// Removes what TunnelDeck's own sessions left behind once over. The
     /// service finds it itself: nothing named by the client is removed.
     Clean {},
+    /// Answered once the count of changes to the sessions is not `since`
+    /// (at once, if it is not already), or after a while without any: the
+    /// client then reads the sessions again, and watches from the new count.
+    Watch { since: u64 },
 }
 
 /// What a stack needs to connect, from the client: the service reads no
@@ -132,6 +137,10 @@ pub enum Response {
     /// What `clean` removed, for people; empty when there was nothing.
     Cleaned {
         removed: Vec<String>,
+    },
+    /// To `watch`: the count of changes now.
+    Changed {
+        changes: u64,
     },
     Error { code: ErrorCode, message: String },
 }

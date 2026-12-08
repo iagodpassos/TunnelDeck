@@ -2,6 +2,8 @@
 #ifndef TUNNELDECK_H
 #define TUNNELDECK_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -73,6 +75,13 @@ char *td_tools_json(void);
  * password: {"ok": true, "removed": [...], "failed": [...]}, lists for
  * people. Takes a moment: call it off the main thread. */
 char *td_clean(void);
+
+/* Waits until the service's connections change from `since`, a count it
+ * returned before (0 the first time), or for about half a minute without
+ * any. Blocks: call it from a thread of its own. Returns {"ok": true,
+ * "changes": n}, after which the state is read again and watched from n, or
+ * {"ok": false, "error": "..."}; release it with td_string_free. */
+char *td_watch(uint64_t since);
 
 /* A SAML login in progress. */
 typedef struct TdSamlLogin TdSamlLogin;

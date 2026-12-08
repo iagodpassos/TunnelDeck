@@ -241,7 +241,7 @@ impl Session {
         }
         let pushed = sa.pushed();
         self.entry.pushed = Some(pushed.clone());
-        self.info.send_modify(|i| i.pushed = Some(pushed));
+        self.update(|i| i.pushed = Some(pushed));
         st.reconciled = Some(Instant::now());
         self.on_connected(st.local).await
     }

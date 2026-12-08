@@ -12,8 +12,8 @@ bytes of JSON. The client sends requests and the service answers each one, in
 order, with the same `id`. The types are in `tunneldeck-core/src/ipc.rs`.
 
 ```json
-{"id": 1, "request": {"op": "hello", "protocol": 6, "client": "tunneldeck-client 0.1.0"}}
-{"id": 1, "response": {"result": "hello", "protocol": 6, "version": "0.1.0", "authorized": true}}
+{"id": 1, "request": {"op": "hello", "protocol": 7, "client": "tunneldeck-client 0.1.0"}}
+{"id": 1, "response": {"result": "hello", "protocol": 7, "version": "0.1.0", "authorized": true}}
 
 {"id": 2, "request": {"op": "status"}}
 {"id": 2, "response": {"result": "status", "version": "0.1.0", "pid": 123, "uptime_secs": 60, "dev": false}}
@@ -97,6 +97,21 @@ then on, so the time the Mac sleeps is in it.
 {"id": 10, "response": {"result": "cleaned", "removed": ["DNS entry tunneldeck-ghost"]}}
 ```
 
+Protocol 7 adds `watch`, so that a client hears of a change as it happens,
+also one it did not ask for (a connection made by another client, one that
+dropped). The service counts the changes clients can see in `sessions`: a
+session coming or going, or its state, interface, routes, DNS domains,
+warnings or what the server offered changing. It answers `watch` once the
+count is not `since` (at once, if it is not already), or after 25 seconds
+without a change, with the count then. The client reads `sessions` and
+watches again from that count, on a connection of its own, as the wait
+holds it up. The count starts at 0 with the service.
+
+```json
+{"id": 11, "request": {"op": "watch", "since": 0}}
+{"id": 11, "response": {"result": "changed", "changes": 4}}
+```
+
 - `routes` empty is discovery: the tunnel comes up and nothing is applied,
   so that `pushed` shows what the server offers.
 - `dns_servers` empty takes the ones the server pushes; for Cisco,
@@ -166,6 +181,13 @@ failed one; `td_answer(id, code)` gives a connection in `needs_code` its
 one-time code. All block, `td_connect` for minutes if 1Password waits for the
 user, and answer `{"ok": true}` or `{"ok": false, "error": "..."}`. How the
 connection goes then shows in `td_state_json()`.
+
+`td_watch(since)` is `watch`: it blocks until the service's connections
+change from `since` (0 the first time), or for about half a minute, and
+answers `{"ok": true, "changes": n}`. The app calls it in a loop on a
+thread of its own and reads the state each time `n` is new; it still reads
+it every 10 seconds, for what the service does not see (VPNs of other
+programs, leftovers).
 
 The fields a profile's credentials may have, by stack (in a 1Password item,
 matched by label, then by id; a profile's `aliases` may name them otherwise):

@@ -24,6 +24,9 @@ const MAX_CLIENTS: usize = 32;
 const PROMPT: Duration = Duration::from_secs(5);
 /// Between messages.
 const IDLE: Duration = Duration::from_secs(300);
+/// The longest a `watch` is held without a change: well within the
+/// client's patience, and proof that the service still answers.
+const WATCH: Duration = Duration::from_secs(25);
 
 /// Creates the socket, reachable only by the allowed user.
 pub fn bind(path: &Path, policy: &Policy) -> anyhow::Result<UnixListener> {
@@ -75,8 +78,9 @@ pub async fn serve(listener: UnixListener, policy: Policy, manager: Arc<Manager>
         let shared = shared.clone();
         tokio::spawn(async move {
             let _slot = slot;
-            if let Err(e) = client(stream, &shared).await {
-                eprintln!("client: {e}");
+            match client(stream, &shared).await {
+                Err(e) if !e.is_gone() => eprintln!("client: {e}"),
+                _ => {}
             }
         });
     }
@@ -92,6 +96,15 @@ enum ClientError {
     WrongUser(u32),
     #[error("timed out")]
     TimedOut,
+}
+
+impl ClientError {
+    /// The client went away before its answer: the app, quitting while it
+    /// waits for a change, which is how a watch ends.
+    fn is_gone(&self) -> bool {
+        matches!(self, ClientError::Frame(FrameError::Io(e))
+            if matches!(e.kind(), io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset))
+    }
 }
 
 impl From<io::Error> for ClientError {
@@ -136,6 +149,12 @@ async fn client(mut stream: UnixStream, shared: &Shared) -> Result<(), ClientErr
             Err(_) if greeted => return Ok(()),
             Err(e) => return Err(e.into()),
         };
+        if let Request::Watch { since } = frame.request
+            && authorized
+            && greeted
+        {
+            shared.manager.changed_since(since, WATCH).await;
+        }
         let response = respond(frame.request, authorized, &mut greeted, shared);
         send(&mut stream, &ResponseFrame { id: frame.id, response }).await?;
     }
@@ -171,6 +190,8 @@ fn respond(request: Request, authorized: bool, greeted: &mut bool, shared: &Shar
             Err(e) => refuse(e.code(), &e.to_string()),
         },
         Request::Clean {} => Response::Cleaned { removed: shared.manager.clean() },
+        // the waiting is done by then
+        Request::Watch { .. } => Response::Changed { changes: shared.manager.changes() },
     }
 }
 
@@ -246,6 +267,17 @@ mod tests {
         assert_eq!(code(respond(status(), true, &mut greeted, &s)), Some(ErrorCode::ProtocolMismatch));
         respond(hello(PROTOCOL_VERSION), true, &mut greeted, &s);
         assert!(matches!(respond(status(), true, &mut greeted, &s), Response::Status { dev: true, .. }));
+    }
+
+    #[tokio::test]
+    async fn watching_takes_a_registered_client() {
+        let f = crate::session::tests::fixture();
+        let (s, mut greeted) = (shared(&f), false);
+        let watch = || Request::Watch { since: 3 };
+        assert_eq!(code(respond(watch(), false, &mut greeted, &s)), Some(ErrorCode::Unauthorized));
+        assert_eq!(code(respond(watch(), true, &mut greeted, &s)), Some(ErrorCode::ProtocolMismatch));
+        respond(hello(PROTOCOL_VERSION), true, &mut greeted, &s);
+        assert_eq!(respond(watch(), true, &mut greeted, &s), Response::Changed { changes: 0 });
     }
 
     #[tokio::test]

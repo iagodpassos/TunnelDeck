@@ -10,6 +10,7 @@
 #include <QTimer>
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 // Reads the state with the Rust library, off the main thread, and connects
@@ -22,7 +23,8 @@ public:
     explicit Backend(QObject *parent = nullptr);
     ~Backend() override;
 
-    // Reads the state now and from then on periodically.
+    // Reads the state now, from then on periodically, and as soon as the
+    // service says its connections changed.
     void start();
 
 public slots:
@@ -76,10 +78,18 @@ private:
     void publish();
     // how often to read the state; `busy`: a connection is on its way
     void pace(bool busy);
+    // the service says when its connections change, also those started
+    // elsewhere (tunneldeckctl) or that dropped: the state is read then
+    void watch();
+
+    struct Watcher;
 
     QThreadPool m_pool;
     QTimer m_timer;
     bool m_busy = false;
+    // something changed while the state was being read: read it again
+    bool m_stale = false;
+    std::shared_ptr<Watcher> m_watcher;
     // the service coming up, after it was installed
     QDeadlineTimer m_expecting;
     std::optional<AppState> m_last;

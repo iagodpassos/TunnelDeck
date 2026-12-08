@@ -119,7 +119,13 @@ fn connects_a_simulated_tunnel() {
     use tunneldeck_core::session::SessionState;
 
     let service = Service::start("conn");
-    let mut client = Client::connect(&Endpoint::dev(service.socket())).unwrap();
+    let endpoint = Endpoint::dev(service.socket());
+    let mut client = Client::connect(&endpoint).unwrap();
+    // the app waits like this, on a connection of its own
+    let watching = std::thread::spawn({
+        let endpoint = endpoint.clone();
+        move || tunneldeck_client::service::watch(&endpoint, 0).unwrap()
+    });
     let sessions = |client: &mut Client| match client.request(Request::Sessions {}).unwrap() {
         Response::Sessions { sessions } => sessions,
         other => panic!("{other:?}"),
@@ -139,6 +145,9 @@ fn connects_a_simulated_tunnel() {
     };
     assert!(matches!(client.request(connect).unwrap(), Response::Accepted {}));
     let deadline = Instant::now() + Duration::from_secs(10);
+    // at once, not after the half minute a watch lasts without changes
+    let seen = watching.join().unwrap();
+    assert!(seen > 0 && Instant::now() < deadline);
     loop {
         let list = sessions(&mut client);
         if list.first().is_some_and(|s| s.state == SessionState::Connected) {
@@ -153,4 +162,7 @@ fn connects_a_simulated_tunnel() {
         assert!(Instant::now() < deadline, "never disconnected");
         std::thread::sleep(Duration::from_millis(50));
     }
+    // it changed since: a watch from that count answers at once
+    assert!(tunneldeck_client::service::watch(&endpoint, seen).unwrap() > seen);
+    assert!(Instant::now() < deadline);
 }

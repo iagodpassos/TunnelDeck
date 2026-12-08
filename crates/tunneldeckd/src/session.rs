@@ -75,6 +75,9 @@ pub struct Manager {
     layout: Layout,
     sessions: Mutex<BTreeMap<String, Handle>>,
     generation: AtomicU64,
+    /// Counts what clients see change: a session's state, routes, warnings,
+    /// or one coming or going. `watch` waits on it.
+    changes: watch::Sender<u64>,
 }
 
 struct Handle {
@@ -99,6 +102,7 @@ impl Manager {
             layout,
             sessions: Mutex::new(BTreeMap::new()),
             generation: AtomicU64::new(0),
+            changes: watch::channel(0).0,
         }))
     }
 
@@ -112,6 +116,21 @@ impl Manager {
 
     pub fn sessions(&self) -> Vec<SessionInfo> {
         self.lock().values().map(|h| h.info.borrow().clone()).collect()
+    }
+
+    /// How many changes clients could see so far.
+    pub fn changes(&self) -> u64 {
+        *self.changes.borrow()
+    }
+
+    /// Until the count of changes is not `since` any more, or `limit` passed.
+    pub async fn changed_since(&self, since: u64, limit: Duration) {
+        let mut changes = self.changes.subscribe();
+        let _ = timeout(limit, changes.wait_for(|n| *n != since)).await;
+    }
+
+    fn changed(&self) {
+        self.changes.send_modify(|n| *n = n.wrapping_add(1));
     }
 
     pub fn connect(
@@ -216,6 +235,7 @@ impl Manager {
         // itself before
         let task = tokio::spawn(session.run(Start::Fresh(prepared))).abort_handle();
         sessions.insert(id, Handle { generation, info: info_rx, stop: stop_tx, answer: answer_tx, task });
+        self.changed();
         Ok(())
     }
 
@@ -240,6 +260,7 @@ impl Manager {
         if handle.info.borrow().state.is_over() {
             // only its reason was left to see
             sessions.remove(id);
+            self.changed();
         } else {
             handle.stop.send_replace(true);
         }
@@ -302,6 +323,7 @@ impl Manager {
                 let mut sessions = self.lock();
                 let task = tokio::spawn(session.run(Start::Adopt)).abort_handle();
                 sessions.insert(id, Handle { generation, info: info_rx, stop: stop_tx, answer: answer_tx, task });
+                self.changed();
             } else {
                 eprintln!("{}: undoing what an ended tunnel left behind", entry.id);
                 let mut session = Session::detached(self.clone(), entry);
@@ -344,6 +366,7 @@ impl Manager {
         let mut sessions = self.lock();
         if sessions.get(id).is_some_and(|h| h.generation == generation) {
             sessions.remove(id);
+            self.changed();
         }
     }
 }
@@ -473,8 +496,20 @@ impl Session {
         session
     }
 
+    /// What clients see of it; they hear of it only if something changed.
+    fn update(&self, f: impl FnOnce(&mut SessionInfo)) {
+        let modified = self.info.send_if_modified(|i| {
+            let before = i.clone();
+            f(i);
+            *i != before
+        });
+        if modified {
+            self.mgr.changed();
+        }
+    }
+
     fn set_state(&self, state: SessionState) {
-        self.info.send_modify(|i| i.set_state(state));
+        self.update(|i| i.set_state(state));
     }
 
     fn fail(&mut self, reason: impl Into<String>) {
@@ -573,7 +608,7 @@ impl Session {
                 };
                 self.entry.pid = Some(launched.pid);
                 self.entry.started = Some(launched.started);
-                self.info.send_modify(|i| i.pid = Some(launched.pid));
+                self.update(|i| i.pid = Some(launched.pid));
                 if let Err(e) = self.save() {
                     eprintln!("{id}: journal: {e}");
                 }
@@ -583,7 +618,7 @@ impl Session {
                 let (Some(pid), Some(started)) = (self.entry.pid, self.entry.started) else {
                     return Err("nothing to take back".into());
                 };
-                self.info.send_modify(|i| i.pid = Some(pid));
+                self.update(|i| i.pid = Some(pid));
                 let layout = &self.mgr.layout;
                 let follow = |path: &std::path::Path| {
                     self.mgr
@@ -845,7 +880,7 @@ impl Session {
             && let Some(pushed) = st.offer.pushed()
         {
             self.entry.pushed = Some(pushed.clone());
-            self.info.send_modify(|i| i.pushed = Some(pushed));
+            self.update(|i| i.pushed = Some(pushed));
         }
         match parsed {
             fortiout::Line::Authenticated => self.set_state(SessionState::Connecting { step: "GET_CONFIG".into() }),
@@ -927,7 +962,7 @@ impl Session {
             eprintln!("{id}: {reason}");
             self.publish();
             let refused = self.refused;
-            self.info.send_modify(|i| i.refused = refused);
+            self.update(|i| i.refused = refused);
             self.set_state(if self.expired { SessionState::Expired { reason } } else { SessionState::Failed { reason } });
         }
     }
@@ -980,7 +1015,7 @@ impl Session {
             Line::Log { text, .. } => {
                 if let Some(pushed) = push::from_log(&text) {
                     self.entry.pushed = Some(pushed.clone());
-                    self.info.send_modify(|i| i.pushed = Some(pushed));
+                    self.update(|i| i.pushed = Some(pushed));
                 }
                 if let Some(device) = mgmt::opened_device(&text) {
                     self.device = Some(device.to_owned());
@@ -1059,11 +1094,11 @@ impl Session {
                     routing.dns_servers.clone()
                 };
                 let (actions, warnings) = apply::connect(&self.entry.id, routing, &dns, &iface, &table);
-                self.info.send_modify(|i| i.warnings = warnings);
+                self.update(|i| i.warnings = warnings);
                 actions
             };
             let warnings = self.execute(actions).await;
-            self.info.send_modify(|i| i.warnings.extend(warnings));
+            self.update(|i| i.warnings.extend(warnings));
         }
         self.connected = true;
         self.publish();
@@ -1073,7 +1108,7 @@ impl Session {
 
     fn publish(&self) {
         let applied = &self.entry.applied;
-        self.info.send_modify(|i| {
+        self.update(|i| {
             i.iface = applied.iface.clone();
             i.routes = applied.routes.clone();
             i.dns_domains = applied.dns.as_ref().map(|d| d.domains.clone()).unwrap_or_default();
@@ -1276,6 +1311,28 @@ pub mod tests {
         assert!(!f.net.state().table.routes.iter().any(|r| r.iface == iface));
         assert!(f.mgr.journal.load_all().is_empty());
         assert!(!f.mgr.layout.session_dir("acme").exists());
+    }
+
+    #[tokio::test]
+    async fn tells_watchers_what_changed() {
+        let f = fixture();
+        assert_eq!(f.mgr.changes(), 0);
+        // nothing changes: the wait ends by itself
+        f.mgr.changed_since(0, Duration::from_millis(20)).await;
+        // a count from before: at once
+        timeout(Duration::from_secs(1), f.mgr.changed_since(7, Duration::from_secs(60))).await.unwrap();
+
+        let mgr = f.mgr.clone();
+        let watching = tokio::spawn(async move { mgr.changed_since(0, Duration::from_secs(60)).await });
+        tokio::task::yield_now().await;
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), request("pw")).unwrap();
+        timeout(Duration::from_secs(1), watching).await.unwrap().unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        let connected = f.mgr.changes();
+        assert!(connected > 1, "connecting, then connected: {connected}");
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+        assert!(f.mgr.changes() > connected);
     }
 
     #[tokio::test]

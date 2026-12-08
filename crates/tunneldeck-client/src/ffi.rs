@@ -139,6 +139,21 @@ pub extern "C" fn td_clean() -> *mut c_char {
     })
 }
 
+/// Waits until the service's connections change from `since`, a count it
+/// returned before (0 the first time), or for about half a minute without
+/// any. Blocks: call it from a thread of its own.
+///
+/// Returns `{"ok": true, "changes": n}`, after which the state is read
+/// again and watched from `n`, or `{"ok": false, "error": "..."}`; release it
+/// with [`td_string_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn td_watch(since: u64) -> *mut c_char {
+    guarded(|| match service::watch(&Endpoint::from_environment(), since) {
+        Ok(changes) => json!({"ok": true, "changes": changes}).to_string(),
+        Err(e) => failure(e),
+    })
+}
+
 /// `value`, an object, with `"ok": true` added.
 fn success(value: &impl Serialize) -> String {
     match serde_json::to_value(value) {

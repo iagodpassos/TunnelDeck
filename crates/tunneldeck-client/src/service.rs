@@ -13,6 +13,8 @@ use tunneldeck_core::session::SessionInfo;
 use tunneldeck_sys::Peer;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// For a `watch`, which the service holds for up to 25 seconds.
+const WATCH_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// Where the service is, and the user it must be running as.
 #[derive(Clone, Debug)]
@@ -129,6 +131,17 @@ pub fn ready(endpoint: &Endpoint) -> Result<Client, ServiceError> {
 pub fn sessions(endpoint: &Endpoint) -> Result<Vec<SessionInfo>, ServiceError> {
     match ready(endpoint)?.request(Request::Sessions {})? {
         Response::Sessions { sessions } => Ok(sessions),
+        _ => Err(ServiceError::Unexpected),
+    }
+}
+
+/// Waits until the service's sessions change from `since`, a count it gave
+/// before, or about half a minute without any; returns the count then.
+pub fn watch(endpoint: &Endpoint, since: u64) -> Result<u64, ServiceError> {
+    let mut client = ready(endpoint)?;
+    client.stream.set_read_timeout(Some(WATCH_TIMEOUT)).map_err(FrameError::from)?;
+    match client.request(Request::Watch { since })? {
+        Response::Changed { changes } => Ok(changes),
         _ => Err(ServiceError::Unexpected),
     }
 }

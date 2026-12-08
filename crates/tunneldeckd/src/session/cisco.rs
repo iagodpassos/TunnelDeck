@@ -206,7 +206,7 @@ impl Session {
                 }
                 let pushed = hook.pushed();
                 self.entry.pushed = Some(pushed.clone());
-                self.info.send_modify(|i| i.pushed = Some(pushed));
+                self.update(|i| i.pushed = Some(pushed));
                 // the gateway's domains, unless the profile names its own
                 if self.entry.routing.dns_domains.is_empty() {
                     self.entry.routing.dns_domains = hook.domains.clone();

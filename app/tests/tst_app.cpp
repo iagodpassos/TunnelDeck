@@ -1063,6 +1063,10 @@ private slots:
         AppState s = m_state;
         s.profiles.removeLast();
         QCOMPARE(TrayController::kindOf(s), K::Attention);
+        // a connection on its way goes before a failure
+        AppState busy = s;
+        busy.markPending({{u"lab"_s, Pending{}}});
+        QCOMPARE(TrayController::kindOf(busy), K::Busy);
         s.profiles.removeLast();
         s.problems.clear();
         s.leftovers.clear();

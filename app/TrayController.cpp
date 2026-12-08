@@ -102,10 +102,12 @@ TrayIcon::Kind TrayController::kindOf(const std::optional<AppState> &state)
         return K::Attention;
     if (state->waitingForUser() > 0)
         return K::Input;
-    if (state->needsAttention())
-        return K::Attention;
+    // what is under way is what the user is following; a failure shows
+    // again once it is done
     if (state->anyBusy())
         return K::Busy;
+    if (state->needsAttention())
+        return K::Attention;
     return state->connectedCount() > 0 ? K::Connected : K::Idle;
 }
 

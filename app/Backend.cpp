@@ -10,6 +10,7 @@
 #include <QPointer>
 
 #include <chrono>
+#include <mutex>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -23,8 +24,20 @@ Backend::Backend(QObject *parent)
     connect(&m_timer, &QTimer::timeout, this, &Backend::refresh);
 }
 
+// Shared with the thread that waits on the service, which outlives this
+// object: it is told to stop before this object goes.
+struct Backend::Watcher
+{
+    std::mutex mutex;
+    bool stopped = false;
+};
+
 Backend::~Backend()
 {
+    if (m_watcher) {
+        std::lock_guard lock(m_watcher->mutex);
+        m_watcher->stopped = true;
+    }
     // the worker refers to this object
     m_pool.waitForDone();
 }
@@ -33,12 +46,44 @@ void Backend::start()
 {
     refresh();
     m_timer.start();
+    watch();
+}
+
+void Backend::watch()
+{
+    m_watcher = std::make_shared<Watcher>();
+    // a thread of its own: each wait lasts up to half a minute, and the pool
+    // is for reading the state
+    std::thread([watcher = m_watcher, self = this] {
+        quint64 seen = 0;
+        for (;;) {
+            char *raw = td_watch(seen);
+            const QJsonObject out = QJsonDocument::fromJson(QByteArray(raw)).object();
+            td_string_free(raw);
+            const bool ok = out[u"ok"_s].toBool();
+            const auto now = ok ? quint64(out[u"changes"_s].toInteger()) : seen;
+            {
+                std::lock_guard lock(watcher->mutex);
+                if (watcher->stopped)
+                    return;
+                if (ok && now != seen)
+                    QMetaObject::invokeMethod(self, &Backend::refresh, Qt::QueuedConnection);
+            }
+            seen = now;
+            // no service, or another version of it: the timer goes on
+            // reading the state meanwhile
+            if (!ok)
+                std::this_thread::sleep_for(5s);
+        }
+    }).detach();
 }
 
 void Backend::refresh()
 {
-    if (m_busy)
+    if (m_busy) {
+        m_stale = true;
         return;
+    }
     m_busy = true;
     m_pool.start([this] {
         char *raw = td_state_json();
@@ -58,6 +103,10 @@ void Backend::expectService()
 void Backend::finish(const QByteArray &json)
 {
     m_busy = false;
+    if (m_stale) {
+        m_stale = false;
+        refresh();
+    }
     m_last = AppState::fromJson(json);
     if (!m_last) {
         pace(false);
