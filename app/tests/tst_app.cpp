@@ -1174,6 +1174,38 @@ private slots:
         QCOMPARE(changes.posted[0].title, u"Depot is disconnected"_s);
 
         // one that dropped and came back is not a new connection
+    void noticesIgnoreAServiceThatDoesNotAnswer()
+    {
+        Notices notices;
+        AppState s = m_state;
+        s.profiles[3].managed = true;
+        s.profiles[3].session = u"connected"_s;
+        s.profiles[3].iface = u"utun12"_s;
+        s.profiles[3].since = 1000;
+        // the app opens before the service takes it: the connections are not known yet
+        AppState unknown = s;
+        unknown.service.kind = ServiceState::Kind::Outdated;
+        unknown.profiles[3].managed = false;
+        unknown.profiles[3].session.clear();
+        QVERIFY(notices.update(unknown, 1000).posted.isEmpty());
+        // then it does, and Lab was up all along
+        QVERIFY(notices.update(s, 1100).posted.isEmpty());
+        // the service restarts (Update…) and takes the tunnel back
+        unknown.service.kind = ServiceState::Kind::NotRunning;
+        auto changes = notices.update(unknown, 1200);
+        QVERIFY(changes.posted.isEmpty());
+        QVERIFY(changes.withdrawn.isEmpty());
+        QVERIFY(notices.update(s, 1210).posted.isEmpty());
+        // and a real disconnection still is news, with the time since it came up
+        AppState down = s;
+        down.profiles[3].managed = false;
+        down.profiles[3].session.clear();
+        changes = notices.update(down, 4600);
+        QCOMPARE(changes.posted.size(), 1);
+        QCOMPARE(changes.posted[0].title, u"Lab is disconnected"_s);
+        QCOMPARE(changes.posted[0].body, u"It was up for 1 h 0 min."_s);
+    }
+
         s.profiles[3].managed = true;
         s.profiles[3].session = u"connected"_s;
         notices.update(s, 5000);

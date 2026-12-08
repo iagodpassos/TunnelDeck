@@ -39,6 +39,12 @@ QString stageOf(const ConnectionRow &row)
 Notices::Changes Notices::update(const AppState &state, qint64 now)
 {
     Changes out;
+    // a service that does not answer (restarting, being updated, not yet
+    // taking this copy of the app) says nothing of the connections: what is
+    // up only looks down. The next state it gives is compared with the last
+    // one it gave.
+    if (state.service.kind != ServiceState::Kind::Running)
+        return out;
     QHash<QString, QString> stages;
     for (const ConnectionRow &row : state.profiles) {
         if (row.id.isEmpty() || row.external)
