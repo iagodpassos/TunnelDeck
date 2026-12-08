@@ -14,12 +14,16 @@
 //! such a one is not copied, and runs where it is, checked by its hashes
 //! as before. Updating a tool with Homebrew changes nothing for the service
 //! until it is installed again.
+//!
+//! On Linux the tools come from the distribution's packages, which belong
+//! to root and which its updates change: a tool is trusted when only root
+//! can write it and every folder above it, checked again before each start.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -103,6 +107,16 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Only root can change the file, or any folder above it.
+fn root_alone(path: &Path) -> Result<(), String> {
+    for p in path.ancestors() {
+        let meta = fs::symlink_metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        crate::config::check_trusted(meta.uid(), meta.mode(), meta.is_symlink())
+            .map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    Ok(())
+}
+
 /// Libraries of the system come from its sealed volume: not the user's.
 fn is_system(path: &str) -> bool {
     path.starts_with("/usr/lib/") || path.starts_with("/System/")
@@ -131,6 +145,16 @@ impl Tool {
     /// what those load.
     pub fn describe_with(program: &Path, opened: &[PathBuf]) -> Result<Tool, String> {
         let path = fs::canonicalize(program).map_err(|e| format!("{}: {e}", program.display()))?;
+        if !cfg!(target_os = "macos") {
+            // a distribution's packages belong to root, the libraries they
+            // load too, and its updates change them: checked by who can
+            // write them, not by their hashes
+            for file in std::iter::once(&path).chain(opened) {
+                root_alone(file)?;
+            }
+            let version = version(&path, &fs::read(&path).unwrap_or_default());
+            return Ok(Tool { path, version, files: BTreeMap::new(), libs: None, source: None });
+        }
         let mut files = BTreeMap::new();
         let mut rpaths: Vec<PathBuf> = Vec::new();
         let mut queue = VecDeque::from([path.clone()]);
@@ -204,6 +228,9 @@ impl Tool {
 
     /// Whether every file is still the one trusted.
     pub fn verify(&self) -> Result<(), String> {
+        if !cfg!(target_os = "macos") {
+            root_alone(&self.path)?;
+        }
         for (file, want) in &self.files {
             if &sha256(file)? != want {
                 return Err(format!("{} changed since it was trusted", file.display()));
@@ -412,6 +439,21 @@ mod tests {
         assert!(outside.iter().all(|p| Path::new(p).starts_with(&real)), "{printed}");
         assert!(String::from_utf8_lossy(&out.stdout).contains("OpenVPN"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn trusts_what_root_alone_can_write() {
+        let tool = Tool::describe(Path::new("/usr/bin/ls")).unwrap();
+        assert!(tool.files.is_empty() && tool.libs.is_none());
+        tool.verify().unwrap();
+        // a file of this user, which tests never run as root with
+        let mine = std::env::temp_dir().join(format!("td-tool-{}", std::process::id()));
+        fs::write(&mine, "").unwrap();
+        assert!(Tool::describe(&mine).unwrap_err().contains("not owned by root"));
+        let moved = Tool { path: mine.clone(), ..tool };
+        assert!(moved.verify().is_err());
+        fs::remove_file(&mine).unwrap();
     }
 
     #[test]

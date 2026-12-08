@@ -60,7 +60,7 @@ impl Policy {
     }
 }
 
-fn check_trusted(uid: u32, mode: u32, symlink: bool) -> anyhow::Result<()> {
+pub fn check_trusted(uid: u32, mode: u32, symlink: bool) -> anyhow::Result<()> {
     if symlink {
         bail!("is a symbolic link");
     }
