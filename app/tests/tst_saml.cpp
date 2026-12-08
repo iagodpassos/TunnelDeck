@@ -233,6 +233,33 @@ private slots:
         QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1-prefill0");
     }
 
+    void waitsForThePageToSettle()
+    {
+        // Entra takes a click on a page it put up a moment ago, and loses the
+        // account: the password then goes without it
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        browser->start(request(u"const born = Date.now(); const ready = next; next = () => {"
+                               " if (Date.now() - born < 1200) document.cookie = 'acSamlv2Error=lost; path=/';"
+                               " ready(); };"_s));
+        QVERIFY2(ok.wait(40'000), qPrintable(failed.isEmpty() ? u"no answer"_s : failed[0][0].toString()));
+        QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1-prefill0");
+    }
+
+    void startsOverWhenEntraLosesTheAccount()
+    {
+        // the first time only: the page is loaded again from the start
+        std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
+        QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
+        QSignalSpy failed(browser.get(), &SamlBrowser::failed);
+        browser->start(request(u"if (!document.cookie.includes('tries=1')) { document.cookie = 'tries=1; path=/';"
+                               " document.body.insertAdjacentHTML('afterbegin',"
+                               " '<p>AADSTS90100: login parameter is empty or not valid.</p>'); }"_s));
+        QVERIFY2(ok.wait(40'000), qPrintable(failed.isEmpty() ? u"no answer"_s : failed[0][0].toString()));
+        QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1-prefill0");
+    }
+
     void neverSendsAWrongPasswordTwice()
     {
         std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
@@ -256,7 +283,8 @@ private slots:
 
     void stopsAtEntrasOwnError()
     {
-        // a page Entra shows when it turns a sign-in down, with nothing marked
+        // a page Entra shows when it turns a sign-in down, with nothing
+        // marked; this one, on every load, after the login started over once
         std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
         QSignalSpy stages(browser.get(), &SamlBrowser::stageChanged);
         browser->start(request(u"document.body.insertAdjacentHTML('afterbegin',"

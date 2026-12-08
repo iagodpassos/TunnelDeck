@@ -14,6 +14,9 @@
 //   "foreign"    not one of the hosts, or not https: nothing was touched
 //   "error"      the page shows an error: never fill in or submit again,
 //                so that a wrong password is only ever sent once
+//   "lost"       Entra lost the account on the way (AADSTS90100, "login
+//                parameter is empty"): its doing, not the user's, so the
+//                login may start over
 //   "submitted"  a step was submitted
 //   "approve"    the page waits for the user to approve the sign-in on
 //                their phone; detail is the number to type there, if any
@@ -23,10 +26,11 @@
 // log: which fields (never their values), which button, the page's path.
 //
 // The rules: fill in only fields a person could see and type into, and only
-// when empty; submit a step when something was filled in, when a filled-in
-// password or the account is waiting, or on the "stay signed in?" page; tick
-// the "don't ask again" boxes; and never switch to another way of signing in,
-// so that a push approval stays the way the user signs in.
+// when empty; submit a step, never in the run that filled it in, when a
+// filled-in password or the account is waiting in a field that has been on
+// the page for a moment, or on the "stay signed in?" page; tick the "don't
+// ask again" boxes; and never switch to another way of signing in, so that a
+// push approval stays the way the user signs in.
 
 const location = window.location;
 if (location.protocol !== 'https:' || !args.hosts.includes(location.hostname.toLowerCase()))
@@ -49,6 +53,8 @@ const KEEP = [
 ];
 const ERRORS = ['[id=passwordError]', '[id=usernameError]', 'div[role=alert]'];
 const NUMBER = ['[id=idRichContext_DisplaySign]'];
+// how long a field must have been on the page before its step is submitted
+const SETTLE_MS = 1500;
 const STAY_SIGNED_IN = /stay signed in\?|continuar conectado\?|manter.{0,10}conectado\?/i;
 const APPROVE = new RegExp([
     'approve (the |your )?sign.?in request', 'enter the number', 'number matching',
@@ -99,6 +105,9 @@ const fill = (el, value) => {
 };
 
 const text = document.body ? document.body.innerText : '';
+const lost = text.match(/AADSTS90100:[^\n]*/);
+if (lost)
+    return {state: 'lost', detail: lost[0].trim().slice(0, 300)};
 const error = find(ERRORS);
 if (error && error.innerText.trim())
     return {state: 'error', detail: error.innerText.trim().slice(0, 300)};
@@ -107,9 +116,29 @@ const turnedDown = text.match(/AADSTS\d+:[^\n]*/);
 if (turnedDown)
     return {state: 'error', detail: turnedDown[0].trim().slice(0, 300)};
 
+// Whether `el` has been the page's field of this kind for a moment. Entra
+// takes a click on a page it put up a moment ago, while it still sets it
+// up, and may then lose the account it was given: AADSTS90100 when the
+// password goes. When each field was first seen is kept in this world's
+// global, which lasts as long as the page.
+const firstSeen = globalThis.tunnelDeckSeen || (globalThis.tunnelDeckSeen = new Map());
+const settled = (kind, el) => {
+    const seen = firstSeen.get(kind);
+    if (!el) {
+        firstSeen.delete(kind);
+        return false;
+    }
+    if (!seen || seen.el !== el) {
+        firstSeen.set(kind, {el, at: Date.now()});
+        return false;
+    }
+    return Date.now() - seen.at >= SETTLE_MS;
+};
+
 const done = [];
 let filled = false;
 const [user, userSelector] = lookUp(USERNAME, typeable);
+const userSettled = settled('account', user);
 if (user && !user.value && args.username) {
     fill(user, args.username);
     filled = true;
@@ -117,6 +146,7 @@ if (user && !user.value && args.username) {
 }
 // the password may be on the same page as the account, already rendered
 const [password, passwordSelector] = lookUp(PASSWORD, typeable);
+const passwordSettled = settled('password', password);
 if (password && !password.value && args.password) {
     fill(password, args.password);
     filled = true;
@@ -132,18 +162,20 @@ for (const selector of KEEP) {
 }
 
 const staySignedIn = find(['input[id=KmsiCheckboxField]']) !== null || STAY_SIGNED_IN.test(text);
-const passwordWaiting = password !== null && password.value !== '';
-// The account is in, but the page did not move on: Entra drops a click that
-// comes while it still sets the page up. Only the account, as it was filled
-// in: never what the user may be typing there.
-const accountWaiting = user !== null && password === null && args.username !== ''
+// what was filled in goes in a later run, as a person would press the
+// button after typing
+const passwordWaiting = passwordSettled && password.value !== '';
+// Also when the page did not move on: Entra drops a click that comes while
+// it still sets the page up. Only the account, as it was filled in: never
+// what the user may be typing there.
+const accountWaiting = userSettled && password === null && args.username !== ''
     && user.value.trim().toLowerCase() === args.username.trim().toLowerCase();
 const [button, buttonSelector] = lookUp(SUBMIT);
 const where = 'at ' + location.pathname;
-if (args.submit && (filled || passwordWaiting || accountWaiting || staySignedIn) && button) {
+if (args.submit && !filled && (passwordWaiting || accountWaiting || staySignedIn) && button) {
     if (staySignedIn)
         done.push('stay signed in');
-    else if (!filled)
+    else
         done.push(passwordWaiting ? 'password waiting' : 'account waiting');
     button.click();
     done.push('via ' + buttonSelector, where);

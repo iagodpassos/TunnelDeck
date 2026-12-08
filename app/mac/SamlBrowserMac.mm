@@ -2,6 +2,7 @@
 
 #include "Platform.h"
 
+#include <QCoreApplication>
 #include <QPointer>
 #include <QWidget>
 #include <QWindow>
@@ -28,6 +29,9 @@ class SamlBrowserMac;
 
 class SamlBrowserMac final : public SamlBrowser
 {
+    // its texts are under its own name: there is no Q_OBJECT to say it
+    Q_DECLARE_TR_FUNCTIONS(SamlBrowserMac)
+
 public:
     explicit SamlBrowserMac(QObject *parent)
         : SamlBrowser(parent)
@@ -257,6 +261,7 @@ constexpr int MaxSubmits = 12;
     BOOL _ticking;
     BOOL _fillStopped;
     BOOL _scriptFailed;
+    BOOL _startedOver;
     CFAbsoluteTime _lastSubmit;
     int _submits;
 }
@@ -358,10 +363,7 @@ constexpr int MaxSubmits = 12;
                 return;
             [store addObserver:self];
             self->_observing = YES;
-            if (self->_testHtml)
-                [self->_webView loadHTMLString:self->_testHtml baseURL:self->_loginUrl];
-            else
-                [self->_webView loadRequest:[NSURLRequest requestWithURL:self->_loginUrl]];
+            [self load];
         });
     }];
 
@@ -371,6 +373,27 @@ constexpr int MaxSubmits = 12;
                                                selector:@selector(timedOut)
                                                userInfo:nil
                                                 repeats:NO];
+}
+
+- (void)load
+{
+    if (_testHtml)
+        [_webView loadHTMLString:_testHtml baseURL:_loginUrl];
+    else
+        [_webView loadRequest:[NSURLRequest requestWithURL:_loginUrl]];
+}
+
+// Once: Entra lost the account on the way, which the user had no part in.
+// From the gateway's page, as a new login would: the gateway cannot tie it
+// to the first, since the browser's cookies are not the library's.
+- (void)startOver
+{
+    _startedOver = YES;
+    _submits = 0;
+    _lastSubmit = 0;
+    _logged = nil;
+    os_log(samlLog(), "starting the sign-in over");
+    [self load];
 }
 
 - (BOOL)performEditKey:(NSEvent *)event
@@ -553,6 +576,13 @@ constexpr int MaxSubmits = 12;
     if ([state isEqualToString:@"submitted"] || ![logged isEqualToString:_logged])
         os_log(samlLog(), "page of %{public}@", logged);
     _logged = logged;
+    if ([state isEqualToString:@"lost"]) {
+        if (!_startedOver) {
+            [self startOver];
+            return;
+        }
+        state = @"error";
+    }
     if ([state isEqualToString:@"error"]) {
         _fillStopped = YES;
         [self stage:SamlBrowser::Stage::Stopped detail:QString::fromNSString(detail)];
