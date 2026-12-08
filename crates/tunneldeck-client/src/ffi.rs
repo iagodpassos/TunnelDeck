@@ -618,14 +618,28 @@ mod tests {
         .unwrap();
         let check = settings::check_item(&set, &acme, &item);
         let tools = vec![
-            doctor::Tool { name: "op", stack: None, path: Some("/opt/homebrew/bin/op".into()), version: Some("2.30.0".into()) },
+            doctor::Tool {
+                name: "op",
+                stack: None,
+                path: Some("/opt/homebrew/bin/op".into()),
+                version: Some("2.30.0".into()),
+                service: None,
+            },
             doctor::Tool {
                 name: "openvpn",
                 stack: Some(tunneldeck_core::profile::Stack::OpenVpn),
                 path: Some("/opt/homebrew/sbin/openvpn".into()),
-                version: Some("OpenVPN 2.7.0 arm64-apple-darwin".into()),
+                version: Some("OpenVPN 2.7.1 arm64-apple-darwin".into()),
+                // Homebrew updated it after the service copied it
+                service: Some(doctor::ServiceTool { copy: true, version: Some("2.7.0".into()), current: false }),
             },
-            doctor::Tool { name: "charon", stack: Some(tunneldeck_core::profile::Stack::Ipsec), path: None, version: None },
+            doctor::Tool {
+                name: "charon",
+                stack: Some(tunneldeck_core::profile::Stack::Ipsec),
+                path: None,
+                version: None,
+                service: None,
+            },
         ];
         let editable = settings::editable_of(
             set,

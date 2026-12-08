@@ -22,6 +22,13 @@ use crate::session::SessionInfo;
 pub const PROTOCOL_VERSION: u32 = 6;
 pub const MAX_FRAME: usize = 1 << 20;
 
+/// The service's configuration, which the installer writes as root: who may
+/// talk to it, and the programs it runs. Readable by all; nothing secret.
+#[cfg(target_os = "macos")]
+pub const SERVICE_CONFIG: &str = "/Library/Application Support/TunnelDeck/service.json";
+#[cfg(not(target_os = "macos"))]
+pub const SERVICE_CONFIG: &str = "/etc/tunneldeck/service.json";
+
 /// Where the installed service listens. Its directory belongs to root.
 #[cfg(target_os = "macos")]
 pub const SOCKET: &str = "/var/run/tunneldeck/tunneldeckd.sock";

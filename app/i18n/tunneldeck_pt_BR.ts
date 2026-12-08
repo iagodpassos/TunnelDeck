@@ -653,8 +653,8 @@
             <translation>Tudo certo: nenhuma sobra de túneis antigos, e tudo pôde ser lido.</translation>
         </message>
         <message>
-            <source>The service only runs the versions it was installed with. After updating openvpn, openfortivpn, strongSwan or openconnect, use Install Again above.</source>
-            <translation>O serviço só executa as versões que existiam quando ele foi instalado. Depois de atualizar o openvpn, o openfortivpn, o strongSwan ou o openconnect, use Reinstalar, acima.</translation>
+            <source>The service runs copies of its own of these programs, made when it was installed, which only root can change: updating them with Homebrew changes nothing for it until you use Install Again above.</source>
+            <translation>O serviço roda cópias próprias destes programas, feitas na instalação, que só o root pode mudar: atualizá-los pelo Homebrew não muda nada para ele até você usar Reinstalar… acima.</translation>
         </message>
         <message>
             <source>%1: %2</source>
@@ -789,6 +789,22 @@
         <message>
             <source>Not found; no connection needs it.</source>
             <translation>Não encontrado; nenhuma conexão precisa dele.</translation>
+        </message>
+        <message>
+            <source>The service runs a copy of its own.</source>
+            <translation>O serviço roda uma cópia própria.</translation>
+        </message>
+        <message>
+            <source>The service runs a copy of its own, version %1.</source>
+            <translation>O serviço roda uma cópia própria, versão %1.</translation>
+        </message>
+        <message>
+            <source>The service runs this file, checked against changes.</source>
+            <translation>O serviço roda este arquivo, conferido contra mudanças.</translation>
+        </message>
+        <message>
+            <source>Homebrew has another one now: Install Again above to use it.</source>
+            <translation>O Homebrew tem outra agora: use Reinstalar… acima para usá-la.</translation>
         </message>
     </context>
     <context>
@@ -2100,6 +2116,22 @@
         <message>
             <source>DNS entry %1</source>
             <translation>entrada de DNS %1</translation>
+        </message>
+        <message>
+            <source>%1 changed since it was trusted</source>
+            <translation>%1 mudou desde que foi conferido</translation>
+        </message>
+        <message>
+            <source>%1; if you updated it, click Update… in TunnelDeck to trust it again</source>
+            <translation>%1; se você o atualizou, clique em Atualizar… no TunnelDeck para conferi-lo de novo</translation>
+        </message>
+        <message>
+            <source>%1; click Install Again… in TunnelDeck's diagnostics to copy it again</source>
+            <translation>%1; clique em Reinstalar… no Diagnóstico do TunnelDeck para copiá-lo de novo</translation>
+        </message>
+        <message>
+            <source>%1 was not found when the service was installed: install it, then click Update… in TunnelDeck</source>
+            <translation>%1 não foi encontrado quando o serviço foi instalado: instale-o e clique em Atualizar… no TunnelDeck</translation>
         </message>
         <message>
             <source>%1: it changed since it was found</source>

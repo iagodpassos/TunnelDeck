@@ -9,10 +9,7 @@ use serde::Deserialize;
 
 use crate::tools::Tools;
 
-#[cfg(target_os = "macos")]
-pub const PATH: &str = "/Library/Application Support/TunnelDeck/service.json";
-#[cfg(not(target_os = "macos"))]
-pub const PATH: &str = "/etc/tunneldeck/service.json";
+pub const PATH: &str = tunneldeck_core::ipc::SERVICE_CONFIG;
 
 /// Written by the installer, as root.
 #[derive(Deserialize)]

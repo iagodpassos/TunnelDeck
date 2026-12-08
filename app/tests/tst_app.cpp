@@ -1117,6 +1117,9 @@ private slots:
                                     {u"failed"_s, QJsonArray{}}});
         QVERIFY(page.cleanButton()->isEnabled());
         QCOMPARE(page.cleanNote(), u"Removed: DNS entry tunneldeck-ghost."_s);
+        page.setTools(FakeStore::fixture(u"tools"_s), QJsonArray{QJsonObject{{u"stack"_s, u"openvpn"_s}}});
+        page.resize(760, 1100);
+        shot(&page, u"health-clean"_s);
         page.setCleaned(QJsonObject{{u"ok"_s, false}, {u"error"_s, u"the service is not running: gone"_s}});
         QCOMPARE(page.cleanNote(), u"Not removed: the service is not running: gone."_s);
         // once gone from the list, so is the bar

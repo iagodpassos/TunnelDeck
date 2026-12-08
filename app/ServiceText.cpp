@@ -85,6 +85,12 @@ const char *const Texts[] = {
     QT_TRANSLATE_NOOP("ServiceText", "DNS entry %1 has no tunnel"),
     QT_TRANSLATE_NOOP("ServiceText", "VPN nameserver %1 (%2) leaked into DNS entry %3"),
     QT_TRANSLATE_NOOP("ServiceText", "DNS entry %1"),
+    // the programs the service runs
+    QT_TRANSLATE_NOOP("ServiceText", "%1 changed since it was trusted"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1; if you updated it, click Update… in TunnelDeck to trust it again"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1; click Install Again… in TunnelDeck's diagnostics to copy it again"),
+    QT_TRANSLATE_NOOP("ServiceText",
+                      "%1 was not found when the service was installed: install it, then click Update… in TunnelDeck"),
     QT_TRANSLATE_NOOP("ServiceText", "%1: it changed since it was found"),
     QT_TRANSLATE_NOOP("ServiceText", "the service gave an unexpected answer"),
     // the app's side: the credentials and the service

@@ -297,8 +297,13 @@
       {
         "name": "openvpn",
         "path": "/opt/homebrew/sbin/openvpn",
+        "service": {
+          "copy": true,
+          "current": false,
+          "version": "2.7.0"
+        },
         "stack": "openvpn",
-        "version": "OpenVPN 2.7.0 arm64-apple-darwin"
+        "version": "OpenVPN 2.7.1 arm64-apple-darwin"
       },
       {
         "name": "charon",

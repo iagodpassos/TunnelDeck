@@ -1,10 +1,13 @@
 //! Finds the programs the connections depend on.
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use serde::Serialize;
+use serde_json::Value;
+use tunneldeck_core::ipc::SERVICE_CONFIG;
 use tunneldeck_core::profile::{Settings, Stack};
 
 use crate::onepassword;
@@ -17,6 +20,32 @@ pub struct Tool {
     pub stack: Option<Stack>,
     pub path: Option<PathBuf>,
     pub version: Option<String>,
+    /// What the installed service runs in its place; `None` when it has
+    /// none, or when it is not installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<ServiceTool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ServiceTool {
+    /// A copy of its own, made when it was installed; else the file itself,
+    /// checked against changes.
+    pub copy: bool,
+    pub version: Option<String>,
+    /// Made from what is installed now.
+    pub current: bool,
+}
+
+/// From the service's configuration, which only the installer writes.
+fn service_tool(tools: &Value, name: &str, found: Option<&Path>) -> Option<ServiceTool> {
+    let tool = tools.get(name).filter(|t| t.is_object())?;
+    let source = tool.get("source").or_else(|| tool.get("path")).and_then(Value::as_str).map(Path::new);
+    let installed = found.and_then(|p| fs::canonicalize(p).ok());
+    Some(ServiceTool {
+        copy: tool.get("libs").is_some_and(Value::is_string),
+        version: tool.get("version").and_then(Value::as_str).map(Into::into),
+        current: installed.is_some() && installed.as_deref() == source,
+    })
 }
 
 const BIN_DIRS: [&str; 6] =
@@ -34,6 +63,9 @@ const CHARON: [&str; 5] = [
 pub fn tools(settings: &Settings) -> Vec<Tool> {
     let command = |name: &str| BIN_DIRS.iter().map(|d| PathBuf::from(d).join(name)).find(|p| p.is_file());
     let charon = CHARON.iter().map(PathBuf::from).find(|p| p.is_file());
+    let service: Value =
+        fs::read(SERVICE_CONFIG).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let service = service.get("tools").cloned().unwrap_or(Value::Null);
     [
         ("op", None, onepassword::locate(settings)),
         ("openvpn", Some(Stack::OpenVpn), command("openvpn")),
@@ -42,7 +74,13 @@ pub fn tools(settings: &Settings) -> Vec<Tool> {
         ("openconnect", Some(Stack::Cisco), command("openconnect")),
     ]
     .into_iter()
-    .map(|(name, stack, path)| Tool { name, stack, version: path.as_ref().and_then(version), path })
+    .map(|(name, stack, path)| Tool {
+        name,
+        stack,
+        version: path.as_ref().and_then(version),
+        service: service_tool(&service, name, path.as_deref()),
+        path,
+    })
     .collect()
 }
 
@@ -57,6 +95,24 @@ fn version(path: &PathBuf) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_what_the_service_runs() {
+        let tools = serde_json::json!({
+            "openvpn": {"path": "/x/tools/openvpn/openvpn", "version": "2.7.10", "files": {},
+                        "libs": "/x/tools/openvpn", "source": "/bin/ls"},
+            "charon": {"path": "/nonexistent/charon", "version": "6.0.7", "files": {}},
+        });
+        let copy = service_tool(&tools, "openvpn", Some(Path::new("/bin/ls"))).unwrap();
+        assert_eq!(copy, ServiceTool { copy: true, version: Some("2.7.10".into()), current: true });
+        // Homebrew has another one now
+        assert!(!service_tool(&tools, "openvpn", Some(Path::new("/bin/cat"))).unwrap().current);
+        assert!(!service_tool(&tools, "openvpn", None).unwrap().current);
+        let in_place = service_tool(&tools, "charon", Some(Path::new("/bin/ls"))).unwrap();
+        assert!(!in_place.copy && !in_place.current);
+        assert_eq!(service_tool(&tools, "openconnect", Some(Path::new("/bin/ls"))), None);
+        assert_eq!(service_tool(&Value::Null, "openvpn", None), None);
+    }
 
     #[test]
     fn lists_every_tool_even_when_missing() {

@@ -107,9 +107,13 @@ impl Launcher {
                 None => Err(format!(
                     "{name} was not found when the service was installed: install it, then click Update… in TunnelDeck"
                 )),
-                Some(tool) => tool
-                    .verify()
-                    .map_err(|e| format!("{e}; if you updated it, click Update… in TunnelDeck to trust it again")),
+                Some(tool) => tool.verify().map_err(|e| {
+                    if tool.libs.is_some() {
+                        format!("{e}; click Install Again… in TunnelDeck's diagnostics to copy it again")
+                    } else {
+                        format!("{e}; if you updated it, click Update… in TunnelDeck to trust it again")
+                    }
+                }),
             },
         }
     }
@@ -351,6 +355,15 @@ fn command(tool: &Tool, dir: &Path) -> tokio::process::Command {
         // its own group: the tunnel outlives a restart of the service
         .process_group(0)
         .kill_on_drop(false);
+    // a copy's libraries, from beside it (see tools.rs)
+    if let Some(libs) = &tool.libs {
+        cmd.env("DYLD_LIBRARY_PATH", libs);
+    }
+    // Homebrew's OpenSSL and GnuTLS read their configuration from its etc
+    // folder, which the user can write: OpenSSL's can load any library
+    // (a provider, an engine) into the program. None, then: the defaults.
+    #[cfg(target_os = "macos")]
+    cmd.env("OPENSSL_CONF", "/dev/null").env("GNUTLS_SYSTEM_PRIORITY_FILE", "/dev/null");
     cmd
 }
 

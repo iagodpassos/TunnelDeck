@@ -34,8 +34,10 @@ Usage: tunneldeckd            run as the installed service (needs root)
                               directory hash on macOS, path elsewhere);
                               connections are simulated
        tunneldeckd --describe-tools
-                              print what the installer records of the
-                              programs the service runs
+                              print what the service would run, as found
+       tunneldeckd --install-tools
+                              copy those programs where only root writes
+                              (macOS) and print what the installer records
        tunneldeckd --stop-all ends every tunnel and undoes its changes, with
                               the service stopped (for uninstalling)
        tunneldeckd vpnc-hook NONCE
@@ -48,6 +50,7 @@ enum Mode {
     Service,
     Dev { socket: PathBuf, clients: Vec<String> },
     DescribeTools,
+    InstallTools,
     StopAll,
     Version,
     Hook { nonce: String },
@@ -72,6 +75,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Mode> {
             "--client" => clients.push(args.next().context("--client needs a value")?),
             "--version" => return Ok(Mode::Version),
             "--describe-tools" => return Ok(Mode::DescribeTools),
+            "--install-tools" => return Ok(Mode::InstallTools),
             "--stop-all" => return Ok(Mode::StopAll),
             other => bail!("unknown argument {other:?}\n{USAGE}"),
         }
@@ -117,6 +121,16 @@ fn run() -> anyhow::Result<()> {
         }
         Mode::DescribeTools => {
             println!("{}", serde_json::to_string(&tools::describe_installed())?);
+            return Ok(());
+        }
+        Mode::InstallTools if euid != 0 => bail!("--install-tools needs root"),
+        Mode::InstallTools => {
+            // on Linux the distribution's packages already belong to root
+            #[cfg(target_os = "macos")]
+            let found = tools::install(tools::COPIES.as_ref())?;
+            #[cfg(not(target_os = "macos"))]
+            let found = tools::describe_installed();
+            println!("{}", serde_json::to_string(&found)?);
             return Ok(());
         }
         Mode::StopAll if euid != 0 => bail!("--stop-all needs root"),
@@ -172,6 +186,7 @@ mod tests {
         assert_eq!(parse(&["--version"]).unwrap(), Mode::Version);
         assert_eq!(parse(&["--stop-all"]).unwrap(), Mode::StopAll);
         assert_eq!(parse(&["--describe-tools"]).unwrap(), Mode::DescribeTools);
+        assert_eq!(parse(&["--install-tools"]).unwrap(), Mode::InstallTools);
         assert_eq!(
             parse(&["--client", "a", "--dev", "--socket", "/x", "--client", "b"]).unwrap(),
             Mode::Dev { socket: "/x".into(), clients: vec!["a".into(), "b".into()] }

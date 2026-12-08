@@ -3,13 +3,23 @@
 //!
 //! Homebrew's files belong to the user, so any program of the user could
 //! replace openvpn, or a library it loads, and have the service run it as
-//! root. The installer records the SHA-256 of the program and of every
-//! library it loads from outside the system (`--describe-tools`), and the
-//! service checks them before each start. Between that check and the start
-//! a file could still be swapped; copies only root can write are planned.
+//! root. The installer copies each program, and every library it loads from
+//! outside the system, into a folder only root can write (`--install-tools`),
+//! and the service runs the copies: dyld takes their libraries from that
+//! folder first (`DYLD_LIBRARY_PATH`, by file name), charon's plugins too,
+//! which it opens by their path in Homebrew. The SHA-256 of each file is
+//! recorded, and checked before each start.
+//!
+//! A program signed with the hardened runtime would ignore that variable:
+//! such a one is not copied, and runs where it is, checked by its hashes
+//! as before. Updating a tool with Homebrew changes nothing for the service
+//! until it is installed again.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::ffi::OsString;
 use std::fs;
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +28,11 @@ use sha2::{Digest, Sha256};
 use crate::macho;
 
 const MAX_FILES: usize = 64;
+
+/// Where the copies go: beside the service's configuration, in folders
+/// only root can write.
+#[cfg(target_os = "macos")]
+pub const COPIES: &str = "/Library/Application Support/TunnelDeck/tools";
 
 #[cfg(target_os = "macos")]
 const OPENVPN: [&str; 2] = ["/opt/homebrew/sbin/openvpn", "/usr/local/sbin/openvpn"];
@@ -60,11 +75,32 @@ pub struct Tool {
     /// Every file run with it, as it is loaded (a library through the link
     /// its name points to), and its SHA-256.
     pub files: BTreeMap<PathBuf, String>,
+    /// A copy's folder, where dyld looks for its libraries first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub libs: Option<PathBuf>,
+    /// What a copy was made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<PathBuf>,
 }
 
 pub fn sha256(path: &Path) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
+    Ok(digest(&bytes))
+}
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A file that was not there, readable and runnable by all, writable by its
+/// owner alone (root, when installing).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file =
+        fs::OpenOptions::new().write(true).create_new(true).mode(0o755).custom_flags(libc::O_NOFOLLOW).open(path)?;
+    file.set_permissions(fs::Permissions::from_mode(0o755))?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// Libraries of the system come from its sealed volume: not the user's.
@@ -121,7 +157,49 @@ impl Tool {
             files.insert(file, Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect());
         }
         let version = version(&path, &fs::read(&path).unwrap_or_default());
-        Ok(Tool { path, version, files })
+        Ok(Tool { path, version, files, libs: None, source: None })
+    }
+
+    /// Copies the program and its libraries into `staging`, side by side,
+    /// as `dest` (where `staging` will be moved) will have them. Each file
+    /// must still be the one described.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn copy(&self, staging: &Path, dest: &Path) -> Result<Tool, String> {
+        let image = macho::parse(&fs::read(&self.path).map_err(|e| format!("{}: {e}", self.path.display()))?)
+            .map_err(|e| format!("{}: {e}", self.path.display()))?;
+        if image.restricted {
+            return Err(format!(
+                "{} is signed with the hardened runtime, which ignores DYLD_LIBRARY_PATH: it is checked where it is",
+                self.path.display()
+            ));
+        }
+        let leaf = |p: &Path| p.file_name().map(OsString::from).ok_or_else(|| format!("{}: no file name", p.display()));
+        fs::DirBuilder::new().mode(0o755).create(staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+        let mut copied: BTreeMap<OsString, &String> = BTreeMap::new();
+        let mut files = BTreeMap::new();
+        for (file, want) in &self.files {
+            let name = leaf(file)?;
+            // dyld goes by the file name alone: two of the same name cannot be
+            if let Some(other) = copied.insert(name.clone(), want) {
+                if other != want {
+                    return Err(format!("two libraries are named {}", name.to_string_lossy()));
+                }
+                continue;
+            }
+            let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            if &digest(&bytes) != want {
+                return Err(format!("{} changed while it was copied", file.display()));
+            }
+            write_new(&staging.join(&name), &bytes).map_err(|e| format!("{}: {e}", staging.join(&name).display()))?;
+            files.insert(dest.join(&name), want.clone());
+        }
+        Ok(Tool {
+            path: dest.join(leaf(&self.path)?),
+            version: self.version.clone(),
+            files,
+            libs: Some(dest.to_owned()),
+            source: Some(self.path.clone()),
+        })
     }
 
     /// Whether every file is still the one trusted.
@@ -183,6 +261,51 @@ pub fn describe_installed() -> Tools {
     }
 }
 
+/// Copies every tool found into `dest`, a folder only root can write, and
+/// describes the copies; a tool that cannot be copied stays where it is.
+/// The copies are made beside it and take its place in one step: a tunnel
+/// running from the old ones keeps them until it ends.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn install(dest: &Path) -> io::Result<Tools> {
+    let found = describe_installed();
+    let parent = dest.parent().ok_or_else(|| io::Error::other("no parent folder"))?;
+    let name = dest.file_name().ok_or_else(|| io::Error::other("no folder name"))?.to_string_lossy().into_owned();
+    let staging = parent.join(format!("{name}.new"));
+    let old = parent.join(format!("{name}.old"));
+    for leftover in [&staging, &old] {
+        let _ = fs::remove_dir_all(leftover);
+    }
+    fs::DirBuilder::new().mode(0o755).create(&staging)?;
+    fs::set_permissions(&staging, fs::Permissions::from_mode(0o755))?;
+
+    let copy = |tool: Option<Tool>, program: &str| {
+        let tool = tool?;
+        match tool.copy(&staging.join(program), &dest.join(program)) {
+            Ok(copy) => Some(copy),
+            Err(e) => {
+                eprintln!("{program}: not copied: {e}");
+                Some(tool)
+            }
+        }
+    };
+    let tools = Tools {
+        openvpn: copy(found.openvpn, "openvpn"),
+        openfortivpn: copy(found.openfortivpn, "openfortivpn"),
+        charon: copy(found.charon, "charon"),
+        openconnect: copy(found.openconnect, "openconnect"),
+    };
+
+    match fs::symlink_metadata(dest) {
+        Ok(m) if m.is_dir() => fs::rename(dest, &old)?,
+        Ok(_) => fs::remove_file(dest)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    fs::rename(&staging, dest)?;
+    let _ = fs::remove_dir_all(&old);
+    Ok(tools)
+}
+
 /// charon opens its plugins from `lib/ipsec/plugins` beside it: only those
 /// the service's configuration names, each of which must be there.
 fn describe_charon(program: &Path) -> Result<Tool, String> {
@@ -230,13 +353,73 @@ mod tests {
         tool.verify().unwrap();
     }
 
+    fn scratch(what: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("td-tools-{what}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn copies_beside_its_libraries() {
+        let dir = scratch("copy");
+        let tool = Tool::describe(Path::new("/bin/ls")).unwrap();
+        let copy = tool.copy(&dir.join("staging"), &dir.join("final")).unwrap();
+        assert_eq!(copy.path, dir.join("final/ls"));
+        assert_eq!(copy.libs.as_deref(), Some(dir.join("final").as_path()));
+        assert_eq!(copy.source.as_deref(), Some(Path::new("/bin/ls")));
+        assert_eq!(copy.files.values().collect::<Vec<_>>(), tool.files.values().collect::<Vec<_>>());
+        // checked where it will be, once moved there
+        assert!(copy.verify().is_err());
+        fs::rename(dir.join("staging"), dir.join("final")).unwrap();
+        copy.verify().unwrap();
+        assert_eq!(fs::metadata(&copy.path).unwrap().permissions().mode() & 0o777, 0o755);
+        // a file that changed since it was described is not copied
+        let mut stale = tool.clone();
+        stale.files.insert("/bin/ls".into(), "0".repeat(64));
+        assert!(stale.copy(&dir.join("again"), &dir.join("again")).unwrap_err().contains("changed"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_copy_runs_with_its_own_libraries() {
+        // only where openvpn is installed
+        let Some(program) = OPENVPN.iter().map(Path::new).find(|p| p.exists()) else { return };
+        let dir = scratch("run");
+        let tool = Tool::describe(program).unwrap();
+        let copy = tool.copy(&dir.join("openvpn"), &dir.join("openvpn")).unwrap();
+        let out = std::process::Command::new(&copy.path)
+            .arg("--version")
+            .env_clear()
+            .env("DYLD_LIBRARY_PATH", copy.libs.as_ref().unwrap())
+            .env("DYLD_PRINT_LIBRARIES", "1")
+            .output()
+            .unwrap();
+        let printed = String::from_utf8_lossy(&out.stderr);
+        // "dyld[pid]: <uuid> path", or without the uuid
+        let loaded: Vec<&str> = printed
+            .lines()
+            .filter_map(|l| l.split_once("]: ").map(|(_, p)| p.split_once("> ").map_or(p, |(_, p)| p)))
+            .collect();
+        // every library from outside the system came from the copy's folder
+        let outside: Vec<_> = loaded.iter().filter(|p| !is_system(p)).collect();
+        assert_eq!(outside.len(), copy.files.len(), "{printed}");
+        // dyld prints the real path: /private/var for /var
+        let real = fs::canonicalize(&dir).unwrap();
+        assert!(outside.iter().all(|p| Path::new(p).starts_with(&real)), "{printed}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("OpenVPN"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn versions() {
         let p = Path::new("/opt/homebrew/Cellar/openvpn/2.7.9/sbin/openvpn");
         assert_eq!(version(p, b""), Some("2.7.9".into()));
         assert_eq!(version(Path::new("/usr/sbin/openvpn"), b"..OpenVPN 2.6.14 x86_64.."), Some("2.6.14".into()));
         assert_eq!(version(Path::new("/usr/sbin/openvpn"), b"nothing"), None);
-        let tool = |v: &str| Tool { path: p.into(), version: Some(v.into()), files: BTreeMap::new() };
+        let tool = |v: &str| Tool { path: p.into(), version: Some(v.into()), files: BTreeMap::new(), libs: None, source: None };
         assert!(tool("2.7.9").at_least(2, 7));
         assert!(!tool("2.6.14").at_least(2, 7));
         assert!(tool("3.0").at_least(2, 7));

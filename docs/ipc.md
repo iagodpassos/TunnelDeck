@@ -151,6 +151,10 @@ a complete example: it is checked by the tests of both sides, and
   configuration with a password, the user's). `td_clean()` looks again and
   removes them, and answers `{"ok": true, "removed": [...], "failed": [...]}`,
   written for people.
+- `tools` (from `td_tools_json()`): each program the connections run, where
+  Homebrew or the system has it and its version, and `service`: what the
+  installed service runs in its place (`copy`, its `version`, and `current`,
+  false when Homebrew has another one now).
 - `problems`: what could not be read. The rest is valid, but a list that is
   empty may only be so because of them.
 

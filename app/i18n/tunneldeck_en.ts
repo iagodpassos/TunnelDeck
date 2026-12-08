@@ -653,7 +653,7 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>The service only runs the versions it was installed with. After updating openvpn, openfortivpn, strongSwan or openconnect, use Install Again above.</source>
+            <source>The service runs copies of its own of these programs, made when it was installed, which only root can change: updating them with Homebrew changes nothing for it until you use Install Again above.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -788,6 +788,22 @@
         </message>
         <message>
             <source>Not found; no connection needs it.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The service runs a copy of its own.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The service runs a copy of its own, version %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The service runs this file, checked against changes.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Homebrew has another one now: Install Again above to use it.</source>
             <translation type="unfinished" />
         </message>
     </context>
@@ -2099,6 +2115,22 @@
         </message>
         <message>
             <source>DNS entry %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 changed since it was trusted</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1; if you updated it, click Update… in TunnelDeck to trust it again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1; click Install Again… in TunnelDeck's diagnostics to copy it again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 was not found when the service was installed: install it, then click Update… in TunnelDeck</source>
             <translation type="unfinished" />
         </message>
         <message>

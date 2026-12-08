@@ -65,11 +65,32 @@ Homebrew's files belong to the user. A program of that user could replace
 When the service is installed, it records the SHA-256 of `openvpn` and of
 every library it loads from outside the system (read from its load commands,
 following `@rpath` and `@loader_path`), and before each start it checks them
-all again and refuses to run anything that changed (openfortivpn and charon alike). Updating openvpn through
-Homebrew therefore needs the service reinstalled ("Update…" in the app),
-with an administrator's password. Between checking a file and running it
-there is still a window; root-owned copies, *planned* for some of the
-clients, close it.
+all again and refuses to run anything that changed (openfortivpn and charon alike).
+
+The installer then copies each program, with every one of those libraries
+(charon's plugins included), into a folder of its own under
+`/Library/Application Support/TunnelDeck/tools`, which only root can write,
+and the service runs the copy with `DYLD_LIBRARY_PATH` pointing at that
+folder: dyld looks there first, by the library's file name, also when a
+program opens a library by its full path, as charon does with its plugins
+(it still checks that the plugin exists in the Homebrew prefix first, but
+loads the copy). The hashes are checked on the copies too. So nothing the
+user can write is between checking and running any more, and updating them
+through Homebrew changes nothing until the service is installed again
+("Install Again…" in the diagnostics, with an administrator's password).
+The diagnostics show which version the service runs and when Homebrew has
+another one. A program the system protects (signed with the hardened
+runtime, or marked restricted) ignores `DYLD_` variables: it is not copied,
+and runs from where it is, checked as before. The programs these start
+(`/bin/sh` for openconnect's hook, `/usr/sbin/pppd` for openfortivpn) are
+the system's, which drops the `DYLD_` variables too.
+
+Homebrew's OpenSSL reads its configuration from `etc/openssl@3` in the
+prefix, which the user can write, and that configuration can load any
+library (a provider, an engine) into the program reading it: openvpn,
+openfortivpn and charon do. The service runs them with `OPENSSL_CONF` and
+`GNUTLS_SYSTEM_PRIORITY_FILE` set to `/dev/null`, so that they use the
+built-in defaults. On Linux both files belong to root.
 
 What the service runs openvpn with is not left to the client either:
 
@@ -171,11 +192,10 @@ alongside one the service did not start (a script's):
   nonce stays with root.
 - It is stopped with SIGTERM, which makes it log out first: the gateway
   counts open sessions.
-- Homebrew's GnuTLS reads `etc/gnutls/config` in the prefix, which the user
-  can write: it only holds priority strings, and the pin is checked
-  whatever they say. `libp11-kit` is loaded but not used: nothing names a
-  PKCS#11 token and no trust store is read, so its module list (also in the
-  prefix) is not either.
+- Homebrew's GnuTLS would read `etc/gnutls/config` in the prefix, which the
+  user can write; it is pointed at `/dev/null` (above). `libp11-kit` is
+  loaded but not used: nothing names a PKCS#11 token and no trust store is
+  read, so its module list (also in the prefix) is not either.
 
 **The installation itself** runs a script from the app, which the user can
 write to, with an administrator's password. A malicious program could change

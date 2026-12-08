@@ -158,8 +158,9 @@ HealthPage::HealthPage(QWidget *parent)
     m_tools->setContentsMargins(0, 0, 0, 0);
     m_tools->setSpacing(8);
     m_tools->addWidget(new Ui::Text(tr("Looking…"), 1.0, QFont::Normal, Ui::Text::Ink::Faint));
-    auto *toolsNote = new Ui::Text(tr("The service only runs the versions it was installed with. After updating "
-                                      "openvpn, openfortivpn, strongSwan or openconnect, use Install Again above."),
+    auto *toolsNote = new Ui::Text(tr("The service runs copies of its own of these programs, made when it was "
+                                      "installed, which only root can change: updating them with Homebrew changes "
+                                      "nothing for it until you use Install Again above."),
                                    0.9, QFont::Normal, Ui::Text::Ink::Faint);
     toolsNote->setWordWrap(true);
 
@@ -423,6 +424,23 @@ void HealthPage::setTools(const QJsonObject &result, const QJsonArray &profiles)
                 ver->setWordWrap(true);
                 words->addWidget(ver);
             }
+        }
+        // what the service runs in its place
+        const QJsonObject service = v[u"service"_s].toObject();
+        if (!service.isEmpty()) {
+            const QString runs = service[u"version"_s].toString();
+            const bool copy = service[u"copy"_s].toBool();
+            QString said = copy ? (runs.isEmpty() ? tr("The service runs a copy of its own.")
+                                                  : tr("The service runs a copy of its own, version %1.").arg(runs))
+                                : tr("The service runs this file, checked against changes.");
+            const bool behind = !missing && !service[u"current"_s].toBool();
+            if (behind)
+                said += u' ' + tr("Homebrew has another one now: Install Again above to use it.");
+            auto *runsWords = new Ui::Text(said, 0.88, QFont::Normal, Ui::Text::Ink::Secondary);
+            runsWords->setWordWrap(true);
+            if (behind)
+                runsWords->setTone(Tone::Warning);
+            words->addWidget(runsWords);
         }
         auto *row = new QHBoxLayout(card);
         row->setContentsMargins(14, 11, 14, 11);

@@ -20,6 +20,9 @@ rm -rf /var/run/tunneldeck/state
 rm -f "/Library/LaunchDaemons/$LABEL.plist"
 rm -f "/Library/PrivilegedHelperTools/$LABEL"
 rm -f "/Library/Application Support/TunnelDeck/service.json"
+# the service's copies of openvpn and the others
+rm -rf "/Library/Application Support/TunnelDeck/tools" "/Library/Application Support/TunnelDeck/tools.new" \
+  "/Library/Application Support/TunnelDeck/tools.old"
 rm -f /Library/Logs/TunnelDeck/*.log /Library/Logs/TunnelDeck/*.log.1
 rm -f /var/run/tunneldeck/tunneldeckd.sock
 # only if nothing else is in them

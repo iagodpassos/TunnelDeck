@@ -59,10 +59,11 @@ install -d -o root -g wheel -m 755 "$CONFIG_DIR" "$LOG_DIR"
 
 place "$CONTENTS/MacOS/tunneldeckd" "$HELPER" 755
 
-# The programs the service will run, and the hash of each file they load,
-# as they are now: the service refuses them once changed (see
-# docs/security.md). Run from the copy only root can write.
-tools="$("$HELPER" --describe-tools)" || fail "could not describe the tools"
+# The programs the service will run, copied with every library they load
+# into a folder only root can write, and the hash of each file: what
+# Homebrew changes later stays out until the next installation (see
+# docs/security.md). Run from the service's copy only root can write.
+tools="$("$HELPER" --install-tools)" || fail "could not copy the tools"
 
 config="$(mktemp /var/root/tunneldeck.XXXXXX)"
 trap 'rm -f "$config"' EXIT
