@@ -36,7 +36,7 @@ QString stageOf(const ConnectionRow &row)
 
 } // namespace
 
-Notices::Changes Notices::update(const AppState &state)
+Notices::Changes Notices::update(const AppState &state, qint64 now)
 {
     Changes out;
     QHash<QString, QString> stages;
@@ -46,6 +46,9 @@ Notices::Changes Notices::update(const AppState &state)
         const QString stage = stageOf(row);
         stages.insert(row.id, stage);
         const QString before = m_stages.value(row.id, u"idle"_s);
+        const bool wasUp = m_up.contains(row.id);
+        if (stage == u"connected" && !wasUp)
+            m_up.insert(row.id, row.since > 0 ? qMin(row.since, now) : now);
         if (!m_started || stage == before)
             continue;
 
@@ -71,14 +74,16 @@ Notices::Changes Notices::update(const AppState &state)
             post(u"signin"_s, tr("The sign-in to %1 needs you").arg(name), tr("Click to show its window."),
                  Notice::Action::SignIn, Notice::Kind::Input);
         } else if (stage == u"failed") {
-            const bool wasUp = before == u"connected" || before == u"reconnecting";
-            post(u"state"_s, wasUp ? tr("%1 went down").arg(name) : tr("%1 could not connect").arg(name), row.detail,
-                 Notice::Action::Open, Notice::Kind::Trouble);
+            const bool wentDown = before == u"connected" || before == u"reconnecting";
+            post(u"state"_s, wentDown ? tr("%1 went down").arg(name) : tr("%1 could not connect").arg(name),
+                 row.detail, Notice::Action::Open, Notice::Kind::Trouble);
             m_down.remove(row.id);
+            m_up.remove(row.id);
         } else if (stage == u"expired") {
             post(u"state"_s, tr("The session of %1 expired").arg(name), row.detail, Notice::Action::Open,
                  Notice::Kind::Trouble);
             m_down.insert(row.id);
+            m_up.remove(row.id);
         } else if (stage == u"retrying") {
             // only as it drops: the attempts after are not news
             if (before == u"connected" || before == u"reconnecting") {
@@ -86,6 +91,7 @@ Notices::Changes Notices::update(const AppState &state)
                      Notice::Kind::Trouble);
                 m_down.insert(row.id);
             }
+            m_up.remove(row.id);
         } else if (stage == u"gaveup") {
             const KeepUpInfo &k = row.keepUp;
             post(u"state"_s, tr("%1 stays disconnected").arg(name),
@@ -93,6 +99,7 @@ Notices::Changes Notices::update(const AppState &state)
                            : tr("%n attempt(s) to connect it again failed: %1", nullptr, k.attempt).arg(k.why),
                  Notice::Action::Open, Notice::Kind::Trouble);
             m_down.remove(row.id);
+            m_up.remove(row.id);
         } else if (stage == u"reconnecting" && before == u"connected") {
             post(u"state"_s, tr("%1 lost its connection").arg(name), tr("Reconnecting…"), Notice::Action::Open,
                  Notice::Kind::Trouble);
@@ -102,10 +109,23 @@ Notices::Changes Notices::update(const AppState &state)
                  row.iface.isEmpty() ? QString() : tr("Back on %1.").arg(row.iface), Notice::Action::Open,
                  Notice::Kind::Back);
             m_down.remove(row.id);
+        } else if (stage == u"connected" && !wasUp) {
+            post(u"state"_s, tr("%1 is connected").arg(name),
+                 row.iface.isEmpty() ? QString()
+                                     : tr("On %1, with %n route(s).", nullptr, int(row.routes.size())).arg(row.iface),
+                 Notice::Action::Open, Notice::Kind::Activity);
         } else if (stage == u"idle") {
-            // let go by the user: nothing more to say about it
             m_down.remove(row.id);
-            out.withdrawn.append(u"state-"_s + row.id);
+            if (wasUp) {
+                // in place of what it said while up
+                post(u"state"_s, tr("%1 is disconnected").arg(name),
+                     tr("It was up for %1.").arg(Describe::duration(now - m_up.value(row.id))), Notice::Action::Open,
+                     Notice::Kind::Activity);
+                m_up.remove(row.id);
+            } else {
+                // let go by the user after a failure: nothing more to say about it
+                out.withdrawn.append(u"state-"_s + row.id);
+            }
         }
     }
     m_stages = stages;

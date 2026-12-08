@@ -653,6 +653,10 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>The service only runs the versions it was installed with. After updating openvpn, openfortivpn, strongSwan or openconnect, use Install Again above.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>%1: %2</source>
             <comment>connection: warning</comment>
             <translation type="unfinished" />
@@ -695,10 +699,6 @@
         </message>
         <message>
             <source>Looking…</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>The service only runs the versions it was installed with. After updating openvpn, openfortivpn, strongSwan or openconnect, use Install Again above.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -1156,6 +1156,25 @@
         </message>
         <message>
             <source>Back on %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 is connected</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>On %1, with %n route(s).</source>
+            <translation>
+                <numerusform>On %1, with %n route.</numerusform>
+                <numerusform>On %1, with %n routes.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>%1 is disconnected</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>It was up for %1.</source>
             <translation type="unfinished" />
         </message>
     </context>
@@ -2145,6 +2164,14 @@
         </message>
         <message>
             <source>After it dropped.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>When a connection connects or disconnects</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Without a sound.</source>
             <translation type="unfinished" />
         </message>
         <message>

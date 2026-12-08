@@ -3,6 +3,7 @@
 #include "AppState.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QHash>
 #include <QSet>
 
@@ -15,6 +16,7 @@ struct Notice
         Input,   // a code, an approval, a sign-in asks for the user
         Trouble, // failed, went down, expired
         Back,    // up again
+        Activity, // connected or disconnected as asked
     };
 
     // a newer one with the same id takes its place
@@ -43,11 +45,14 @@ public:
         QStringList withdrawn;
     };
 
-    Changes update(const AppState &state);
+    // now: seconds since the epoch, for how long a connection was up
+    Changes update(const AppState &state, qint64 now = QDateTime::currentSecsSinceEpoch());
 
 private:
     bool m_started = false;
     QHash<QString, QString> m_stages;
     // went down or expired, and not back yet
     QSet<QString> m_down;
+    // up, and since when: what a disconnection says
+    QHash<QString, qint64> m_up;
 };

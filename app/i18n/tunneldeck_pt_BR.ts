@@ -653,6 +653,10 @@
             <translation>Tudo certo: nenhuma sobra de túneis antigos, e tudo pôde ser lido.</translation>
         </message>
         <message>
+            <source>The service only runs the versions it was installed with. After updating openvpn, openfortivpn, strongSwan or openconnect, use Install Again above.</source>
+            <translation>O serviço só executa as versões que existiam quando ele foi instalado. Depois de atualizar o openvpn, o openfortivpn, o strongSwan ou o openconnect, use Reinstalar, acima.</translation>
+        </message>
+        <message>
             <source>%1: %2</source>
             <comment>connection: warning</comment>
             <translation>%1: %2</translation>
@@ -696,10 +700,6 @@
         <message>
             <source>Looking…</source>
             <translation>Procurando…</translation>
-        </message>
-        <message>
-            <source>The service only runs the versions it was installed with. After updating openvpn, openfortivpn, strongSwan or openconnect, use Install Again above.</source>
-            <translation>O serviço só executa as versões que existiam quando ele foi instalado. Depois de atualizar o openvpn, o openfortivpn, o strongSwan ou o openconnect, use Reinstalar, acima.</translation>
         </message>
         <message>
             <source>Install Again…</source>
@@ -1157,6 +1157,25 @@
         <message>
             <source>Back on %1.</source>
             <translation>De volta em %1.</translation>
+        </message>
+        <message>
+            <source>%1 is connected</source>
+            <translation>%1 está conectada</translation>
+        </message>
+        <message numerus="yes">
+            <source>On %1, with %n route(s).</source>
+            <translation>
+                <numerusform>No %1, com %n rota.</numerusform>
+                <numerusform>No %1, com %n rotas.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>%1 is disconnected</source>
+            <translation>%1 foi desconectada</translation>
+        </message>
+        <message>
+            <source>It was up for %1.</source>
+            <translation>Ficou conectada por %1.</translation>
         </message>
     </context>
     <context>
@@ -2146,6 +2165,14 @@
         <message>
             <source>After it dropped.</source>
             <translation>Depois de ter caído.</translation>
+        </message>
+        <message>
+            <source>When a connection connects or disconnects</source>
+            <translation>Quando uma conexão conecta ou desconecta</translation>
+        </message>
+        <message>
+            <source>Without a sound.</source>
+            <translation>Sem som.</translation>
         </message>
         <message>
             <source>Menu Bar Icon</source>

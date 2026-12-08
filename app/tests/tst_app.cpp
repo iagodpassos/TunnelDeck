@@ -1092,6 +1092,71 @@ private slots:
         QCOMPARE(clicked[0][0].toString(), u"depot"_s);
     }
 
+    void noticesSayWhatWasAsked()
+    {
+        Notices notices;
+        AppState s = m_state;
+        notices.update(s, 1000);
+
+        // asked for, and up
+        s.markPending({{u"lab"_s, Pending{u"Connecting…"_s}}});
+        QVERIFY(notices.update(s, 1001).posted.isEmpty());
+        s.markPending({});
+        s.profiles[3].managed = true;
+        s.profiles[3].session = u"connected"_s;
+        s.profiles[3].iface = u"utun12"_s;
+        s.profiles[3].routes = {u"10.9.0.0/16"_s};
+        s.profiles[3].since = 1000;
+        auto changes = notices.update(s, 1010);
+        QCOMPARE(changes.posted.size(), 1);
+        QCOMPARE(changes.posted[0].id, u"state-lab"_s);
+        QCOMPARE(changes.posted[0].title, u"Lab is connected"_s);
+        QCOMPARE(changes.posted[0].body, u"On utun12, with 1 route(s)."_s);
+        QCOMPARE(changes.posted[0].kind, Notice::Kind::Activity);
+        QVERIFY(notices.update(s, 1020).posted.isEmpty());
+
+        // let go: said in place of the other, with how long it was up
+        s.markPending({{u"lab"_s, Pending{u"Disconnecting…"_s}}});
+        QVERIFY(notices.update(s, 4000).posted.isEmpty());
+        s.markPending({});
+        s.profiles[3].managed = false;
+        s.profiles[3].session.clear();
+        s.profiles[3].iface.clear();
+        changes = notices.update(s, 4600);
+        QCOMPARE(changes.posted.size(), 1);
+        QCOMPARE(changes.posted[0].id, u"state-lab"_s);
+        QCOMPARE(changes.posted[0].title, u"Lab is disconnected"_s);
+        QCOMPARE(changes.posted[0].body, u"It was up for 1 h 0 min."_s);
+        QCOMPARE(changes.posted[0].kind, Notice::Kind::Activity);
+        QVERIFY(changes.withdrawn.isEmpty());
+
+        // up before the app was: its end is news too
+        s.profiles[2].managed = false;
+        s.profiles[2].session.clear();
+        changes = notices.update(s, 4700);
+        QCOMPARE(changes.posted.size(), 1);
+        QCOMPARE(changes.posted[0].title, u"Depot is disconnected"_s);
+
+        // one that dropped and came back is not a new connection
+        s.profiles[3].managed = true;
+        s.profiles[3].session = u"connected"_s;
+        notices.update(s, 5000);
+        s.profiles[3].session = u"reconnecting"_s;
+        notices.update(s, 5100);
+        s.profiles[3].session = u"connected"_s;
+        changes = notices.update(s, 5200);
+        QCOMPARE(changes.posted.size(), 1);
+        QCOMPARE(changes.posted[0].kind, Notice::Kind::Back);
+        // and one that failed says nothing more when let go
+        s.profiles[3].session = u"failed"_s;
+        notices.update(s, 5300);
+        s.profiles[3].managed = false;
+        s.profiles[3].session.clear();
+        changes = notices.update(s, 5400);
+        QVERIFY(changes.posted.isEmpty());
+        QCOMPARE(changes.withdrawn, QStringList{u"state-lab"_s});
+    }
+
     void noticesCanBeTurnedOff()
     {
         QStandardPaths::setTestModeEnabled(true);

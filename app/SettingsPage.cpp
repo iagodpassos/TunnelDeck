@@ -114,7 +114,8 @@ bool isAddress(const QString &text)
     return true;
 }
 
-const Notice::Kind Kinds[] = {Notice::Kind::Input, Notice::Kind::Trouble, Notice::Kind::Back};
+const Notice::Kind Kinds[] = {Notice::Kind::Input, Notice::Kind::Trouble, Notice::Kind::Back,
+                              Notice::Kind::Activity};
 
 } // namespace
 
@@ -159,8 +160,9 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
         {tr("When a connection needs you"), tr("A one-time code, an approval in the authenticator app, a sign-in.")},
         {tr("When a connection fails or drops"), tr("Also when a session expires.")},
         {tr("When a connection is back"), tr("After it dropped.")},
+        {tr("When a connection connects or disconnects"), tr("Without a sound.")},
     };
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         auto *on = new Ui::Switch;
         on->setAccessibleName(kinds[i].first);
         connect(on, &QAbstractButton::toggled, this, [i](bool checked) { Preferences::setNotifies(Kinds[i], checked); });

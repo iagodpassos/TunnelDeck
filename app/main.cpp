@@ -12,6 +12,7 @@
 #include "TrayController.h"
 
 #include <QApplication>
+#include <QIcon>
 #include <QDir>
 #include <QJsonArray>
 #include <QLockFile>
@@ -54,6 +55,10 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("TunnelDeck"));
     QApplication::setApplicationVersion(QStringLiteral(TUNNELDECK_VERSION));
+#ifndef Q_OS_MACOS
+    // the Mac takes the bundle's, with its own touch
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon/tunneldeck.svg")));
+#endif
     // to tell, later, that an update took this copy's place
     Reopen::remember();
     Translations::install();

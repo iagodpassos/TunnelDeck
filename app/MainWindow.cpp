@@ -25,6 +25,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QStackedWidget>
+#include <QSvgRenderer>
 #include <QVBoxLayout>
 
 using namespace std::chrono_literals;
@@ -598,10 +599,24 @@ void MainWindow::toggleConnection()
 void MainWindow::about()
 {
     const QString service = m_state ? Describe::service(m_state->service) : tr("The state could not be read");
-    QMessageBox::about(this, tr("About TunnelDeck"),
-                       tr("<h3>TunnelDeck %1</h3><p>Every client's VPN in one place, each with its own routes and "
-                          "DNS.</p><p>%2</p><p>MIT License</p>")
-                           .arg(QCoreApplication::applicationVersion(), service.toHtmlEscaped()));
+    // the app's icon, from the same drawing as the bundle's
+    const qreal ratio = devicePixelRatioF();
+    QPixmap icon(QSize(72, 72) * ratio);
+    icon.fill(Qt::transparent);
+    icon.setDevicePixelRatio(ratio);
+    {
+        QPainter painter(&icon);
+        QSvgRenderer(u":/icon/tunneldeck.svg"_s).render(&painter, QRectF(0, 0, 72, 72));
+    }
+    auto *box = new QMessageBox(this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setWindowTitle(tr("About TunnelDeck"));
+    box->setText(tr("<h3>TunnelDeck %1</h3><p>Every client's VPN in one place, each with its own routes and "
+                    "DNS.</p><p>%2</p><p>MIT License</p>")
+                     .arg(QCoreApplication::applicationVersion(), service.toHtmlEscaped()));
+    box->setIconPixmap(icon);
+    box->setStandardButtons(QMessageBox::Ok);
+    box->open();
 }
 
 // ---- what is shown

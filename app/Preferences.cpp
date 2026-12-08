@@ -23,6 +23,8 @@ QString key(Notice::Kind kind)
         return u"notify/trouble"_s;
     case Notice::Kind::Back:
         return u"notify/back"_s;
+    case Notice::Kind::Activity:
+        return u"notify/activity"_s;
     }
     return {};
 }

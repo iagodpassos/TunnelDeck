@@ -80,9 +80,31 @@ if(APPLE AND EXISTS "${qt_translations}/qtbase_pt_BR.qm")
     FILES "${qt_translations}/qtbase_pt_BR.qm")
 endif()
 
+# The icon: one SVG, drawn at the iconset's sizes and packed by iconutil
+qt_add_resources(app_core icon
+  PREFIX /icon
+  BASE ${PROJECT_SOURCE_DIR}/packaging/icon
+  FILES ${PROJECT_SOURCE_DIR}/packaging/icon/tunneldeck.svg)
+if(APPLE)
+  qt_add_executable(icon_render ${PROJECT_SOURCE_DIR}/packaging/icon/render.cpp)
+  set_target_properties(icon_render PROPERTIES MACOSX_BUNDLE FALSE)
+  target_link_libraries(icon_render PRIVATE Qt6::Svg Qt6::Gui)
+  set(iconset ${CMAKE_CURRENT_BINARY_DIR}/TunnelDeck.iconset)
+  set(icns ${CMAKE_CURRENT_BINARY_DIR}/TunnelDeck.icns)
+  add_custom_command(OUTPUT ${icns}
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${iconset}
+    COMMAND icon_render ${PROJECT_SOURCE_DIR}/packaging/icon/tunneldeck.svg ${iconset}
+    COMMAND /usr/bin/iconutil -c icns -o ${icns} ${iconset}
+    DEPENDS icon_render ${PROJECT_SOURCE_DIR}/packaging/icon/tunneldeck.svg
+    VERBATIM)
+  target_sources(TunnelDeck PRIVATE ${icns})
+  set_source_files_properties(${icns} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+endif()
+
 if(APPLE)
   set_target_properties(TunnelDeck PROPERTIES
     MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_ICON_FILE TunnelDeck
     MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in
     MACOSX_BUNDLE_BUNDLE_NAME TunnelDeck
     MACOSX_BUNDLE_GUI_IDENTIFIER io.github.iagodpassos.tunneldeck

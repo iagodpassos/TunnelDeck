@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- TunnelDeck's icon: the menu bar's shield, tunnels receding into it and a
+     light at the end. The macOS grid: an 824 rounded square in 1024. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5AA9FF"/>
+      <stop offset="0.55" stop-color="#4A6BF2"/>
+      <stop offset="1" stop-color="#3B2FC4"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="512" cy="120" r="620" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="face" x1="0" y1="250" x2="0" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E2E8FF"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="420" x2="0" y2="700" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4F7BFF"/>
+      <stop offset="1" stop-color="#3B2FC4"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="512" cy="606" r="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5BE584"/>
+      <stop offset="0.45" stop-color="#34C759"/>
+      <stop offset="1" stop-color="#34C759" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+  </defs>
+  <path d="M383.41,100.00L640.59,100.00C722.19,100.00 763.00,103.83 799.79,112.14L806.92,113.89C854.88,131.34 892.66,169.12 910.11,217.08L911.86,224.21C920.17,261.00 924.00,301.81 924.00,383.41L924.00,640.59C924.00,722.19 920.17,763.00 911.86,799.79L910.11,806.92C892.66,854.88 854.88,892.66 806.92,910.11L799.79,911.86C763.00,920.17 722.19,924.00 640.59,924.00L383.41,924.00C301.81,924.00 261.00,920.17 224.21,911.86L217.08,910.11C169.12,892.66 131.34,854.88 113.89,806.92L112.14,799.79C103.83,763.00 100.00,722.19 100.00,640.59L100.00,383.41C100.00,301.81 103.83,261.00 112.14,224.21L113.89,217.08C131.34,169.12 169.12,131.34 217.08,113.89L224.21,112.14C261.00,103.83 301.81,100.00 383.41,100.00Z" fill="url(#sky)"/>
+  <path d="M383.41,100.00L640.59,100.00C722.19,100.00 763.00,103.83 799.79,112.14L806.92,113.89C854.88,131.34 892.66,169.12 910.11,217.08L911.86,224.21C920.17,261.00 924.00,301.81 924.00,383.41L924.00,640.59C924.00,722.19 920.17,763.00 911.86,799.79L910.11,806.92C892.66,854.88 854.88,892.66 806.92,910.11L799.79,911.86C763.00,920.17 722.19,924.00 640.59,924.00L383.41,924.00C301.81,924.00 261.00,920.17 224.21,911.86L217.08,910.11C169.12,892.66 131.34,854.88 113.89,806.92L112.14,799.79C103.83,763.00 100.00,722.19 100.00,640.59L100.00,383.41C100.00,301.81 103.83,261.00 112.14,224.21L113.89,217.08C131.34,169.12 169.12,131.34 217.08,113.89L224.21,112.14C261.00,103.83 301.81,100.00 383.41,100.00Z" fill="url(#sheen)"/>
+  <path d="M512.00,287.80C579.20,341.00 652.00,363.40 722.00,366.20L722.00,511.80C722.00,632.20 640.80,721.80 512.00,772.20C383.20,721.80 302.00,632.20 302.00,511.80L302.00,366.20C372.00,363.40 444.80,341.00 512.00,287.80Z" fill="#1B1464" opacity="0.35" transform="translate(0,20)" filter="url(#soft)"/>
+  <path d="M512.00,287.80C579.20,341.00 652.00,363.40 722.00,366.20L722.00,511.80C722.00,632.20 640.80,721.80 512.00,772.20C383.20,721.80 302.00,632.20 302.00,511.80L302.00,366.20C372.00,363.40 444.80,341.00 512.00,287.80Z" fill="url(#face)"/>
+  <g fill="none" stroke="url(#ink)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M400.0,668.0L400.0,528.0A112.0,112.0 0 0 1 624.0,528.0L624.0,668.0" stroke-width="38"/>
+    <path d="M446.0,646.0L446.0,566.0A66.0,66.0 0 0 1 578.0,566.0L578.0,646.0" stroke-width="28" opacity="0.7"/>
+  </g>
+  <circle cx="512" cy="606" r="44" fill="url(#glow)"/>
+  <circle cx="512" cy="606" r="17" fill="#34C759"/>
+</svg>

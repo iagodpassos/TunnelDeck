@@ -85,7 +85,9 @@ void Notifier::post(const Notice &notice)
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
     content.title = notice.title.toNSString();
     content.body = notice.body.toNSString();
-    content.sound = UNNotificationSound.defaultSound;
+    // what was asked for is no news to hear
+    if (notice.kind != Notice::Kind::Activity)
+        content.sound = UNNotificationSound.defaultSound;
     content.threadIdentifier = notice.profileId.toNSString();
     content.userInfo = @{
         @"key" : notice.key.toNSString(),
