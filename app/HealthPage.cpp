@@ -356,7 +356,7 @@ QString HealthPage::cleanNote() const
     return m_cleanNote->isHidden() ? QString() : m_cleanNote->text();
 }
 
-void HealthPage::setTools(const QJsonObject &result, const QJsonArray &profiles)
+void HealthPage::setTools(const QJsonObject &result, const QJsonArray &profiles, bool onePassword)
 {
     m_toolsRead = true;
     m_toolsRefresh->setEnabled(true);
@@ -368,16 +368,21 @@ void HealthPage::setTools(const QJsonObject &result, const QJsonArray &profiles)
         m_tools->addWidget(words);
         return;
     }
-    // how many profiles each kind has, to tell what is missing from what is not used
+    // how many profiles each kind has, to tell what is missing from what is
+    // not used; op only for those that read a 1Password item, while it is on
     QHash<QString, int> uses;
-    for (const QJsonValue &p : profiles)
+    int items = 0;
+    for (const QJsonValue &p : profiles) {
         ++uses[p[u"stack"_s].toString()];
+        if (p[u"credential"_s][u"source"_s].toString() == u"1password")
+            ++items;
+    }
     for (const QJsonValue &v : result[u"tools"_s].toArray()) {
         const QString name = v[u"name"_s].toString();
         const QString stack = v[u"stack"_s].toString();
         const QString path = v[u"path"_s].toString();
         const QString version = v[u"version"_s].toString();
-        const int needed = stack.isEmpty() ? int(profiles.size()) : uses.value(stack);
+        const int needed = name == u"op" ? (onePassword ? items : 0) : uses.value(stack);
         QString purpose;
         if (name == u"op")
             purpose = tr("Reads the credentials from 1Password");

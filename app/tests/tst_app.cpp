@@ -1178,6 +1178,32 @@ private slots:
         QVERIFY(!page.cleanButton()->isVisibleTo(&page));
     }
 
+    void toolsCountWhoNeedsThem()
+    {
+        QVERIFY(Translations::install(QLocale(QLocale::English, QLocale::UnitedStates)));
+        const auto plain = qScopeGuard([] { Translations::uninstall(); });
+        const QJsonObject missing{{u"ok"_s, true}, {u"tools"_s, QJsonArray{QJsonObject{{u"name"_s, u"op"_s}}}}};
+        const QJsonObject item{{u"source"_s, u"1password"_s}, {u"vault"_s, u"Work"_s}, {u"item"_s, u"VPN"_s}};
+        const QJsonObject here{{u"source"_s, u"local"_s}, {u"fields"_s, QJsonObject{}}};
+        const QJsonArray profiles{QJsonObject{{u"stack"_s, u"forti"_s}, {u"credential"_s, item}},
+                                  QJsonObject{{u"stack"_s, u"openvpn"_s}, {u"credential"_s, here}}};
+        const auto said = [](const HealthPage &page, const QString &text) {
+            for (const QLabel *l : page.findChildren<QLabel *>()) {
+                if (l->text() == text)
+                    return true;
+            }
+            return false;
+        };
+        // op only for the connection that reads an item
+        auto page = std::make_unique<HealthPage>();
+        page->setTools(missing, profiles, true);
+        QVERIFY(said(*page, u"Not found, and 1 connection needs it."_s));
+        // and for none while 1Password is turned off
+        page = std::make_unique<HealthPage>();
+        page->setTools(missing, profiles, false);
+        QVERIFY(said(*page, u"Not found; no connection needs it."_s));
+    }
+
     void noticesIgnoreAServiceThatDoesNotAnswer()
     {
         Notices notices;

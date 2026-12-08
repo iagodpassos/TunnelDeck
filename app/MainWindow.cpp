@@ -359,7 +359,7 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     connect(m_health, &HealthPage::cleanRequested, m_store, &SettingsStore::clean);
     connect(m_store, &SettingsStore::cleaned, m_health, &HealthPage::setCleaned);
     connect(m_store, &SettingsStore::toolsRead, this, [this](const QJsonObject &result) {
-        m_health->setTools(result, m_data[u"profiles"_s].toArray());
+        m_health->setTools(result, m_data[u"profiles"_s].toArray(), m_data[u"onepassword_on"_s].toBool());
     });
     connect(&m_installer, &ServiceInstaller::finished, this, &MainWindow::installFinished);
 

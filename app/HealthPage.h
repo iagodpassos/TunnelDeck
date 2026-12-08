@@ -35,7 +35,8 @@ public:
     void setInstallable(bool installable, bool installing);
 
     // what `profiles` need of what SettingsStore::readTools() found
-    void setTools(const QJsonObject &result, const QJsonArray &profiles);
+    // `onePassword`: whether the integration is on
+    void setTools(const QJsonObject &result, const QJsonArray &profiles, bool onePassword = true);
     bool toolsRead() const { return m_toolsRead; }
     void readingTools();
 
