@@ -35,9 +35,10 @@ and XAuth) and Cisco Secure Access (SAML) through its service, and is used
 every day with real gateways of all four kinds. It also shows the VPNs
 started by other means.
 
-Linux comes next: the Rust code builds and is checked there, but the
-service's network side (netlink, systemd-resolved, XFRM), the packages and a
-look at the app on GNOME and Plasma are still to be done.
+On Linux the app runs on GNOME and Plasma, and the service is in place:
+routes and interfaces over netlink, split DNS through systemd-resolved,
+installed as a systemd unit. Connecting the four kinds of VPN there, and the
+packages, are still to be done.
 
 ## How it works
 
@@ -59,14 +60,16 @@ model, with what it does not protect against, is in
 [docs/security.md](docs/security.md). In short:
 
 - **Only the user it was installed for**, through the app or
-  `tunneldeckctl` (on macOS, checked by the hash of their code signature),
+  `tunneldeckctl` (on macOS, checked by the hash of their code signature; on
+  Linux, by their paths, which only root can change),
   can talk to the service, and it takes only typed requests, every field
   checked again: never configuration text, command lines or paths.
 - **The service is not a way to root.** It writes each VPN client's
   configuration itself, from an allowlist (no `up` scripts, plugins or
   files named by the client), runs root-owned copies of the clients and of
-  the libraries they load, checked against their hashes, and never runs a
-  script from the user's folders.
+  the libraries they load, checked against their hashes (on Linux, the
+  distribution's, which only root can change), and never runs a script from
+  the user's folders.
 - **Secrets stay in memory**: they go from 1Password or the keychain to the
   service over the socket, and from there to the VPN client through its
   standard input or its management socket, never a file or a command line.
@@ -98,6 +101,14 @@ self-contained, universal `dist/TunnelDeck.app` (`ARCHS=arm64` for Apple
 silicon only; Intel needs `rustup target add x86_64-apple-darwin`). The app
 offers to install the service; `Contents/Resources/uninstall-helper.sh`, run
 with `sudo`, removes it.
+
+On Linux, `sudo cmake --install build` puts the app (`tunneldeck`),
+`tunneldeckctl`, the service with its installer (in `libexec/tunneldeck`), the
+systemd unit, the desktop file and the icon in place, under `/usr/local` by
+default. The installed app offers to install the service, asking for the
+password through polkit; `libexec/tunneldeck/uninstall-service`, run with
+`sudo`, removes it. Split DNS needs systemd-resolved: without it the routes
+still go in, and the app warns that the client's names do not resolve.
 
 To work on the service without installing it, run `tunneldeckd --dev` and
 point the tools at its socket: `tunneldeckctl status --socket PATH`, or

@@ -50,8 +50,10 @@ programs:
   - A Unix socket identifies the process on the other end when asked, not the
     one that sent each message. A connection inherited by another process
     would pass for the one that opened it.
-- On Linux, it must run one of the executables installed by the package,
-  which only root can replace. Inherited connections are a problem there too.
+- On Linux, it must run one of the executables installed with it (by the
+  package, or by `cmake --install`), as `/proc/<pid>/exe` names it; the
+  installer refuses any whose path, or a folder above it, someone else than
+  root can write. Inherited connections are a problem there too.
 
 This is why the second item above matters most: the service has to be safe
 even against a client that should not have been accepted. Such a client can
@@ -84,6 +86,22 @@ runtime, or marked restricted) ignores `DYLD_` variables: it is not copied,
 and runs from where it is, checked as before. The programs these start
 (`/bin/sh` for openconnect's hook, `/usr/sbin/pppd` for openfortivpn) are
 the system's, which drops the `DYLD_` variables too.
+
+On Linux the VPN clients come from the distribution's packages, which belong
+to root and which its updates change. The installer records where each one
+is, and before each start the service checks that only root can write it, and
+every folder above it, and refuses to run it otherwise. There are no hashes:
+they would stop the service at every update of a package, until it was
+installed again, and protect against no one who could not already write
+there as root.
+
+On Linux, systemd-resolved keeps DNS settings per network link, not per entry
+as macOS does. Before it sets a tunnel's link, the service writes down in
+`/run/tunneldeck/dns` (root's, readable by all, no secret in it) which link,
+by index and name, its entry went to. It only ever puts back a link whose
+index is still the one recorded: a tunnel gone takes its settings along, and
+another program's interface that took the same name since is not touched.
+The tunnel's link never answers for every name (no default route for DNS).
 
 Homebrew's OpenSSL reads its configuration from `etc/openssl@3` in the
 prefix, which the user can write, and that configuration can load any
