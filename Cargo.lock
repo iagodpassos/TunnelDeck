@@ -1598,6 +1598,7 @@ dependencies = [
  "system-configuration",
  "thiserror",
  "tunneldeck-core",
+ "zbus",
 ]
 
 [[package]]

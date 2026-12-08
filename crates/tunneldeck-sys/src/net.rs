@@ -162,14 +162,14 @@ impl Net for FakeNet {
     }
 }
 
-/// An interface name as the kernel makes them (`utun9`, `en0`), checked
-/// before it goes on a command line.
+/// An interface name as the kernel allows them (`utun9`, `en0`, `enp0s5`,
+/// `br-1a2b`), checked before it goes to the system: at most 15 bytes of
+/// letters, digits, `_`, `.` and `-`, the first a letter or digit (never an
+/// option, never `.` or `..`).
 pub(crate) fn iface_name(name: &str) -> Result<&str> {
-    let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
-    let ok = !letters.is_empty()
-        && letters.len() < name.len()
-        && name.len() <= 15
-        && letters.bytes().all(|b| b.is_ascii_lowercase());
+    let ok = name.len() <= 15
+        && name.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
     if ok { Ok(name) } else { Err(Error::Other { what: "interface", reason: format!("{name:?}") }) }
 }
 
@@ -193,10 +193,10 @@ mod tests {
 
     #[test]
     fn interface_names() {
-        for ok in ["utun9", "en0", "ppp12", "bridge100"] {
+        for ok in ["utun9", "en0", "ppp12", "bridge100", "enp0s5", "wlp2s0", "br-1a2b3c4d5e6f", "vlan.10", "tun_x"] {
             assert!(iface_name(ok).is_ok(), "{ok}");
         }
-        for bad in ["", "utun", "9", "utun9 ", "utun9;x", "../en0", "Utun1", "abcdefghijklmn12"] {
+        for bad in ["", "utun9 ", "utun9;x", "../en0", ".", "..", "-x", "_x", "en/0", "a:1", "abcdefghijklmn12"] {
             assert!(iface_name(bad).is_err(), "{bad:?}");
         }
     }
