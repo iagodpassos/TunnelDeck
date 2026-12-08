@@ -1995,6 +1995,10 @@
     <context>
         <name>ServiceInstaller</name>
         <message>
+            <source>There is no window here to ask for an administrator's password. In a terminal, run: sudo %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>The installation failed</source>
             <translation type="unfinished" />
         </message>

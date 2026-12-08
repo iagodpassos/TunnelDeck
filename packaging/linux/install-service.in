@@ -1,0 +1,66 @@
+#!/bin/bash
+# Installs or updates the TunnelDeck service, for the user who asks. Run as
+# root by the app (through pkexec), or by hand:
+#   sudo @LIBEXEC@/install-service
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+umask 022
+
+SERVICE="@LIBEXEC@/tunneldeckd"
+CLIENTS=("@BINDIR@/tunneldeck" "@BINDIR@/tunneldeckctl")
+UNIT=tunneldeckd.service
+CONFIG_DIR=/etc/tunneldeck
+LOG_DIR=/var/log/tunneldeck
+
+fail() {
+  echo "install-service: $*" >&2
+  exit 1
+}
+
+[ "$(id -u)" -eq 0 ] || fail "must run as root"
+
+# whoever asked, as pkexec or sudo tell
+USER_ID="${PKEXEC_UID:-${SUDO_UID:-}}"
+[[ "$USER_ID" =~ ^[0-9]+$ ]] || fail "run it through pkexec or sudo, as the user it is for"
+UID_MIN="$(awk '$1 == "UID_MIN" { print $2 }' /etc/login.defs 2> /dev/null || true)"
+[ "$USER_ID" -ge "${UID_MIN:-1000}" ] || fail "user $USER_ID is not a person's account"
+
+# The service answers these programs alone, by their paths: only root may
+# be able to change them, or any folder above them.
+root_alone() {
+  local p="$1" owner mode
+  while :; do
+    [ ! -L "$p" ] || fail "$p is a symbolic link"
+    read -r owner mode < <(stat -c '%u %a' "$p" 2> /dev/null) || fail "$p is missing"
+    [ "$owner" -eq 0 ] || fail "$p does not belong to root"
+    (((8#$mode & 8#022) == 0)) || fail "$p can be written by others than root"
+    [ "$p" != / ] || break
+    p="$(dirname "$p")"
+  done
+}
+
+clients=""
+for program in "${CLIENTS[@]}"; do
+  [ -x "$program" ] || fail "$program is missing"
+  root_alone "$program"
+  case "$program" in *[\"\\]*) fail "$program cannot go in the configuration" ;; esac
+  clients="${clients:+$clients, }\"$program\""
+done
+root_alone "$SERVICE"
+
+install -d -o root -g root -m 755 "$CONFIG_DIR" "$LOG_DIR"
+
+# The programs it may run: the distribution's, which only root can change
+tools="$("$SERVICE" --install-tools)" || fail "could not find the tools"
+
+config="$(mktemp "$CONFIG_DIR/service.json.XXXXXX")"
+trap 'rm -f "$config"' EXIT
+printf '{"allowed_uid": %s, "clients": [%s], "tools": %s}\n' "$USER_ID" "$clients" "$tools" > "$config"
+chmod 644 "$config"
+mv -f "$config" "$CONFIG_DIR/service.json"
+
+systemctl daemon-reload
+systemctl enable "$UNIT"
+# the tunnels stay up: the service takes them back
+systemctl restart "$UNIT"
+echo "TunnelDeck service installed for user $USER_ID"

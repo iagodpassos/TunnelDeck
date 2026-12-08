@@ -1,0 +1,14 @@
+[Unit]
+Description=TunnelDeck service, which connects the VPNs
+# its split DNS goes to systemd-resolved, when there is one
+After=network.target systemd-resolved.service
+
+[Service]
+ExecStart=@TUNNELDECKD@
+# the tunnels outlive a restart of the service, which takes them back
+KillMode=process
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- What the password dialog says when the app installs its service. -->
+<policyconfig>
+  <vendor>TunnelDeck</vendor>
+  <icon_name>io.github.iagodpassos.tunneldeck</icon_name>
+  <action id="io.github.iagodpassos.tunneldeck.install-service">
+    <description>Install the TunnelDeck service</description>
+    <description xml:lang="pt_BR">Instalar o serviço do TunnelDeck</description>
+    <message>TunnelDeck connects the VPNs through a service of the system, which an administrator installs</message>
+    <message xml:lang="pt_BR">O TunnelDeck conecta as VPNs por um serviço do sistema, que um administrador instala</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@LIBEXEC@/install-service</annotate>
+  </action>
+</policyconfig>

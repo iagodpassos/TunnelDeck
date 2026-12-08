@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=TunnelDeck
+GenericName=VPN Connections
+GenericName[pt_BR]=Conexões VPN
+Comment=Connect and disconnect your VPNs from the tray
+Comment[pt_BR]=Conecte e desconecte suas VPNs pela bandeja
+Exec=tunneldeck
+Icon=io.github.iagodpassos.tunneldeck
+Terminal=false
+Categories=Network;Qt;
+Keywords=vpn;openvpn;openconnect;openfortivpn;ipsec;
+SingleMainWindow=true

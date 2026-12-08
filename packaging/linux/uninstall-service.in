@@ -1,0 +1,25 @@
+#!/bin/bash
+# Removes the TunnelDeck service. Profiles, which belong to the user, stay.
+#   sudo @LIBEXEC@/uninstall-service
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+SERVICE="@LIBEXEC@/tunneldeckd"
+UNIT=tunneldeckd.service
+
+[ "$(id -u)" -eq 0 ] || {
+  echo "uninstall-service: must run as root" >&2
+  exit 1
+}
+
+systemctl disable --now "$UNIT" 2> /dev/null || true
+# the tunnels outlive the service: end them and undo their routes and DNS
+if [ -x "$SERVICE" ]; then
+  "$SERVICE" --stop-all || true
+fi
+rm -rf /run/tunneldeck
+rm -f /etc/tunneldeck/service.json
+rm -f /var/log/tunneldeck/*.log /var/log/tunneldeck/*.log.1
+# only if nothing else is in them
+rmdir /etc/tunneldeck /var/log/tunneldeck 2> /dev/null || true
+echo "TunnelDeck service removed"

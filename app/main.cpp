@@ -62,6 +62,9 @@ int main(int argc, char **argv)
 #ifndef Q_OS_MACOS
     // the Mac takes the bundle's, with its own touch
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon/tunneldeck.svg")));
+    // the desktop file installed with it: the desktop shows its name and
+    // icon for the windows and the notifications
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.iagodpassos.tunneldeck"));
 #endif
     // to tell, later, that an update took this copy's place
     Reopen::remember();

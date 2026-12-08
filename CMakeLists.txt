@@ -28,4 +28,8 @@ corrosion_import_crate(
   LOCKED)
 
 include(CTest)
+include(GNUInstallDirs)
 add_subdirectory(app)
+if(UNIX AND NOT APPLE)
+  add_subdirectory(packaging/linux)
+endif()

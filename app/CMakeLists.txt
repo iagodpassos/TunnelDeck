@@ -52,6 +52,10 @@ else()
   # the desktop portal for its dark appearance, the tray, the notifications
   find_package(Qt6 REQUIRED COMPONENTS DBus)
   target_link_libraries(app_core PRIVATE Qt6::DBus)
+  # the service's installer, from where the app is installed
+  file(RELATIVE_PATH installer ${CMAKE_INSTALL_FULL_BINDIR}
+    ${CMAKE_INSTALL_FULL_LIBEXECDIR}/tunneldeck/install-service)
+  target_compile_definitions(app_core PRIVATE TUNNELDECK_INSTALLER="${installer}")
   # the quick panel by the tray icon on Wayland, where Plasma (and the
   # compositors of wlroots) let a layer say where it goes; without it, the
   # panel is a window that the desktop places

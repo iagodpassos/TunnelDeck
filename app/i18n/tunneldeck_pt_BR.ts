@@ -1995,6 +1995,10 @@
     <context>
         <name>ServiceInstaller</name>
         <message>
+            <source>There is no window here to ask for an administrator's password. In a terminal, run: sudo %1</source>
+            <translation>Não há como pedir a senha de um administrador nesta sessão. Num terminal, rode: sudo %1</translation>
+        </message>
+        <message>
             <source>The installation failed</source>
             <translation>A instalação falhou</translation>
         </message>

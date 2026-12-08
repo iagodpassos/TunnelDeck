@@ -3,8 +3,8 @@
 #include <QObject>
 #include <QProcess>
 
-// Installs the service with the script that comes with the app, after
-// macOS asks for an administrator's password.
+// Installs the service with the script that comes with the app, after the
+// system asks for an administrator's password (macOS, or polkit on Linux).
 class ServiceInstaller : public QObject
 {
     Q_OBJECT
@@ -12,8 +12,7 @@ class ServiceInstaller : public QObject
 public:
     explicit ServiceInstaller(QObject *parent = nullptr);
 
-    // Only the packaged app can: elsewhere, the package that installs the
-    // app installs the service too.
+    // Only the packaged or installed app can, not a build.
     static bool isAvailable();
     bool isRunning() const { return m_process.state() != QProcess::NotRunning; }
 

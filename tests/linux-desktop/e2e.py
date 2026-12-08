@@ -168,7 +168,9 @@ def windows():
     found = kwin("""
         const out = [];
         for (const w of workspace.windowList()) {
-            if (w.resourceClass != "TunnelDeck" && w.resourceName != "TunnelDeck") continue;
+            // windows go by the desktop file; the quick panel, a layer of
+            // the shell, by the program's name
+            if (!["io.github.iagodpassos.tunneldeck", "TunnelDeck", "tunneldeck"].includes(w.resourceClass)) continue;
             const f = w.frameGeometry, c = w.clientGeometry;
             out.push({caption: w.caption, x: f.x, y: f.y, w: f.width, h: f.height, cx: c.x, cy: c.y,
                       active: w === workspace.activeWindow, taskbar: !w.skipTaskbar, normal: w.normalWindow,
@@ -198,7 +200,7 @@ def active():
 def close_main_window():
     kwin("""
         for (const w of workspace.windowList())
-            if (w.resourceClass == "TunnelDeck" && !w.skipTaskbar) w.closeWindow();
+            if (w.resourceClass == "io.github.iagodpassos.tunneldeck" && !w.skipTaskbar) w.closeWindow();
         OUT(1/*END*/;
     """)
 
