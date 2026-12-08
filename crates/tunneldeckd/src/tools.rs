@@ -353,6 +353,7 @@ mod tests {
         tool.verify().unwrap();
     }
 
+    #[cfg(target_os = "macos")]
     fn scratch(what: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("td-tools-{what}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

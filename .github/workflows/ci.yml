@@ -21,29 +21,37 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      # the toolchain of .tool-versions, and Intel's target for the
+      # universal package
       - name: Install Rust
         run: |
           version="$(awk '$1 == "rust" { print $2 }' .tool-versions)"
-          rustup toolchain install "$version" --profile minimal --component clippy
+          rustup toolchain install "$version" --profile minimal --component clippy \
+            --target aarch64-apple-darwin --target x86_64-apple-darwin
           rustup default "$version"
+      # the Qt the package ships (Qt's own binaries, with both architectures)
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.12.0"
+          cache: true
           # an aqtinstall that knows Qt 6.12's repository
           aqtversion: "==3.3.*"
       - run: brew install ninja
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
       - run: cmake --build build
+      # tst_saml runs WebKit in a real window: the runner has a session
       - run: ctest --test-dir build --output-on-failure
       - name: Package
         run: QT_PREFIX="$QT_ROOT_DIR" packaging/macos/make_app.sh
 
   linux:
     name: Linux
-    # its Qt (6.4) is the oldest supported
+    # its Qt (6.4) is the oldest supported. Only the code is checked here:
+    # the service's Linux side is still to be written.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -55,7 +63,8 @@ jobs:
       - name: Install Qt
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build qt6-base-dev libgl1-mesa-dev
+          sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-svg-dev \
+            qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools libgl1-mesa-dev libxkbcommon-dev
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
