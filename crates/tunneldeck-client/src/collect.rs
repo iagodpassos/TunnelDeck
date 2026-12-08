@@ -36,7 +36,12 @@ pub fn audit(settings: &Settings, own_pids: &[u32]) -> (Report, Vec<String>) {
 
 fn collected<T: Default>(result: tunneldeck_sys::Result<T>, problems: &mut Vec<String>) -> T {
     result.unwrap_or_else(|e| {
-        problems.push(e.to_string());
+        // two readings may fail for the same reason (both of DNS, where it
+        // cannot be read yet): said once
+        let e = e.to_string();
+        if !problems.contains(&e) {
+            problems.push(e);
+        }
         T::default()
     })
 }

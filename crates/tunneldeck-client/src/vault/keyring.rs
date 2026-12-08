@@ -1,7 +1,7 @@
 //! The Secret Service, which GNOME Keyring and KWallet provide: items of the
 //! default collection with `application`, `profile` and `field` attributes.
-//! Unlocking it is the desktop's business: it asks for the keyring's password
-//! when it has to.
+//! Unlocking it is the desktop's business: when it is locked (as after an
+//! automatic login), the desktop asks for the keyring's password.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -12,7 +12,15 @@ use tunneldeck_core::secret::Secret;
 use super::{SERVICE, VaultError};
 
 fn store(e: secret_service::Error) -> VaultError {
-    VaultError::Store(format!("the keyring (GNOME Keyring or KWallet): {e}"))
+    use secret_service::Error;
+    let what = match e {
+        Error::Prompt | Error::PromptDisconnected => "it was not unlocked".to_owned(),
+        Error::Locked => "it is locked".to_owned(),
+        Error::Unavailable => "none is running in this session".to_owned(),
+        Error::NoResult => "it has no default collection".to_owned(),
+        e => e.to_string(),
+    };
+    VaultError::Store(format!("the keyring (GNOME Keyring or KWallet): {what}"))
 }
 
 fn connect() -> Result<SecretService<'static>, VaultError> {
@@ -29,7 +37,10 @@ pub fn get(profile: &str, field: &str) -> Result<Option<Secret>, VaultError> {
     let Some(item) = found.unlocked.first().or(found.locked.first()) else {
         return Ok(None);
     };
-    item.ensure_unlocked().map_err(store)?;
+    // the desktop asks for the keyring's password; this waits for it
+    if item.is_locked().map_err(store)? {
+        item.unlock().map_err(store)?;
+    }
     let bytes = item.get_secret().map_err(store)?;
     String::from_utf8(bytes)
         .map(|s| Some(Secret::new(s)))
@@ -41,7 +52,9 @@ pub fn put(profile: &str, field: &str, value: Option<&Secret>) -> Result<(), Vau
     match value {
         Some(v) => {
             let collection = ss.get_default_collection().map_err(store)?;
-            collection.ensure_unlocked().map_err(store)?;
+            if collection.is_locked().map_err(store)? {
+                collection.unlock().map_err(store)?;
+            }
             let label = format!("TunnelDeck: {profile} ({field})");
             collection
                 .create_item(&label, attributes(profile, field), v.expose().as_bytes(), true, "text/plain")

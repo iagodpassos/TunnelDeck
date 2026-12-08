@@ -1,4 +1,7 @@
 //! Runs the real binary, unprivileged, and talks to it like the app does.
+//! Only on macOS for now: on Linux the service does not start yet, even with
+//! `--dev`, as it cannot read the routing table there.
+#![cfg(target_os = "macos")]
 
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;

@@ -39,12 +39,15 @@ pub struct ServiceTool {
 /// From the service's configuration, which only the installer writes.
 fn service_tool(tools: &Value, name: &str, found: Option<&Path>) -> Option<ServiceTool> {
     let tool = tools.get(name).filter(|t| t.is_object())?;
+    // both sides resolved: /bin is a link to /usr/bin on Debian, and a
+    // Homebrew path goes through links too. One that is gone stays as it was.
+    let resolved = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let source = tool.get("source").or_else(|| tool.get("path")).and_then(Value::as_str).map(Path::new);
     let installed = found.and_then(|p| fs::canonicalize(p).ok());
     Some(ServiceTool {
         copy: tool.get("libs").is_some_and(Value::is_string),
         version: tool.get("version").and_then(Value::as_str).map(Into::into),
-        current: installed.is_some() && installed.as_deref() == source,
+        current: installed.is_some() && installed == source.map(resolved),
     })
 }
 
