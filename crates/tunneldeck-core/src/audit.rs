@@ -61,7 +61,26 @@ pub enum DirtKind {
     StaleSession { conn: String, iface: String },
 }
 
+/// Who may take it away. Nothing else is TunnelDeck's to remove: what
+/// other tools left is theirs to clean.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Remedy {
+    /// The service: a DNS entry of a session of its own that is over.
+    Service,
+    /// The app, as the user: a file of the user's, holding a password.
+    RemoveFile,
+}
+
 impl DirtKind {
+    pub fn remedy(&self) -> Option<Remedy> {
+        match self {
+            DirtKind::OrphanDnsKey { owner: KeyOwner::TunnelDeck, .. } => Some(Remedy::Service),
+            DirtKind::LeakedConfig { .. } => Some(Remedy::RemoveFile),
+            _ => None,
+        }
+    }
+
     /// Whether connecting on top of it is likely to misbehave.
     pub fn is_blocking(&self) -> bool {
         !matches!(self, DirtKind::StaleSession { .. })
@@ -95,11 +114,13 @@ pub struct Dirt {
     pub kind: DirtKind,
     pub blocking: bool,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remedy: Option<Remedy>,
 }
 
 impl From<DirtKind> for Dirt {
     fn from(kind: DirtKind) -> Self {
-        Dirt { blocking: kind.is_blocking(), text: kind.describe(), kind }
+        Dirt { blocking: kind.is_blocking(), text: kind.describe(), remedy: kind.remedy(), kind }
     }
 }
 

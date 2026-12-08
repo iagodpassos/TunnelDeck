@@ -2,7 +2,7 @@
 //! through the management interface and applies the profile's routes and
 //! DNS once it is up.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::net::Ipv4Addr;
@@ -23,6 +23,7 @@ use tunneldeck_core::openvpn::{config, push};
 use tunneldeck_core::profile::Stack;
 use tunneldeck_core::secret::Secret;
 use tunneldeck_core::session::{SessionInfo, SessionState};
+use tunneldeck_core::system::OWN_KEY_PREFIX;
 use tunneldeck_core::validate;
 use tunneldeck_sys::net::Net;
 use zeroize::Zeroizing;
@@ -243,6 +244,42 @@ impl Manager {
             handle.stop.send_replace(true);
         }
         Ok(())
+    }
+
+    /// Removes the DNS entries of its own that no session holds: those of
+    /// sessions that are over, or that a crash let go of. Nothing of the
+    /// scripts' or the system's: their entries are not the service's to
+    /// judge. Returns what went, for people.
+    pub fn clean(&self) -> Vec<String> {
+        let mut live: BTreeSet<String> =
+            self.lock().iter().filter(|(_, h)| !h.info.borrow().state.is_over()).map(|(id, _)| id.clone()).collect();
+        // one being taken back or wound down still has its journal
+        live.extend(self.journal.load_all().into_iter().map(|e| e.id));
+        let keys = match self.net.dns_keys() {
+            Ok(keys) => keys,
+            Err(e) => {
+                eprintln!("cleaning: DNS entries could not be read: {e}");
+                return Vec::new();
+            }
+        };
+        let mut removed = Vec::new();
+        for key in keys {
+            let Some(id) = key.service.strip_prefix(OWN_KEY_PREFIX) else { continue };
+            if live.contains(id) || validate::id(id).is_err() {
+                continue;
+            }
+            match self.net.execute(&Action::RemoveDns { key: key.service.clone() }) {
+                Ok(()) => {
+                    eprintln!("cleaning: removed the DNS entry {}", key.service);
+                    removed.push(format!("DNS entry {}", key.service));
+                }
+                Err(e) => eprintln!("cleaning: the DNS entry {} stayed: {e}", key.service),
+            }
+        }
+        if !removed.is_empty() {
+            let _ = self.net.execute(&Action::FlushDnsCache);
+        }
+        removed
     }
 
     /// Takes back the tunnels a previous run of the service left up, and
@@ -1239,6 +1276,30 @@ pub mod tests {
         assert!(!f.net.state().table.routes.iter().any(|r| r.iface == iface));
         assert!(f.mgr.journal.load_all().is_empty());
         assert!(!f.mgr.layout.session_dir("acme").exists());
+    }
+
+    #[tokio::test]
+    async fn cleans_only_its_own_entries_that_no_session_holds() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), request("pw")).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        let entry = |key: &str| tunneldeck_core::apply::DnsSetting {
+            key: key.into(),
+            servers: vec![Ipv4Addr::new(10, 1, 0, 53)],
+            domains: vec!["gone.example".into()],
+            match_only: true,
+            iface: "utun42".into(),
+        };
+        for key in ["tunneldeck-ghost", "vpn-scripts-other", "tunneldeck-../bad"] {
+            f.net.state().dns.insert(key.into(), entry(key));
+        }
+
+        assert_eq!(f.mgr.clean(), ["DNS entry tunneldeck-ghost"]);
+        let left: Vec<String> = f.net.state().dns.keys().cloned().collect();
+        // the live session's stays, and what is not the service's
+        assert_eq!(left, ["tunneldeck-../bad", "tunneldeck-acme", "vpn-scripts-other"]);
+        assert!(f.net.state().done.contains(&Action::FlushDnsCache));
+        assert!(f.mgr.clean().is_empty());
     }
 
     #[tokio::test]

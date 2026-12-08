@@ -47,6 +47,13 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Remove the leftovers that are TunnelDeck's to remove (the audit
+    /// lists the rest)
+    Clean {
+        /// Socket of a development service (tunneldeckd --dev)
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
     /// Save the network state, or compare it with a saved one
     #[command(subcommand)]
     Snapshot(SnapshotCmd),
@@ -113,6 +120,7 @@ fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Cmd::Status { socket } => status(socket),
         Cmd::Audit { json } => audit(json),
+        Cmd::Clean { socket } => clean(&endpoint(socket)),
         Cmd::Snapshot(SnapshotCmd::Save { name }) => snapshot_save(&name),
         Cmd::Snapshot(SnapshotCmd::Diff { name }) => snapshot_diff(&name),
         Cmd::Import { dir, dns_conf, primary, write } => {
@@ -236,6 +244,21 @@ fn audit(json: bool) -> anyhow::Result<bool> {
     }
     warn(&problems);
     Ok(report.dirt.is_empty() && problems.is_empty())
+}
+
+fn clean(endpoint: &Endpoint) -> anyhow::Result<bool> {
+    let set = store::load(&paths::profiles())?;
+    let done = tunneldeck_client::clean::clean(endpoint, &set.settings);
+    if done.removed.is_empty() && done.failed.is_empty() {
+        outln!("Nothing to remove.");
+    }
+    for r in &done.removed {
+        outln!("removed: {r}");
+    }
+    for f in &done.failed {
+        outln!("stayed: {f}");
+    }
+    Ok(done.failed.is_empty())
 }
 
 fn snapshot_path(name: &str) -> anyhow::Result<PathBuf> {

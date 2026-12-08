@@ -152,6 +152,8 @@ struct Leftover
 {
     QString text;
     bool blocking = false;
+    // TunnelDeck may take it away (the audit's "remedy")
+    bool removable = false;
 };
 
 // What the tray menu and the main window show, read from the JSON of

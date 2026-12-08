@@ -11,13 +11,15 @@ use std::sync::{Mutex, MutexGuard};
 use tunneldeck_core::apply::{Action, DnsSetting};
 use tunneldeck_core::ipsec::kernel::Kernel;
 use tunneldeck_core::routes::{Gateway, Route, RouteFlags, RouteSnapshot};
-use tunneldeck_core::system::Interface;
+use tunneldeck_core::system::{DnsKey, Interface};
 
 use crate::{Error, Result};
 
 pub trait Net: Send + Sync {
     fn route_table(&self) -> Result<RouteSnapshot>;
     fn interfaces(&self) -> Result<Vec<Interface>>;
+    /// Every service's DNS entry, its own among them.
+    fn dns_keys(&self) -> Result<Vec<DnsKey>>;
     /// Deleting something that is already gone succeeds.
     fn execute(&self, action: &Action) -> Result<()>;
     /// Removes what a charon that did not stop left in the kernel.
@@ -37,6 +39,10 @@ impl Net for System {
 
     fn interfaces(&self) -> Result<Vec<Interface>> {
         crate::interfaces()
+    }
+
+    fn dns_keys(&self) -> Result<Vec<DnsKey>> {
+        crate::dns_keys()
     }
 
     fn execute(&self, action: &Action) -> Result<()> {
@@ -86,6 +92,21 @@ impl Net for FakeNet {
 
     fn interfaces(&self) -> Result<Vec<Interface>> {
         Ok(self.state().interfaces.clone())
+    }
+
+    fn dns_keys(&self) -> Result<Vec<DnsKey>> {
+        Ok(self
+            .state()
+            .dns
+            .values()
+            .map(|d| DnsKey {
+                service: d.key.clone(),
+                servers: d.servers.iter().map(|&s| s.into()).collect(),
+                match_domains: d.domains.clone(),
+                search_domains: if d.match_only { Vec::new() } else { d.domains.clone() },
+                iface: Some(d.iface.clone()),
+            })
+            .collect())
     }
 
     fn execute(&self, action: &Action) -> Result<()> {

@@ -9,6 +9,7 @@
 
 #include <utility>
 
+class QTimer;
 class QVBoxLayout;
 
 namespace Ui {
@@ -43,12 +44,30 @@ public:
 
     static QList<std::pair<Theme::Tone, QString>> itemsOf(const AppState &state);
 
+    // what a clean-up removed, or could not
+    void setCleaned(const QJsonObject &result);
+    // for the tests
+    Ui::Button *cleanButton() const { return m_clean; }
+    QString cleanNote() const;
+
 signals:
     void installRequested();
     void toolsRequested();
+    // asked and confirmed
+    void cleanRequested();
 
 private:
-    void fillItems(const QList<std::pair<Theme::Tone, QString>> &items);
+    struct Entry
+    {
+        Theme::Tone tone;
+        QString text;
+        bool removable = false;
+        // left behind by a dead tunnel, not a problem reading or a warning
+        bool leftover = false;
+    };
+    static QList<Entry> entriesOf(const AppState &state);
+    void fillItems(const QList<Entry> &entries);
+    void askToClean();
 
     Ui::Dot *m_serviceDot;
     Ui::Text *m_service;
@@ -62,6 +81,13 @@ private:
     QVBoxLayout *m_items;
     Ui::Card *m_allClear;
     QList<std::pair<Theme::Tone, QString>> m_shown;
+    QList<Entry> m_entries;
+    Ui::Card *m_cleanBar;
+    Ui::Text *m_cleanWords;
+    Ui::Button *m_clean;
+    Ui::Text *m_cleanNote;
+    // the note goes after a while
+    QTimer *m_cleanNoteTimer;
     QVBoxLayout *m_tools;
     Ui::Button *m_toolsRefresh;
     bool m_toolsRead = false;

@@ -18,7 +18,8 @@ use crate::session::SessionInfo;
 /// 3: FortiGate SSL, and one-time codes (`answer`).
 /// 4: IPsec (IKEv1, pre-shared key and XAuth).
 /// 5: Cisco Secure Access through openconnect, and the `expired` state.
-pub const PROTOCOL_VERSION: u32 = 5;
+/// 6: `clean`, for what dead sessions left behind.
+pub const PROTOCOL_VERSION: u32 = 6;
 pub const MAX_FRAME: usize = 1 << 20;
 
 /// Where the installed service listens. Its directory belongs to root.
@@ -53,6 +54,9 @@ pub enum Request {
         profile: String,
         code: Secret,
     },
+    /// Removes what TunnelDeck's own sessions left behind once over. The
+    /// service finds it itself: nothing named by the client is removed.
+    Clean {},
 }
 
 /// What a stack needs to connect, from the client: the service reads no
@@ -117,6 +121,10 @@ pub enum Response {
     Accepted {},
     Sessions {
         sessions: Vec<SessionInfo>,
+    },
+    /// What `clean` removed, for people; empty when there was nothing.
+    Cleaned {
+        removed: Vec<String>,
     },
     Error { code: ErrorCode, message: String },
 }

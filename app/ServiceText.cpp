@@ -80,6 +80,13 @@ const char *const Texts[] = {
     QT_TRANSLATE_NOOP("ServiceText", "session file of %1 points to %2, which is gone"),
     QT_TRANSLATE_NOOP("ServiceText", "a nameserver was prepended to resolv.conf"),
     QT_TRANSLATE_NOOP("ServiceText", "orphan pppd: %1 running for %2 openfortivpn"),
+    QT_TRANSLATE_NOOP("ServiceText", "temporary configuration with a password: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "DNS entry %1 belongs to %2, which is gone"),
+    QT_TRANSLATE_NOOP("ServiceText", "DNS entry %1 has no tunnel"),
+    QT_TRANSLATE_NOOP("ServiceText", "VPN nameserver %1 (%2) leaked into DNS entry %3"),
+    QT_TRANSLATE_NOOP("ServiceText", "DNS entry %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1: it changed since it was found"),
+    QT_TRANSLATE_NOOP("ServiceText", "the service gave an unexpected answer"),
     // the app's side: the credentials and the service
     QT_TRANSLATE_NOOP("ServiceText", "the 1Password CLI (op) was not found"),
     QT_TRANSLATE_NOOP("ServiceText", "running op: %1"),

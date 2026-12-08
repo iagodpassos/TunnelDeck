@@ -12,8 +12,8 @@ bytes of JSON. The client sends requests and the service answers each one, in
 order, with the same `id`. The types are in `tunneldeck-core/src/ipc.rs`.
 
 ```json
-{"id": 1, "request": {"op": "hello", "protocol": 5, "client": "tunneldeck-client 0.1.0"}}
-{"id": 1, "response": {"result": "hello", "protocol": 5, "version": "0.1.0", "authorized": true}}
+{"id": 1, "request": {"op": "hello", "protocol": 6, "client": "tunneldeck-client 0.1.0"}}
+{"id": 1, "response": {"result": "hello", "protocol": 6, "version": "0.1.0", "authorized": true}}
 
 {"id": 2, "request": {"op": "status"}}
 {"id": 2, "response": {"result": "status", "version": "0.1.0", "pid": 123, "uptime_secs": 60, "dev": false}}
@@ -86,6 +86,17 @@ refuses from the start ends in `failed`.
             "cookie": "..."}}}
 ```
 
+Protocol 6 adds `clean`, which removes what dead sessions of the service
+left behind, as far as it finds it itself: the DNS entries of its own
+(`tunneldeck-<id>`) that no session and no journal holds. What other
+programs left is never touched. `uptime_secs` counts by the wall clock from
+then on, so the time the Mac sleeps is in it.
+
+```json
+{"id": 10, "request": {"op": "clean"}}
+{"id": 10, "response": {"result": "cleaned", "removed": ["DNS entry tunneldeck-ghost"]}}
+```
+
 - `routes` empty is discovery: the tunnel comes up and nothing is applied,
   so that `pushed` shows what the server offers.
 - `dns_servers` empty takes the ones the server pushes; for Cisco,
@@ -135,7 +146,11 @@ a complete example: it is checked by the tests of both sides, and
   returns it, and `warnings` its warnings written for people).
 - `unmatched`: running VPNs that no profile accounts for.
 - `dirt`: leftovers of dead sessions. Connecting on top of the `blocking`
-  ones is likely to misbehave.
+  ones is likely to misbehave. Those with a `remedy` are TunnelDeck's to
+  remove: `service` (a DNS entry of its own) or `remove_file` (a temporary
+  configuration with a password, the user's). `td_clean()` looks again and
+  removes them, and answers `{"ok": true, "removed": [...], "failed": [...]}`,
+  written for people.
 - `problems`: what could not be read. The rest is valid, but a list that is
   empty may only be so because of them.
 

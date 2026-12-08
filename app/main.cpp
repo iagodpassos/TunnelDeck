@@ -134,6 +134,8 @@ int main(int argc, char **argv)
     });
     // a profile added, renamed or removed shows everywhere at once
     QObject::connect(&store, &SettingsStore::changed, &backend, &Backend::refresh);
+    // what was cleaned goes from the list
+    QObject::connect(&store, &SettingsStore::cleaned, &backend, &Backend::refresh);
     // what the user does comes first: KeepUp hears of it before the state
     // that follows
     QObject::connect(&tray, &TrayController::connectRequested, &keepUp, &KeepUp::userConnected);

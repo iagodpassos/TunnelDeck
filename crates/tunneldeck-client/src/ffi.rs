@@ -18,7 +18,7 @@ use zeroize::Zeroize;
 
 use crate::saml::Login;
 use crate::service::{self, Endpoint, Status};
-use crate::{collect, connect, doctor, onepassword, paths, settings, store};
+use crate::{clean, collect, connect, doctor, onepassword, paths, settings, store};
 
 #[derive(Serialize)]
 struct State {
@@ -122,6 +122,19 @@ pub extern "C" fn td_state_json() -> *mut c_char {
         .ok()
         .flatten()
         .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Removes what dead sessions left behind that TunnelDeck may remove (see
+/// [`crate::clean`]). Takes a moment: call it off the main thread.
+///
+/// Returns `{"ok": true, "removed": [...], "failed": [...]}`, to be released
+/// with [`td_string_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn td_clean() -> *mut c_char {
+    guarded(|| {
+        let settings = store::load(&paths::profiles()).map(|set| set.settings).unwrap_or_default();
+        success(&clean::clean(&Endpoint::from_environment(), &settings))
+    })
 }
 
 /// `value`, an object, with `"ok": true` added.

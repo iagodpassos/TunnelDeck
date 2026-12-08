@@ -78,7 +78,7 @@ fn leaked_configs(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-fn holds_password(path: &Path) -> bool {
+pub(crate) fn holds_password(path: &Path) -> bool {
     let opened = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)

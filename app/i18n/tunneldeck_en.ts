@@ -686,6 +686,10 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Clean Up…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Look Again</source>
             <translation type="unfinished" />
         </message>
@@ -711,6 +715,48 @@
         </message>
         <message>
             <source>The state could not be read</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck can remove it.</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>TunnelDeck can remove %n of these.</source>
+            <translation>
+                <numerusform>TunnelDeck can remove one of these.</numerusform>
+                <numerusform>TunnelDeck can remove %n of these.</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>TunnelDeck can remove %n of these. The others are not its own: they stay.</source>
+            <translation>
+                <numerusform>TunnelDeck can remove one of these. The others are not its own: they stay.</numerusform>
+                <numerusform>TunnelDeck can remove %n of these. The others are not its own: they stay.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Remove what dead sessions left behind?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Nothing that a connection still up uses is touched.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Removed: %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Not removed: %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Nothing was left to remove.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -2033,6 +2079,34 @@
         </message>
         <message>
             <source>orphan pppd: %1 running for %2 openfortivpn</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>temporary configuration with a password: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>DNS entry %1 belongs to %2, which is gone</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>DNS entry %1 has no tunnel</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>VPN nameserver %1 (%2) leaked into DNS entry %3</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>DNS entry %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1: it changed since it was found</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the service gave an unexpected answer</source>
             <translation type="unfinished" />
         </message>
         <message>

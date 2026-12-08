@@ -74,6 +74,11 @@ void SettingsStore::readTools()
     runAsync([] { return td_tools_json(); }, [this](const QJsonObject &result) { emit toolsRead(result); });
 }
 
+void SettingsStore::clean()
+{
+    runAsync([] { return td_clean(); }, [this](const QJsonObject &result) { emit cleaned(result); });
+}
+
 void SettingsStore::runAsync(std::function<char *()> call, std::function<void(const QJsonObject &)> done)
 {
     // 1Password may wait minutes for an approval: not something quitting

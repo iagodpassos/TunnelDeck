@@ -52,6 +52,12 @@ char *td_profile_check(const char *profile_json);
  * Runs them: call it off the main thread. */
 char *td_tools_json(void);
 
+/* Removes what dead sessions left behind that TunnelDeck may remove: its own
+ * DNS entries, by the service, and the user's temporary files that hold a
+ * password: {"ok": true, "removed": [...], "failed": [...]}, lists for
+ * people. Takes a moment: call it off the main thread. */
+char *td_clean(void);
+
 /* A SAML login in progress. */
 typedef struct TdSamlLogin TdSamlLogin;
 

@@ -1092,6 +1092,39 @@ private slots:
         QCOMPARE(clicked[0][0].toString(), u"depot"_s);
     }
 
+    void healthCleansUp()
+    {
+        HealthPage page;
+        AppState s = m_state;
+        page.setState(s);
+        // what the fixture's dead tunnels left is not TunnelDeck's to remove
+        QVERIFY(!page.cleanButton()->isVisibleTo(&page));
+
+        s.leftovers.append({u"DNS entry tunneldeck-ghost belongs to utun42, which is gone"_s, true, true});
+        page.setState(s);
+        QVERIFY(page.cleanButton()->isVisibleTo(&page));
+        QSignalSpy asked(&page, &HealthPage::cleanRequested);
+        answer(QMessageBox::Cancel);
+        page.cleanButton()->click();
+        QCOMPARE(asked.size(), 0);
+        answerDestructive();
+        page.cleanButton()->click();
+        QCOMPARE(asked.size(), 1);
+        QVERIFY(!page.cleanButton()->isEnabled());
+
+        page.setCleaned(QJsonObject{{u"ok"_s, true},
+                                    {u"removed"_s, QJsonArray{u"DNS entry tunneldeck-ghost"_s}},
+                                    {u"failed"_s, QJsonArray{}}});
+        QVERIFY(page.cleanButton()->isEnabled());
+        QCOMPARE(page.cleanNote(), u"Removed: DNS entry tunneldeck-ghost."_s);
+        page.setCleaned(QJsonObject{{u"ok"_s, false}, {u"error"_s, u"the service is not running: gone"_s}});
+        QCOMPARE(page.cleanNote(), u"Not removed: the service is not running: gone."_s);
+        // once gone from the list, so is the bar
+        s.leftovers.removeLast();
+        page.setState(s);
+        QVERIFY(!page.cleanButton()->isVisibleTo(&page));
+    }
+
     void noticesSayWhatWasAsked()
     {
         Notices notices;

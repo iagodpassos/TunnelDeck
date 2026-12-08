@@ -97,7 +97,8 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
     }
     for (const QJsonValue v : root["dirt"_L1].toArray()) {
         const QJsonObject o = v.toObject();
-        s.leftovers.append({ServiceText::translate(o["text"_L1].toString()), o["blocking"_L1].toBool()});
+        s.leftovers.append({ServiceText::translate(o["text"_L1].toString()), o["blocking"_L1].toBool(),
+                            !o["remedy"_L1].toString().isEmpty()});
     }
     for (const QJsonValue v : root["problems"_L1].toArray())
         s.problems.append(ServiceText::translate(v.toString()));

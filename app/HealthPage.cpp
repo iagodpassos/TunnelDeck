@@ -8,7 +8,9 @@
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
+#include <QMessageBox>
 #include <QScrollArea>
+#include <QTimer>
 #include <QVBoxLayout>
 
 using namespace Qt::StringLiterals;
@@ -115,6 +117,28 @@ HealthPage::HealthPage(QWidget *parent)
     m_items->setContentsMargins(0, 0, 0, 0);
     m_items->setSpacing(8);
 
+    // ---- what TunnelDeck may take away of it
+    m_cleanBar = new Ui::Card;
+    m_cleanBar->hide();
+    m_cleanWords = new Ui::Text({}, 0.95);
+    m_cleanWords->setWordWrap(true);
+    m_clean = new Ui::Button(tr("Clean Up…"));
+    connect(m_clean, &QPushButton::clicked, this, &HealthPage::askToClean);
+    auto *cleanRow = new QHBoxLayout(m_cleanBar);
+    cleanRow->setContentsMargins(14, 11, 14, 11);
+    cleanRow->setSpacing(10);
+    cleanRow->addWidget(new Glyph(Icons::Name::Wrench, Tone::Idle), 0, Qt::AlignVCenter);
+    cleanRow->addWidget(m_cleanWords, 1);
+    cleanRow->addWidget(m_clean, 0, Qt::AlignVCenter);
+    m_cleanNote = new Ui::Text({}, 0.92);
+    m_cleanNote->setWordWrap(true);
+    m_cleanNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_cleanNote->hide();
+    m_cleanNoteTimer = new QTimer(this);
+    m_cleanNoteTimer->setSingleShot(true);
+    m_cleanNoteTimer->setInterval(60'000);
+    connect(m_cleanNoteTimer, &QTimer::timeout, m_cleanNote, &QWidget::hide);
+
     // ---- the programs
     m_toolsRefresh = new Ui::Button(tr("Look Again"));
     m_toolsRefresh->setGlyph(Icons::Name::Refresh);
@@ -149,6 +173,8 @@ HealthPage::HealthPage(QWidget *parent)
     layout->addWidget(service);
     layout->addWidget(m_allClear);
     layout->addWidget(items);
+    layout->addWidget(m_cleanBar);
+    layout->addWidget(m_cleanNote);
     layout->addSpacing(10);
     layout->addLayout(toolsHead);
     layout->addWidget(toolsIntro);
@@ -169,17 +195,25 @@ HealthPage::HealthPage(QWidget *parent)
     outer->addWidget(area);
 }
 
-QList<std::pair<Tone, QString>> HealthPage::itemsOf(const AppState &state)
+QList<HealthPage::Entry> HealthPage::entriesOf(const AppState &state)
 {
-    QList<std::pair<Tone, QString>> out;
+    QList<Entry> out;
     for (const QString &problem : state.problems)
         out.append({Tone::Failed, problem});
     for (const Leftover &l : state.leftovers)
-        out.append({l.blocking ? Tone::Warning : Tone::Idle, l.text});
+        out.append({l.blocking ? Tone::Warning : Tone::Idle, l.text, l.removable, true});
     for (const ConnectionRow &row : state.profiles) {
         for (const QString &w : row.warnings)
             out.append({Tone::Again, tr("%1: %2", "connection: warning").arg(row.name, w)});
     }
+    return out;
+}
+
+QList<std::pair<Tone, QString>> HealthPage::itemsOf(const AppState &state)
+{
+    QList<std::pair<Tone, QString>> out;
+    for (const Entry &e : entriesOf(state))
+        out.append({e.tone, e.text});
     return out;
 }
 
@@ -199,7 +233,7 @@ void HealthPage::setState(const AppState &state)
     m_install->setKind(m_running ? Ui::Button::Kind::Plain : Ui::Button::Kind::Primary);
     m_install->setToolTip(m_running ? tr("Registers this copy of TunnelDeck and the tools again") : QString());
     setInstallable(m_installable, m_installing);
-    fillItems(itemsOf(state));
+    fillItems(entriesOf(state));
 }
 
 void HealthPage::setFailed()
@@ -222,26 +256,103 @@ void HealthPage::setInstallable(bool installable, bool installing)
     m_install->setEnabled(!installing);
 }
 
-void HealthPage::fillItems(const QList<std::pair<Tone, QString>> &items)
+void HealthPage::fillItems(const QList<Entry> &entries)
 {
-    m_allClear->setVisible(items.isEmpty());
-    if (items == m_shown)
+    m_allClear->setVisible(entries.isEmpty());
+    const auto same = [](const Entry &a, const Entry &b) {
+        return a.tone == b.tone && a.text == b.text && a.removable == b.removable;
+    };
+    if (std::equal(entries.begin(), entries.end(), m_entries.begin(), m_entries.end(), same))
         return;
-    m_shown = items;
+    m_entries = entries;
+    m_shown.clear();
     Ui::clear(m_items);
-    for (const auto &[tone, text] : items) {
+    int removable = 0;
+    for (const Entry &e : entries) {
+        m_shown.append({e.tone, e.text});
         auto *card = new Ui::Card;
-        card->setToneFill(tone == Tone::Idle ? std::nullopt : std::optional(tone));
-        auto *words = new Ui::Text(text);
+        card->setToneFill(e.tone == Tone::Idle ? std::nullopt : std::optional(e.tone));
+        auto *words = new Ui::Text(e.text);
         words->setWordWrap(true);
         words->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        auto *text = new QVBoxLayout;
+        text->setSpacing(2);
+        text->addWidget(words);
+        if (e.removable) {
+            ++removable;
+            text->addWidget(new Ui::Text(tr("TunnelDeck can remove it."), 0.88, QFont::Normal, Ui::Text::Ink::Faint));
+        }
         auto *row = new QHBoxLayout(card);
         row->setContentsMargins(14, 11, 14, 11);
         row->setSpacing(10);
-        row->addWidget(new Glyph(tone == Tone::Idle ? Icons::Name::Info : Icons::Name::Warning, tone), 0, Qt::AlignTop);
-        row->addWidget(words, 1);
+        row->addWidget(new Glyph(e.tone == Tone::Idle ? Icons::Name::Info : Icons::Name::Warning, e.tone), 0,
+                       Qt::AlignTop);
+        row->addLayout(text, 1);
         m_items->addWidget(card);
     }
+    const qsizetype leftovers = std::count_if(entries.begin(), entries.end(), [](const Entry &e) {
+        return e.leftover;
+    });
+    m_cleanBar->setVisible(removable > 0);
+    m_cleanWords->setTextIfChanged(
+        removable == leftovers ? tr("TunnelDeck can remove %n of these.", nullptr, removable)
+                               : tr("TunnelDeck can remove %n of these. The others are not its own: they stay.",
+                                    nullptr, removable));
+}
+
+void HealthPage::askToClean()
+{
+    QStringList list;
+    for (const Entry &e : std::as_const(m_entries)) {
+        if (e.removable)
+            list.append(u"• "_s + e.text);
+    }
+    if (list.isEmpty())
+        return;
+    QMessageBox box(QMessageBox::Question, window()->windowTitle(), tr("Remove what dead sessions left behind?"),
+                    QMessageBox::Cancel, this);
+    box.setTextFormat(Qt::PlainText);
+    box.setInformativeText(list.join(u'\n') + u"\n\n"_s
+                           + tr("Nothing that a connection still up uses is touched."));
+    QPushButton *remove = box.addButton(tr("Remove"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(remove);
+    // a sheet on the window
+    box.setWindowModality(Qt::WindowModal);
+    box.exec();
+    if (box.clickedButton() != remove)
+        return;
+    m_clean->setEnabled(false);
+    m_cleanNote->hide();
+    emit cleanRequested();
+}
+
+void HealthPage::setCleaned(const QJsonObject &result)
+{
+    m_clean->setEnabled(true);
+    QStringList removed;
+    QStringList failed;
+    for (const QJsonValue v : result[u"removed"_s].toArray())
+        removed.append(ServiceText::translate(v.toString()));
+    for (const QJsonValue v : result[u"failed"_s].toArray())
+        failed.append(ServiceText::translate(v.toString()));
+    if (!result[u"ok"_s].toBool())
+        failed.append(ServiceText::translate(result[u"error"_s].toString()));
+    QStringList lines;
+    if (!removed.isEmpty())
+        lines.append(tr("Removed: %1.").arg(removed.join(u"; "_s)));
+    if (!failed.isEmpty())
+        lines.append(tr("Not removed: %1.").arg(failed.join(u"; "_s)));
+    if (lines.isEmpty())
+        lines.append(tr("Nothing was left to remove."));
+    m_cleanNote->setTone(failed.isEmpty() ? Tone::Up : Tone::Failed);
+    m_cleanNote->setText(lines.join(u'\n'));
+    m_cleanNote->show();
+    m_cleanNoteTimer->start();
+}
+
+QString HealthPage::cleanNote() const
+{
+    return m_cleanNote->isHidden() ? QString() : m_cleanNote->text();
 }
 
 void HealthPage::setTools(const QJsonObject &result, const QJsonArray &profiles)

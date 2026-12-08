@@ -28,10 +28,14 @@ public:
     virtual void check(int token, const QJsonObject &profile);
     // answered by toolsRead()
     virtual void readTools();
+    // removes what TunnelDeck may of what dead sessions left; answered by cleaned()
+    virtual void clean();
 
 signals:
     void checked(int token, const QJsonObject &result);
     void toolsRead(const QJsonObject &result);
+    // "removed" and "failed", lists for people
+    void cleaned(const QJsonObject &result);
     // profiles.json was written
     void changed();
 

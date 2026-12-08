@@ -686,6 +686,10 @@
             <translation>TunnelDeck %1</translation>
         </message>
         <message>
+            <source>Clean Up…</source>
+            <translation>Limpar…</translation>
+        </message>
+        <message>
             <source>Look Again</source>
             <translation>Procurar de novo</translation>
         </message>
@@ -712,6 +716,48 @@
         <message>
             <source>The state could not be read</source>
             <translation>Não foi possível ler o estado</translation>
+        </message>
+        <message>
+            <source>TunnelDeck can remove it.</source>
+            <translation>O TunnelDeck pode remover.</translation>
+        </message>
+        <message numerus="yes">
+            <source>TunnelDeck can remove %n of these.</source>
+            <translation>
+                <numerusform>O TunnelDeck pode remover %n destes itens.</numerusform>
+                <numerusform>O TunnelDeck pode remover %n destes itens.</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>TunnelDeck can remove %n of these. The others are not its own: they stay.</source>
+            <translation>
+                <numerusform>O TunnelDeck pode remover %n destes itens. Os outros não são dele: ficam.</numerusform>
+                <numerusform>O TunnelDeck pode remover %n destes itens. Os outros não são dele: ficam.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Remove what dead sessions left behind?</source>
+            <translation>Remover o que as sessões encerradas deixaram para trás?</translation>
+        </message>
+        <message>
+            <source>Nothing that a connection still up uses is touched.</source>
+            <translation>Nada que uma conexão ainda ativa use é tocado.</translation>
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation>Remover</translation>
+        </message>
+        <message>
+            <source>Removed: %1.</source>
+            <translation>Removido: %1.</translation>
+        </message>
+        <message>
+            <source>Not removed: %1.</source>
+            <translation>Não removido: %1.</translation>
+        </message>
+        <message>
+            <source>Nothing was left to remove.</source>
+            <translation>Não havia mais nada para remover.</translation>
         </message>
         <message>
             <source>Reads the credentials from 1Password</source>
@@ -2034,6 +2080,34 @@
         <message>
             <source>orphan pppd: %1 running for %2 openfortivpn</source>
             <translation>pppd órfão: %1 rodando para %2 openfortivpn</translation>
+        </message>
+        <message>
+            <source>temporary configuration with a password: %1</source>
+            <translation>configuração temporária com senha: %1</translation>
+        </message>
+        <message>
+            <source>DNS entry %1 belongs to %2, which is gone</source>
+            <translation>a entrada de DNS %1 é do %2, que não existe mais</translation>
+        </message>
+        <message>
+            <source>DNS entry %1 has no tunnel</source>
+            <translation>a entrada de DNS %1 não tem túnel</translation>
+        </message>
+        <message>
+            <source>VPN nameserver %1 (%2) leaked into DNS entry %3</source>
+            <translation>o DNS de VPN %1 (%2) vazou para a entrada de DNS %3</translation>
+        </message>
+        <message>
+            <source>DNS entry %1</source>
+            <translation>entrada de DNS %1</translation>
+        </message>
+        <message>
+            <source>%1: it changed since it was found</source>
+            <translation>%1: mudou desde que foi encontrada</translation>
+        </message>
+        <message>
+            <source>the service gave an unexpected answer</source>
+            <translation>o serviço deu uma resposta inesperada</translation>
         </message>
         <message>
             <source>the 1Password CLI (op) was not found</source>

@@ -3,7 +3,7 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, bail};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -53,12 +53,13 @@ pub fn bind(path: &Path, policy: &Policy) -> anyhow::Result<UnixListener> {
 
 struct Shared {
     policy: Policy,
-    started: Instant,
+    /// By the wall clock: a monotonic one stops while the Mac sleeps.
+    started: SystemTime,
     manager: Arc<Manager>,
 }
 
 pub async fn serve(listener: UnixListener, policy: Policy, manager: Arc<Manager>) -> anyhow::Result<()> {
-    let shared = Arc::new(Shared { policy, started: Instant::now(), manager });
+    let shared = Arc::new(Shared { policy, started: SystemTime::now(), manager });
     let slots = Arc::new(Semaphore::new(MAX_CLIENTS));
     loop {
         let slot = slots.clone().acquire_owned().await?;
@@ -151,7 +152,7 @@ fn respond(request: Request, authorized: bool, greeted: &mut bool, shared: &Shar
         Request::Status {} => Response::Status {
             version: VERSION.into(),
             pid: std::process::id(),
-            uptime_secs: shared.started.elapsed().as_secs(),
+            uptime_secs: SystemTime::now().duration_since(shared.started).unwrap_or_default().as_secs(),
             dev: shared.policy.dev,
         },
         Request::Connect { profile, name, routing, stack } => {
@@ -169,6 +170,7 @@ fn respond(request: Request, authorized: bool, greeted: &mut bool, shared: &Shar
             Ok(()) => Response::Accepted {},
             Err(e) => refuse(e.code(), &e.to_string()),
         },
+        Request::Clean {} => Response::Cleaned { removed: shared.manager.clean() },
     }
 }
 
@@ -203,7 +205,7 @@ mod tests {
     use super::*;
 
     fn shared(f: &crate::session::tests::Fixture) -> Shared {
-        Shared { policy: Policy::dev(501, vec![]), started: Instant::now(), manager: f.mgr.clone() }
+        Shared { policy: Policy::dev(501, vec![]), started: SystemTime::now(), manager: f.mgr.clone() }
     }
 
     fn hello(protocol: u32) -> Request {
