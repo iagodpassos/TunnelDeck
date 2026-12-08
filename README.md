@@ -8,42 +8,82 @@ line clients you already have installed (`openvpn`, `openfortivpn`,
 It is meant for people who need several VPNs, often at the same time:
 
 - **Split tunneling**: each connection only gets its own networks, and is
-  refused if they collide with another one's.
+  refused if they collide with another one's. Addresses that must stay on
+  the local network (the DNS server at home, a printer) stay there.
 - **Split DNS**: each connection's name servers only answer for its own
   domains, and never become the system's.
-- **Credentials stay where they are**: they are read from 1Password, once per
-  connection, and never written to the profiles.
-- **Nothing left behind**: routes and DNS settings are tracked, and leftovers
-  of dead sessions are reported.
+- **Credentials stay out of the profiles**: each connection reads them from
+  a 1Password item, once per connection, or keeps them on the computer, with
+  the passwords in the macOS keychain (on Linux, GNOME Keyring, KWallet or a
+  file encrypted with a master password).
+- **Sign-ins that need you**: one-time codes are typed in the window, and
+  Cisco Secure Access signs in through its identity provider's page, filled
+  in by the app.
+- **Kept connected**: in the hours you choose, a connection that drops is
+  connected again.
+- **Nothing left behind**: routes and DNS settings are recorded before each
+  change and undone on disconnection, also after a crash; leftovers of dead
+  sessions are reported, and those that are TunnelDeck's own are cleaned.
+
+The app speaks English and Brazilian Portuguese, by the system's language.
 
 ## Status
 
-Early development. On macOS it connects OpenVPN, FortiGate SSL VPN, IPsec
-(IKEv1 with XAuth) and Cisco Secure Access (SAML, signed in to in a window
-of its own) profiles through its service, shows the VPNs started by other
-means and looks for leftovers. Linux will follow: CI builds and tests the
-code there, but most of what depends on the operating system is still
-missing.
+On macOS (14.4 or later; built for Apple silicon and Intel) it connects OpenVPN
+(WatchGuard included), FortiGate SSL VPN, IPsec (IKEv1 with a pre-shared key
+and XAuth) and Cisco Secure Access (SAML) through its service, and is used
+every day with real gateways of all four kinds. It also shows the VPNs
+started by other means.
+
+Linux comes next: the Rust code builds and is checked there, but the
+service's network side (netlink, systemd-resolved, XFRM), the packages and a
+look at the app on GNOME and Plasma are still to be done.
 
 ## How it works
 
 | Part | Language | Runs as | What it does |
 | --- | --- | --- | --- |
-| `app/` | C++/Qt 6 | user | tray menu and windows |
+| `app/` | C++/Qt 6 | user | the window, the tray icon and its quick panel, the sign-in page |
 | `crates/tunneldeck-client` | Rust | user | profiles, credentials, connection to the service; linked into the app |
 | `crates/tunneldeckctl` | Rust | user | command line companion |
-| `crates/tunneldeckd` | Rust | root | the service: will run the VPN clients and manage routes and DNS |
+| `crates/tunneldeckd` | Rust | root | the service: runs the VPN clients and manages routes and DNS |
 | `crates/tunneldeck-sys` | Rust | both | what depends on the operating system |
 | `crates/tunneldeck-core` | Rust | both | models, validation, parsers and decisions, without side effects |
 
 The app and the service talk over a Unix socket ([docs/ipc.md](docs/ipc.md)).
-What the service accepts, from whom, and what that does not protect against
-is in [docs/security.md](docs/security.md).
+
+## Security, in short
+
+Changing routes and DNS takes root, so the service runs as root. The full
+model, with what it does not protect against, is in
+[docs/security.md](docs/security.md). In short:
+
+- **Only the user it was installed for**, through the app or
+  `tunneldeckctl` (on macOS, checked by the hash of their code signature),
+  can talk to the service, and it takes only typed requests, every field
+  checked again: never configuration text, command lines or paths.
+- **The service is not a way to root.** It writes each VPN client's
+  configuration itself, from an allowlist (no `up` scripts, plugins or
+  files named by the client), runs root-owned copies of the clients and of
+  the libraries they load, checked against their hashes, and never runs a
+  script from the user's folders.
+- **Secrets stay in memory**: they go from 1Password or the keychain to the
+  service over the socket, and from there to the VPN client through its
+  standard input or its management socket, never a file or a command line.
+  They are not printed in logs or error messages.
+- **What it cannot stop**: a malicious program running as the same user can
+  ask the service for what the app can (connect and disconnect VPNs), but
+  not run anything as root. The app is signed ad hoc, without an Apple
+  developer account: whoever can write to its bundle can change it, and its
+  installer, which asks for an administrator's password, runs from it.
+
+Please report vulnerabilities privately, through GitHub's private
+vulnerability reporting on the repository.
 
 ## Building
 
-You need Rust 1.88+, CMake 3.22+, Ninja and Qt 6.4+ (on macOS, Qt 6.12 and
-macOS 14.4+).
+You need Rust 1.88+, CMake 3.22+, Ninja and Qt 6.4+ with Qt SVG (on macOS,
+Qt 6.12 and macOS 14.4+).
 
 ```sh
 cargo test --workspace
@@ -54,8 +94,10 @@ ctest --test-dir build --output-on-failure
 ```
 
 On macOS, `QT_PREFIX=/path/to/Qt packaging/macos/make_app.sh` builds a
-self-contained `dist/TunnelDeck.app`. The app offers to install the service;
-`Contents/Resources/uninstall-helper.sh`, run with `sudo`, removes it.
+self-contained, universal `dist/TunnelDeck.app` (`ARCHS=arm64` for Apple
+silicon only; Intel needs `rustup target add x86_64-apple-darwin`). The app
+offers to install the service; `Contents/Resources/uninstall-helper.sh`, run
+with `sudo`, removes it.
 
 To work on the service without installing it, run `tunneldeckd --dev` and
 point the tools at its socket: `tunneldeckctl status --socket PATH`, or
@@ -67,7 +109,13 @@ point the tools at its socket: `tunneldeckctl status --socket PATH`, or
 tunneldeckctl doctor                 # are the VPN clients installed?
 tunneldeckctl import ~/bin/vpn       # profiles from shell wrappers (add --write to save)
 tunneldeckctl status                 # service, profiles and what is connected
+tunneldeckctl connect acme           # connect, typing a one-time code if asked
+tunneldeckctl sessions               # the service's connections in detail
+tunneldeckctl disconnect acme
+tunneldeckctl fetch acme             # which credential fields are filled (never their values)
+tunneldeckctl secret acme            # save the password of a profile kept on this computer
 tunneldeckctl audit                  # leftovers of dead sessions
+tunneldeckctl clean                  # remove those that are TunnelDeck's own
 tunneldeckctl snapshot save before   # then connect and disconnect something...
 tunneldeckctl snapshot diff before   # ...and see whether anything was left behind
 ```
