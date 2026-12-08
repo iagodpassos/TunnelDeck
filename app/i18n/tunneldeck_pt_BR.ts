@@ -702,6 +702,10 @@
             <translation>Os programas que as conexões usam. O TunnelDeck procura onde o Homebrew e o sistema os instalam.</translation>
         </message>
         <message>
+            <source>The programs the connections run. TunnelDeck looks for them where the system puts them.</source>
+            <translation>Os programas que as conexões usam. O TunnelDeck procura onde o sistema os instala.</translation>
+        </message>
+        <message>
             <source>Looking…</source>
             <translation>Procurando…</translation>
         </message>
@@ -2302,6 +2306,26 @@
             <translation>o serviço deu uma resposta inesperada</translation>
         </message>
         <message>
+            <source>%1 is not supported on this system yet</source>
+            <translation>%1 ainda não é possível neste sistema</translation>
+        </message>
+        <message>
+            <source>reading the routing table</source>
+            <translation>ler a tabela de rotas</translation>
+        </message>
+        <message>
+            <source>reading the DNS configuration</source>
+            <translation>ler a configuração de DNS</translation>
+        </message>
+        <message>
+            <source>changing routes and DNS</source>
+            <translation>mudar rotas e DNS</translation>
+        </message>
+        <message>
+            <source>configuring a tunnel's interface</source>
+            <translation>configurar a interface de um túnel</translation>
+        </message>
+        <message>
             <source>%1 reads its credentials from 1Password, which is turned off in TunnelDeck's settings</source>
             <translation>%1 lê as credenciais do 1Password, que está desligado nos ajustes do TunnelDeck</translation>
         </message>
@@ -2336,6 +2360,22 @@
         <message>
             <source>the keyring (GNOME Keyring or KWallet): %1</source>
             <translation>o chaveiro (GNOME Keyring ou KWallet): %1</translation>
+        </message>
+        <message>
+            <source>it was not unlocked</source>
+            <translation>ele não foi destrancado</translation>
+        </message>
+        <message>
+            <source>it is locked</source>
+            <translation>ele está trancado</translation>
+        </message>
+        <message>
+            <source>none is running in this session</source>
+            <translation>nenhum está rodando nesta sessão</translation>
+        </message>
+        <message>
+            <source>it has no default collection</source>
+            <translation>ele não tem uma coleção padrão</translation>
         </message>
         <message>
             <source>this system has no keychain TunnelDeck can use</source>
@@ -2669,6 +2709,10 @@
                 <numerusform>%n senha guardada.</numerusform>
                 <numerusform>%n senhas guardadas.</numerusform>
             </translation>
+        </message>
+        <message>
+            <source>None kept yet.</source>
+            <translation>Nenhuma senha guardada ainda.</translation>
         </message>
         <message>
             <source>In the macOS keychain, as TunnelDeck's. %1</source>

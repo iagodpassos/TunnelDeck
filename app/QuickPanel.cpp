@@ -230,21 +230,8 @@ void ConnectionTile::set(const ConnectionRow &row, const AppState &state, qint64
 
 // ---- QuickPanel
 
-namespace {
-
-// Qt 6.12.0 closes a popup shown while the app is in the background as soon
-// as the app comes forward, even its own: macOS does that only once a window
-// is on the screen. On a Mac the panel floats instead, and goes away by hand.
-#ifdef Q_OS_MACOS
-constexpr Qt::WindowFlags PanelFlags = Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint;
-#else
-constexpr Qt::WindowFlags PanelFlags = Qt::Popup | Qt::FramelessWindowHint;
-#endif
-
-} // namespace
-
 QuickPanel::QuickPanel(QWidget *parent)
-    : QWidget(parent, PanelFlags)
+    : QWidget(parent, Platform::trayPanelFlags())
 {
     setAttribute(Qt::WA_TranslucentBackground);
     setFixedWidth(Width);
@@ -384,6 +371,7 @@ QuickPanel::QuickPanel(QWidget *parent)
     m_service->hide();
     m_primary->hide();
     m_leftovers->hide();
+    Platform::prepareTrayPanel(this);
 }
 
 void QuickPanel::wire(ConnectionTile *tile)
@@ -535,7 +523,8 @@ void QuickPanel::popUp(const QRect &anchor)
     int y = below ? (anchor.isValid() ? anchor.bottom() + 6 : at.y() + 10) : (anchor.isValid() ? anchor.top() : at.y()) - height() - 6;
     x = std::clamp(x, room.left() + 6, room.right() - width() - 6);
     y = std::clamp(y, room.top() + 4, qMax(room.top() + 4, room.bottom() - height() - 4));
-    move(x, y);
+    if (!Platform::placeByTray(this, at))
+        move(x, y);
     Platform::bringToFront(this);
 }
 

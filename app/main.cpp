@@ -10,6 +10,7 @@
 #include "SettingsStore.h"
 #include "Translations.h"
 #include "TrayController.h"
+#include "ui/Theme.h"
 
 #include <QApplication>
 #include <QIcon>
@@ -17,7 +18,10 @@
 #include <QJsonArray>
 #include <QLockFile>
 #include <QMessageBox>
+#include <QPalette>
 #include <QStandardPaths>
+
+#include <optional>
 
 namespace {
 
@@ -63,6 +67,18 @@ int main(int argc, char **argv)
     Reopen::remember();
     Translations::install();
     Platform::becomeTrayApp();
+    // GNOME asks for dark through its portal but gives Qt a light palette:
+    // this one, then, and the one Qt had back when it asks for light again.
+    // Where the palette already follows (Plasma, the Mac) nothing changes.
+    Platform::watchColorScheme([given = std::optional<QPalette>()](bool dark) mutable {
+        if (dark && !given && !Theme::isDark(nullptr)) {
+            given = QApplication::palette();
+            QApplication::setPalette(Theme::palette(true));
+        } else if (!dark && given) {
+            QApplication::setPalette(*given);
+            given.reset();
+        }
+    });
 
     // a second instance would only add a second icon
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
@@ -190,7 +206,7 @@ int main(int argc, char **argv)
     });
 
     // GNOME has no tray without an extension: the window is the app there
-    const bool hasTray = QSystemTrayIcon::isSystemTrayAvailable();
+    const bool hasTray = TrayController::isAvailable();
     QApplication::setQuitOnLastWindowClosed(!hasTray);
     if (hasTray)
         tray.show();

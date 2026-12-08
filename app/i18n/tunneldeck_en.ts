@@ -702,6 +702,10 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>The programs the connections run. TunnelDeck looks for them where the system puts them.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Looking…</source>
             <translation type="unfinished" />
         </message>
@@ -2302,6 +2306,26 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>%1 is not supported on this system yet</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>reading the routing table</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>reading the DNS configuration</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>changing routes and DNS</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>configuring a tunnel's interface</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>%1 reads its credentials from 1Password, which is turned off in TunnelDeck's settings</source>
             <translation type="unfinished" />
         </message>
@@ -2335,6 +2359,22 @@
         </message>
         <message>
             <source>the keyring (GNOME Keyring or KWallet): %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>it was not unlocked</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>it is locked</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>none is running in this session</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>it has no default collection</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -2669,6 +2709,10 @@
                 <numerusform>%n password kept.</numerusform>
                 <numerusform>%n passwords kept.</numerusform>
             </translation>
+        </message>
+        <message>
+            <source>None kept yet.</source>
+            <translation type="unfinished" />
         </message>
         <message>
             <source>In the macOS keychain, as TunnelDeck's. %1</source>

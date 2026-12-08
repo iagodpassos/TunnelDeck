@@ -1,10 +1,11 @@
 #include "TrayIcon.h"
 
+#include "Platform.h"
+
 #include <QFont>
 #include <QGuiApplication>
 #include <QPainter>
 #include <QPainterPath>
-#include <QPalette>
 
 namespace {
 
@@ -95,12 +96,7 @@ int TrayIcon::frames(Kind kind)
 QIcon TrayIcon::make(Kind kind, int connected, int frame)
 {
     const QString count = connected > 0 ? QString::number(connected) : QString();
-#ifdef Q_OS_MACOS
-    // a template image: macOS picks the color
-    const QColor color = Qt::black;
-#else
-    const QColor color = QGuiApplication::palette().color(QPalette::WindowText);
-#endif
+    const QColor color = Platform::trayColor();
     QIcon icon;
     for (int scale : {1, 2, 3})
         icon.addPixmap(draw(kind, count, frame, color, scale));

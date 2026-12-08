@@ -47,7 +47,20 @@ if(APPLE)
     "-framework AppKit" "-framework WebKit" "-framework CoreFoundation" "-framework UserNotifications"
     "-framework Security" "-framework SystemConfiguration" "-framework Network" "-framework ServiceManagement")
 else()
-  target_sources(app_core PRIVATE linux/Notifier.cpp linux/Platform.cpp linux/SamlBrowser.cpp)
+  target_sources(app_core PRIVATE
+    linux/Notifier.cpp linux/Platform.cpp linux/SamlBrowser.cpp linux/StatusNotifier.cpp linux/StatusNotifier.h)
+  # the desktop portal for its dark appearance, the tray, the notifications
+  find_package(Qt6 REQUIRED COMPONENTS DBus)
+  target_link_libraries(app_core PRIVATE Qt6::DBus)
+  # the quick panel by the tray icon on Wayland, where Plasma (and the
+  # compositors of wlroots) let a layer say where it goes; without it, the
+  # panel is a window that the desktop places
+  find_package(LayerShellQt 6 CONFIG QUIET)
+  if(LayerShellQt_FOUND)
+    target_link_libraries(app_core PRIVATE LayerShellQt::Interface)
+    target_compile_definitions(app_core PRIVATE TUNNELDECK_LAYER_SHELL)
+  endif()
+  message(STATUS "Quick panel as a Wayland layer (layer-shell-qt): ${LayerShellQt_FOUND}")
 endif()
 target_include_directories(app_core
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}

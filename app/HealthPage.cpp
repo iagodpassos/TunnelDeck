@@ -149,20 +149,27 @@ HealthPage::HealthPage(QWidget *parent)
     auto *toolsHead = new QHBoxLayout;
     toolsHead->addWidget(new Ui::Text(tr("Tools"), 1.15, QFont::DemiBold), 1);
     toolsHead->addWidget(m_toolsRefresh);
-    auto *toolsIntro = new Ui::Text(tr("The programs the connections run. TunnelDeck looks for them where Homebrew "
-                                       "and the system put them."),
-                                    0.95, QFont::Normal, Ui::Text::Ink::Secondary);
+#ifdef Q_OS_MACOS
+    const QString lookIn =
+        tr("The programs the connections run. TunnelDeck looks for them where Homebrew and the system put them.");
+#else
+    const QString lookIn = tr("The programs the connections run. TunnelDeck looks for them where the system puts them.");
+#endif
+    auto *toolsIntro = new Ui::Text(lookIn, 0.95, QFont::Normal, Ui::Text::Ink::Secondary);
     toolsIntro->setWordWrap(true);
     auto *tools = new QWidget;
     m_tools = new QVBoxLayout(tools);
     m_tools->setContentsMargins(0, 0, 0, 0);
     m_tools->setSpacing(8);
     m_tools->addWidget(new Ui::Text(tr("Looking…"), 1.0, QFont::Normal, Ui::Text::Ink::Faint));
+#ifdef Q_OS_MACOS
+    // the distributions' programs belong to root already
     auto *toolsNote = new Ui::Text(tr("The service runs copies of its own of these programs, made when it was "
                                       "installed, which only root can change: updating them with Homebrew changes "
                                       "nothing for it until you use Install Again above."),
                                    0.9, QFont::Normal, Ui::Text::Ink::Faint);
     toolsNote->setWordWrap(true);
+#endif
 
     auto *inside = new QWidget;
     auto *layout = new QVBoxLayout(inside);
@@ -180,7 +187,9 @@ HealthPage::HealthPage(QWidget *parent)
     layout->addLayout(toolsHead);
     layout->addWidget(toolsIntro);
     layout->addWidget(tools);
+#ifdef Q_OS_MACOS
     layout->addWidget(toolsNote);
+#endif
     layout->addStretch(1);
 
     auto *area = new QScrollArea;

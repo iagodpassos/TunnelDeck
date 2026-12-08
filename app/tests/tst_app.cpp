@@ -8,6 +8,7 @@
 #include "MainWindow.h"
 #include "Notices.h"
 #include "Notifier.h"
+#include "Platform.h"
 #include "Preferences.h"
 #include "ProfileForm.h"
 #include "QuickPanel.h"
@@ -28,6 +29,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -46,6 +48,14 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimeEdit>
+
+#ifdef Q_OS_LINUX
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#endif
+
+#include <memory>
+#include <optional>
 
 using namespace Qt::StringLiterals;
 
@@ -1078,6 +1088,49 @@ private slots:
         QCOMPARE(TrayController::kindOf(none), K::Idle);
     }
 
+#ifdef Q_OS_LINUX
+    void trayColorIsThePanels()
+    {
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        const QByteArray names[] = {"XDG_CURRENT_DESKTOP", "XDG_CONFIG_HOME", "XDG_DATA_HOME"};
+        QList<std::pair<QByteArray, std::optional<QByteArray>>> saved;
+        for (const QByteArray &name : names)
+            saved.append({name, qEnvironmentVariableIsSet(name) ? std::optional(qgetenv(name)) : std::nullopt});
+        const auto restore = qScopeGuard([&saved] {
+            for (const auto &[name, value] : saved)
+                value ? qputenv(name, *value) : qunsetenv(name);
+        });
+        qputenv("XDG_CONFIG_HOME", home.filePath(u"config"_s).toLocal8Bit());
+        qputenv("XDG_DATA_HOME", home.filePath(u"data"_s).toLocal8Bit());
+        const auto write = [&home](const QString &path, const QByteArray &text) {
+            QDir().mkpath(QFileInfo(home.filePath(path)).path());
+            QFile f(home.filePath(path));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(text);
+        };
+        const QColor windows = QApplication::palette().color(QPalette::WindowText);
+
+        // Plasma's dark panel over light windows: the style's own colors,
+        // here from the global theme
+        qputenv("XDG_CURRENT_DESKTOP", "KDE");
+        write(u"config/kdedefaults/plasmarc"_s, "[Theme]\nname=night\n");
+        write(u"data/plasma/desktoptheme/night/colors"_s,
+              "[Colors:Window]\nBackgroundNormal=32,35,38\nForegroundNormal=252,252,252\n");
+        QCOMPARE(Platform::trayColor(), QColor(252, 252, 252));
+        // the user's own choice wins; a style without colors follows the
+        // color scheme, as the windows do
+        write(u"config/plasmarc"_s, "[Theme]\nname=default\n");
+        QCOMPARE(Platform::trayColor(), windows);
+
+        // GNOME's top bar is dark in light mode too
+        qputenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME");
+        QVERIFY(Platform::trayColor().lightness() > 200);
+        qputenv("XDG_CURRENT_DESKTOP", "XFCE");
+        QCOMPARE(Platform::trayColor(), windows);
+    }
+#endif
+
     void notices()
     {
         Notices notices;
@@ -1131,15 +1184,51 @@ private slots:
         QVERIFY(changes.withdrawn.contains(u"state-yard"_s));
         QVERIFY(changes.posted.isEmpty());
 
-        // a plain binary has no notification center: the tray icon shows it
+        // a plain binary has no notification center, nor has a desktop
+        // without a notification server: the tray icon shows it
+#ifdef Q_OS_LINUX
+        if (QDBusConnectionInterface *bus = QDBusConnection::sessionBus().interface();
+            bus && bus->isServiceRegistered(u"org.freedesktop.Notifications"_s))
+            return;
+#endif
         Notifier notifier;
         QSignalSpy fallback(&notifier, &Notifier::fallback);
         QSignalSpy clicked(&notifier, &Notifier::clicked);
         notifier.post({u"state-depot"_s, u"Depot went down"_s, u"x"_s, u"depot"_s, u"depot"_s, Notice::Action::Open});
-        QCOMPARE(fallback.size(), 1);
+        QTRY_COMPARE(fallback.size(), 1);
         notifier.fallbackClicked();
         QCOMPARE(clicked.size(), 1);
         QCOMPARE(clicked[0][0].toString(), u"depot"_s);
+    }
+
+    // Linux, from the desktop tests (TD_DESKTOP_NOTIFY): notices on the real
+    // desktop, which those tests look at and click
+    void desktopNotices()
+    {
+#ifdef Q_OS_LINUX
+        if (qEnvironmentVariableIsEmpty("TD_DESKTOP_NOTIFY"))
+            QSKIP("only from the desktop tests");
+        // the app's, as main() sets it: its picture goes with each notice
+        QGuiApplication::setWindowIcon(QIcon(u":/icon/tunneldeck.svg"_s));
+        const auto restore = qScopeGuard([] { QGuiApplication::setWindowIcon({}); });
+        Notifier notifier;
+        QSignalSpy clicked(&notifier, &Notifier::clicked);
+        QSignalSpy fallback(&notifier, &Notifier::fallback);
+        // shown, then withdrawn
+        notifier.post({u"state-lab"_s, u"Lab went down"_s, u"Soon withdrawn"_s, u"lab"_s, u"lab"_s,
+                       Notice::Action::Open});
+        QTest::qWait(5000);
+        notifier.withdraw({u"state-lab"_s});
+        QTest::qWait(2000);
+        // a name with an ampersand, and what looks like markup: text, as given
+        notifier.post({u"state-branch"_s, u"Branch & Co went down"_s, u"<b>Not bold</b> & plain"_s, u"branch"_s,
+                       u"branch"_s, Notice::Action::Open});
+        QTRY_VERIFY_WITH_TIMEOUT(clicked.size() == 1, 40000);
+        QCOMPARE(clicked[0][0].toString(), u"branch"_s);
+        QCOMPARE(fallback.size(), 0);
+#else
+        QSKIP("Linux only");
+#endif
     }
 
     void healthCleansUp()
@@ -1369,13 +1458,9 @@ private slots:
         SettingsPage settings(&store);
         settings.setData(store.data);
         QCOMPARE(settings.clickChoice(false)->current(), 1);
-#ifdef Q_OS_MACOS
         QCOMPARE(settings.clickChoice(true)->current(), 0);
         settings.clickChoice(true)->setCurrent(1);
         QCOMPARE(Preferences::onClick(true), Preferences::Click::Panel);
-#else
-        QVERIFY(!settings.clickChoice(true));
-#endif
         settings.clickChoice(false)->setCurrent(0);
         QCOMPARE(Preferences::onClick(false), Preferences::Click::Window);
     }

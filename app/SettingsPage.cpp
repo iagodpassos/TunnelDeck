@@ -256,16 +256,13 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     QVBoxLayout *iconBox = nullptr;
 #ifdef Q_OS_MACOS
     const QString iconTitle = tr("Menu Bar Icon");
-    // the menu bar has no menu of its own to give the right button
-    const int clicks = 2;
 #else
     const QString iconTitle = tr("Tray Icon");
-    // the system's menu has the right button
-    const int clicks = 1;
 #endif
     Ui::Card *icon = group(Icons::Name::Pointer, iconTitle, tr("What a click on TunnelDeck's icon opens."), &iconBox);
+    // the icon has no menu of its own: both buttons are the app's
     const QString clickNames[] = {tr("Click"), tr("Right click")};
-    for (int i = 0; i < clicks; ++i) {
+    for (int i = 0; i < 2; ++i) {
         auto *choice = new Ui::Segmented({tr("TunnelDeck Window"), tr("Quick Panel")});
         choice->setAccessibleDescription(clickNames[i]);
         connect(choice, &Ui::Segmented::currentChanged, this, [right = i == 1](int index) {
@@ -599,7 +596,8 @@ void SettingsPage::fillSecrets()
     m_vaultState->hide();
     m_vaultState->setInk(Ui::Text::Ink::Secondary);
 
-    const QString count = tr("%n password(s) kept.", nullptr, stored);
+    // "0 senha guardada" would be Portuguese's plural rule, but no one says it
+    const QString count = stored == 0 ? tr("None kept yet.") : tr("%n password(s) kept.", nullptr, stored);
     if (kind == u"keychain") {
         m_vaultWhere->setText(tr("In the macOS keychain, as TunnelDeck's. %1").arg(count));
         m_vaultHint->setText(tr("After an update of TunnelDeck, macOS may ask once whether it may read them: choose "

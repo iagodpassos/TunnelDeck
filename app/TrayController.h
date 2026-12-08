@@ -11,6 +11,8 @@
 
 #include <optional>
 
+class StatusNotifier;
+
 // The tray icon, its menu and its quick panel.
 //
 // A click opens the quick panel; a right click, the menu. The menu only uses
@@ -22,6 +24,9 @@ class TrayController : public QObject
 
 public:
     explicit TrayController(QObject *parent = nullptr);
+
+    // whether the desktop has a tray to put the icon in
+    static bool isAvailable();
 
     void show();
     const QMenu &menu() const { return m_menu; }
@@ -59,6 +64,10 @@ signals:
     void installRequested();
     void messageClicked();
 
+protected:
+    // the glyph takes the desktop's colors, which change with its theme
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
     // nullopt: the state could not be read
     void update(std::optional<AppState> state);
@@ -69,9 +78,17 @@ private:
     void menuClosed();
     void togglePanel();
     void animate();
+    void setIcon(const QIcon &icon);
+    // where the panel goes: the icon, or the click on it
+    QRect anchor() const;
 
     QMenu m_menu;
     QSystemTrayIcon m_icon;
+    // Linux: the app's own icon in the tray, in place of m_icon, where the
+    // tray takes it
+    StatusNotifier *m_item = nullptr;
+    // where the tray said its icon was clicked
+    QPoint m_clickedAt;
     QuickPanel m_panel;
     std::optional<AppState> m_state;
     bool m_failed = false;

@@ -93,6 +93,12 @@ const char *const Texts[] = {
                       "%1 was not found when the service was installed: install it, then click Update… in TunnelDeck"),
     QT_TRANSLATE_NOOP("ServiceText", "%1: it changed since it was found"),
     QT_TRANSLATE_NOOP("ServiceText", "the service gave an unexpected answer"),
+    // what this system does not do yet (Linux, before its turn)
+    QT_TRANSLATE_NOOP("ServiceText", "%1 is not supported on this system yet"),
+    QT_TRANSLATE_NOOP("ServiceText", "reading the routing table"),
+    QT_TRANSLATE_NOOP("ServiceText", "reading the DNS configuration"),
+    QT_TRANSLATE_NOOP("ServiceText", "changing routes and DNS"),
+    QT_TRANSLATE_NOOP("ServiceText", "configuring a tunnel's interface"),
     // the app's side: the credentials and the service
     QT_TRANSLATE_NOOP("ServiceText", "%1 reads its credentials from 1Password, which is turned off in TunnelDeck's settings"),
     QT_TRANSLATE_NOOP("ServiceText", "the passwords file is locked: its master password is needed"),
@@ -103,6 +109,10 @@ const char *const Texts[] = {
     QT_TRANSLATE_NOOP("ServiceText", "it is damaged"),
     QT_TRANSLATE_NOOP("ServiceText", "it exists already"),
     QT_TRANSLATE_NOOP("ServiceText", "the keyring (GNOME Keyring or KWallet): %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "it was not unlocked"),
+    QT_TRANSLATE_NOOP("ServiceText", "it is locked"),
+    QT_TRANSLATE_NOOP("ServiceText", "none is running in this session"),
+    QT_TRANSLATE_NOOP("ServiceText", "it has no default collection"),
     QT_TRANSLATE_NOOP("ServiceText", "this system has no keychain TunnelDeck can use"),
     QT_TRANSLATE_NOOP("ServiceText", "%1 is not filled in for this connection"),
     QT_TRANSLATE_NOOP("ServiceText", "its credentials are not kept on this computer"),

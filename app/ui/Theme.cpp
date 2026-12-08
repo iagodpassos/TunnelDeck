@@ -87,6 +87,33 @@ const Theme::Surfaces &Theme::surfaces(bool dark)
     return dark ? darkOnes : light;
 }
 
+QPalette Theme::palette(bool dark)
+{
+    const Surfaces &s = surfaces(dark);
+    // the shades Fusion draws its edges with, worked out from these two
+    QPalette p(s.card, s.window);
+    const auto set = [&p](QPalette::ColorRole role, const QColor &color, const QColor &disabled) {
+        p.setColor(QPalette::Active, role, color);
+        p.setColor(QPalette::Inactive, role, color);
+        p.setColor(QPalette::Disabled, role, disabled);
+    };
+    set(QPalette::Window, s.window, s.window);
+    set(QPalette::WindowText, s.text, s.text3);
+    set(QPalette::Base, s.card, s.window);
+    set(QPalette::AlternateBase, s.sunken, s.sunken);
+    set(QPalette::Text, s.text, s.text3);
+    set(QPalette::PlaceholderText, s.text3, s.text3);
+    set(QPalette::Button, s.card, s.window);
+    set(QPalette::ButtonText, s.text, s.text3);
+    set(QPalette::Highlight, s.accent, s.sunken);
+    set(QPalette::HighlightedText, QColor(Qt::white), s.text3);
+    set(QPalette::ToolTipBase, s.card, s.card);
+    set(QPalette::ToolTipText, s.text, s.text);
+    set(QPalette::Link, s.accent, s.text3);
+    set(QPalette::LinkVisited, s.accent, s.text3);
+    return p;
+}
+
 QColor Theme::fill(Tone tone, bool dark)
 {
     return QColor(colorsOf(tone, dark).fill);

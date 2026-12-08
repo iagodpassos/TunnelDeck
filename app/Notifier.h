@@ -5,8 +5,8 @@
 #include <QObject>
 
 // Shows notices as the system's notifications: the Notification Center on
-// macOS, through the tray icon elsewhere (and for a copy of the app that is
-// not a bundle).
+// macOS, the desktop's on Linux; through the tray icon where there is none
+// (and for a copy of the app that is not a bundle).
 class Notifier : public QObject
 {
     Q_OBJECT
@@ -29,7 +29,8 @@ signals:
     void fallback(const QString &title, const QString &body);
 
 private:
-    // macOS: the delegate that hears the clicks
+    // macOS: the delegate that hears the clicks; Linux: the desktop's
+    // notifications
     void *m_native = nullptr;
     Notice m_last;
 };

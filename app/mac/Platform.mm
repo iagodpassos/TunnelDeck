@@ -8,6 +8,26 @@
 #import <Network/Network.h>
 #import <ServiceManagement/ServiceManagement.h>
 
+QColor Platform::trayColor()
+{
+    return Qt::black;
+}
+
+// Qt 6.12.0 closes a popup shown while the app is in the background as soon
+// as the app comes forward, even its own: macOS does that only once a window
+// is on the screen. On a Mac the panel floats instead, and goes away by hand.
+Qt::WindowFlags Platform::trayPanelFlags()
+{
+    return Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint;
+}
+
+void Platform::prepareTrayPanel(QWidget *) {}
+
+bool Platform::placeByTray(QWidget *, QPoint)
+{
+    return false;
+}
+
 void Platform::becomeTrayApp()
 {
     // LSUIElement already does this for the bundle; this covers running the
@@ -94,6 +114,9 @@ void Platform::watchNetwork(std::function<void(bool online)> changed)
     });
     nw_path_monitor_start(monitor);
 }
+
+// the system's palette changes with the appearance
+void Platform::watchColorScheme(std::function<void(bool)>) {}
 
 namespace {
 

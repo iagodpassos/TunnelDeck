@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QPalette>
 #include <QString>
 #include <QStringList>
 
@@ -43,6 +44,9 @@ struct Surfaces
 // pick.
 bool isDark(const QWidget *widget);
 const Surfaces &surfaces(bool dark);
+// A whole palette in those colors, for a desktop that asks for dark but
+// gives Qt no palette to match (GNOME).
+QPalette palette(bool dark);
 
 // For dots, rings and bars.
 QColor fill(Tone tone, bool dark);

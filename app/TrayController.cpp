@@ -3,7 +3,11 @@
 #include "Describe.h"
 #include "Preferences.h"
 #include "ui/Widgets.h"
+#ifdef Q_OS_LINUX
+#include "linux/StatusNotifier.h"
+#endif
 
+#include <QEvent>
 #include <QGuiApplication>
 #include <QPainter>
 
@@ -32,14 +36,39 @@ QIcon avatarIcon(const ConnectionRow &row, const AppState &state)
 
 } // namespace
 
+bool TrayController::isAvailable()
+{
+#ifdef Q_OS_LINUX
+    if (StatusNotifier::isAvailable())
+        return true;
+#endif
+    return QSystemTrayIcon::isSystemTrayAvailable();
+}
+
 TrayController::TrayController(QObject *parent)
     : QObject(parent)
 {
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS)
     // with a menu set, macOS would open it on any click; both clicks open
     // the window or the quick panel there
 #else
-    m_icon.setContextMenu(&m_menu);
+#ifdef Q_OS_LINUX
+    // as on a Mac: the tray tells of both clicks, and where they were
+    if (StatusNotifier::isAvailable()) {
+        m_item = new StatusNotifier(this);
+        connect(m_item, &StatusNotifier::clicked, this, [this](QPoint at) {
+            m_clickedAt = at;
+            click(false);
+        });
+        connect(m_item, &StatusNotifier::rightClicked, this, [this](QPoint at) {
+            m_clickedAt = at;
+            click(true);
+        });
+    }
+#endif
+    // a tray of old: the system's menu has the right button
+    if (!m_item)
+        m_icon.setContextMenu(&m_menu);
 #endif
     connect(&m_icon, &QSystemTrayIcon::activated, this, &TrayController::activated);
     connect(&m_menu, &QMenu::aboutToShow, this, [this] {
@@ -65,14 +94,48 @@ TrayController::TrayController(QObject *parent)
 
     connect(&m_icon, &QSystemTrayIcon::messageClicked, this, &TrayController::messageClicked);
     connect(&m_frames, &QTimer::timeout, this, &TrayController::animate);
-    m_icon.setIcon(TrayIcon::make(TrayIcon::Kind::Idle));
+    setIcon(TrayIcon::make(TrayIcon::Kind::Idle));
     m_icon.setToolTip(QStringLiteral("TunnelDeck"));
+#ifndef Q_OS_MACOS
+    qApp->installEventFilter(this);
+#endif
     rebuild();
+}
+
+bool TrayController::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == qApp && event->type() == QEvent::ApplicationPaletteChange)
+        setIcon(TrayIcon::make(m_kind, m_count, m_frame));
+    return QObject::eventFilter(watched, event);
 }
 
 void TrayController::show()
 {
+#ifdef Q_OS_LINUX
+    if (m_item) {
+        m_item->show();
+        return;
+    }
+#endif
     m_icon.show();
+}
+
+void TrayController::setIcon(const QIcon &icon)
+{
+#ifdef Q_OS_LINUX
+    if (m_item) {
+        m_item->setIcon(icon);
+        return;
+    }
+#endif
+    m_icon.setIcon(icon);
+}
+
+QRect TrayController::anchor() const
+{
+    if (m_item)
+        return QRect(m_clickedAt, QSize(1, 1));
+    return m_icon.geometry();
 }
 
 void TrayController::showMessage(const QString &title, const QString &body)
@@ -120,21 +183,29 @@ void TrayController::update(std::optional<AppState> state)
         m_kind = kind;
         m_count = count;
         m_frame = 0;
-        m_icon.setIcon(TrayIcon::make(kind, count));
+        setIcon(TrayIcon::make(kind, count));
         const int frames = TrayIcon::frames(kind);
         if (frames > 1)
             m_frames.start(kind == TrayIcon::Kind::Busy ? 140ms : 700ms);
         else
             m_frames.stop();
     }
-    m_icon.setToolTip(m_state ? QStringLiteral("TunnelDeck: ") + Describe::summary(*m_state) : QStringLiteral("TunnelDeck"));
+    const QString summary = m_state ? Describe::summary(*m_state) : QString();
+#ifdef Q_OS_LINUX
+    if (m_item) {
+        m_item->setToolTip(QStringLiteral("TunnelDeck"), summary);
+        // what waits for the user shows even among the hidden icons
+        m_item->setNeedsAttention(kind == TrayIcon::Kind::Input);
+    }
+#endif
+    m_icon.setToolTip(summary.isEmpty() ? QStringLiteral("TunnelDeck") : QStringLiteral("TunnelDeck: ") + summary);
     changed();
 }
 
 void TrayController::animate()
 {
     m_frame = (m_frame + 1) % TrayIcon::frames(m_kind);
-    m_icon.setIcon(TrayIcon::make(m_kind, m_count, m_frame));
+    setIcon(TrayIcon::make(m_kind, m_count, m_frame));
 }
 
 void TrayController::activated(QSystemTrayIcon::ActivationReason reason)
@@ -188,7 +259,7 @@ void TrayController::togglePanel()
     if (m_panel.justClosed())
         return;
     emit refreshRequested();
-    m_panel.popUp(m_icon.geometry());
+    m_panel.popUp(anchor());
 }
 
 void TrayController::changed()
