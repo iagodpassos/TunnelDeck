@@ -154,6 +154,11 @@ at a time, and never the one the scripts start:
 - Its `strongswan.conf` is the service's, in a directory only root can
   enter, named with `STRONGSWAN_CONF`; the one in the Homebrew prefix, and
   the `strongswan.d` files beside it, belong to the user and are never read.
+  On Linux it, the VICI socket and what charon logs are
+  `/run/charon.tunneldeck-<id>.*` (new files of mode 0600 in root's `/run`):
+  Debian's and Ubuntu's AppArmor profile for charon lets it in there and in
+  no other place of the service's. The system's `/etc/strongswan.conf` is
+  not read either.
   It loads only the plugins it lists (`charon.load`): no `stroke` (which
   reads `ipsec.conf` and `ipsec.secrets`), no `updown` (which runs a script
   as root), no `osx-attr` or `resolve` (which would hand the system's DNS to
@@ -165,10 +170,18 @@ at a time, and never the one the scripts start:
   connection is built from checked fields (hosts, identities, networks,
   proposals), never from text the client sends.
 - Routes are the service's (`install_routes = no`); charon only puts the
-  virtual address on an interface of its own.
+  virtual address on an interface of its own. On Linux the service makes
+  that interface before charon starts, an XFRM interface (`tdipsec0`,
+  IPv4 only) whose id charon puts on the tunnel's SAs and policies
+  (`if_id_in`, `if_id_out`): the policies then hold only for what the routes
+  send into it, so a remote network of `0.0.0.0/0` takes nothing else. No
+  routing rule either (`routing_table = 0`): one that a killed charon left
+  would stay behind.
 - A one-time code, when the gateway asks for one, goes to `/etc/ipsec.otp`
   (root's directory, a new file of mode 0600), where the patched charon reads
-  it and deletes it; one left over is deleted when the session ends. The
+  it and deletes it; one left over is deleted when the session ends (on
+  Linux, the distribution's AppArmor profile does not let charon read it:
+  the patched build there is for later). The
   patch alone is not enough for a code sent by email: charon gives an IKEv1
   login 30 s after the first round (`HALF_OPEN_IKE_SA_TIMEOUT`, not an
   option), so its build must raise that too (120 s covers the 90 s the
@@ -182,7 +195,10 @@ at a time, and never the one the scripts start:
   address and the remote networks it recorded in the journal (never a
   flush), and only when no charon runs, since what is there could then be
   another's. It checks the policies are gone by listing them (`-DP`), never
-  the SAs, whose listing holds their keys.
+  the SAs, whose listing holds their keys. On Linux it does the same with
+  `/usr/sbin/ip xfrm`: the SAs by the hosts, the policies by the virtual
+  address and the interface's id, so another program's policy with the same
+  networks is left alone; the interface goes when the session ends.
 
 Cisco Secure Access runs through openconnect, one per session, and never
 alongside one the service did not start (a script's):

@@ -35,10 +35,12 @@ and XAuth) and Cisco Secure Access (SAML) through its service, and is used
 every day with real gateways of all four kinds. It also shows the VPNs
 started by other means.
 
-On Linux the app runs on GNOME and Plasma, and the service is in place:
-routes and interfaces over netlink, split DNS through systemd-resolved,
-installed as a systemd unit. Connecting the four kinds of VPN there, and the
-packages, are still to be done.
+On Linux the app runs on GNOME and Plasma, and the service, installed as a
+systemd unit, connects OpenVPN, FortiGate SSL VPN and IPsec, tried with real
+gateways on Debian 13: routes and interfaces over netlink, split DNS through
+systemd-resolved, an XFRM interface of its own for IPsec. The Cisco sign-in
+page runs on Qt WebEngine; a Cisco connection there, and the packages, are
+still to be done.
 
 ## How it works
 
@@ -109,6 +111,15 @@ default. The installed app offers to install the service, asking for the
 password through polkit; `libexec/tunneldeck/uninstall-service`, run with
 `sudo`, removes it. Split DNS needs systemd-resolved: without it the routes
 still go in, and the app warns that the client's names do not resolve.
+
+The VPN clients come from the distribution. On Debian and Ubuntu: `openvpn`,
+`openfortivpn`, `openconnect` and, for IPsec, `strongswan-charon` with
+`strongswan-swanctl` (its VICI plugin), `libcharon-extauth-plugins` (XAuth)
+and `libcharon-extra-plugins` (Unity). The service runs a charon of its own
+and refuses IPsec while another runs: `strongswan-starter` and
+`strongswan.service` are not needed and should stay stopped. The Cisco
+sign-in page needs Qt WebEngine (`qt6-webengine-dev` to build); without it
+the app builds without Cisco.
 
 To work on the service without installing it, run `tunneldeckd --dev` and
 point the tools at its socket: `tunneldeckctl status --socket PATH`, or
