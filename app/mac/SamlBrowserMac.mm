@@ -29,9 +29,6 @@ class SamlBrowserMac;
 
 class SamlBrowserMac final : public SamlBrowser
 {
-    // its texts are under its own name: there is no Q_OBJECT to say it
-    Q_DECLARE_TR_FUNCTIONS(SamlBrowserMac)
-
 public:
     explicit SamlBrowserMac(QObject *parent)
         : SamlBrowser(parent)
@@ -45,7 +42,7 @@ public:
         cancel();
         m_controller = [[TDSamlController alloc] initWithOwner:this];
         [m_controller startWith:request
-                          title:tr("Sign in to %1").arg(request.name).toNSString()
+                          title:windowTitle(request.name).toNSString()
                          script:autofillScript().toNSString()];
         // the controller holds its own copy now
         request.password.fill(QChar(0));
@@ -114,23 +111,6 @@ public:
             cancel();
             emit closed();
         }, Qt::QueuedConnection);
-    }
-
-    static QString statusText(Stage stage, const QString &detail)
-    {
-        switch (stage) {
-        case Stage::Loading:
-            return tr("Loading %1…").arg(detail);
-        case Stage::SigningIn:
-            return tr("Signing in…");
-        case Stage::Approve:
-            return detail.isEmpty() ? tr("Approve the sign-in on your phone.")
-                                    : tr("Approve the sign-in on your phone: %1").arg(detail);
-        case Stage::Stopped:
-            return tr("The page shows an error, so it is no longer filled in for you. "
-                      "Check it and finish signing in yourself.");
-        }
-        return {};
     }
 
 private:

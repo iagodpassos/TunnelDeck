@@ -1,6 +1,6 @@
 #include "SamlBrowser.h"
 
-// The Qt WebEngine browser comes with the Linux service.
+// Built without Qt WebEngine: no browser for the SAML login.
 
 bool SamlBrowser::isSupported()
 {

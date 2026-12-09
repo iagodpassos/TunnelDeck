@@ -48,10 +48,19 @@ if(APPLE)
     "-framework Security" "-framework SystemConfiguration" "-framework Network" "-framework ServiceManagement")
 else()
   target_sources(app_core PRIVATE
-    linux/Notifier.cpp linux/Platform.cpp linux/SamlBrowser.cpp linux/StatusNotifier.cpp linux/StatusNotifier.h)
+    linux/Notifier.cpp linux/Platform.cpp linux/StatusNotifier.cpp linux/StatusNotifier.h)
   # the desktop portal for its dark appearance, the tray, the notifications
   find_package(Qt6 REQUIRED COMPONENTS DBus)
   target_link_libraries(app_core PRIVATE Qt6::DBus)
+  # the SAML login's browser; without it, no Cisco connection
+  find_package(Qt6 COMPONENTS WebEngineWidgets QUIET)
+  if(Qt6WebEngineWidgets_FOUND)
+    target_sources(app_core PRIVATE linux/SamlBrowserWebEngine.cpp)
+    target_link_libraries(app_core PUBLIC Qt6::WebEngineWidgets)
+  else()
+    target_sources(app_core PRIVATE linux/SamlBrowser.cpp)
+  endif()
+  message(STATUS "SAML login with Qt WebEngine: ${Qt6WebEngineWidgets_FOUND}")
   # the service's installer, from where the app is installed
   file(RELATIVE_PATH installer ${CMAKE_INSTALL_FULL_BINDIR}
     ${CMAKE_INSTALL_FULL_LIBEXECDIR}/tunneldeck/install-service)

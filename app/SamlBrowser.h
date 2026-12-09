@@ -40,7 +40,7 @@ struct SamlRequest
 // the page in when it can (app/saml/autofill.js) and catches the token the
 // gateway sets at the end.
 //
-// The browser is the system's: WebKit on macOS. Linux will use Qt WebEngine.
+// The browser is the system's: WebKit on macOS, Qt WebEngine on Linux.
 class SamlBrowser : public QObject
 {
     Q_OBJECT
@@ -82,6 +82,9 @@ public:
 
     // The script that fills in the page, from the resources.
     static QString autofillScript();
+    // The window's title, and the line above the page at each stage.
+    static QString windowTitle(const QString &name);
+    static QString statusText(Stage stage, const QString &detail);
 
 signals:
     void stageChanged(SamlBrowser::Stage stage, const QString &detail);

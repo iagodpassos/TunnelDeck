@@ -63,10 +63,15 @@ jobs:
       - name: Install Qt
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-svg-dev \
+          sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-svg-dev qt6-webengine-dev \
             qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools libgl1-mesa-dev libxkbcommon-dev
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
+        env:
+          # Ubuntu 24.04 keeps unprivileged user namespaces, which Chromium's
+          # sandbox needs, from programs without an AppArmor profile; the
+          # test's pages are its own
+          QTWEBENGINE_DISABLE_SANDBOX: 1

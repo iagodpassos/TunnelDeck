@@ -18,6 +18,14 @@ target_link_libraries(tst_keepup PRIVATE app_core Qt6::Test)
 set_target_properties(tst_keepup PROPERTIES QT_EXCLUDE_FROM_TRANSLATION ON)
 add_test(NAME tst_keepup COMMAND tst_keepup)
 
+if(UNIX AND NOT APPLE AND Qt6WebEngineWidgets_FOUND)
+  # Qt WebEngine, which draws without a display too
+  qt_add_executable(tst_saml tst_saml.cpp)
+  target_link_libraries(tst_saml PRIVATE app_core Qt6::Test)
+  set_target_properties(tst_saml PROPERTIES QT_EXCLUDE_FROM_TRANSLATION ON)
+  add_test(NAME tst_saml COMMAND tst_saml)
+  set_tests_properties(tst_saml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180)
+endif()
 if(APPLE)
   # WebKit needs the real window system
   qt_add_executable(tst_saml tst_saml.cpp keys_mac.mm)

@@ -4,7 +4,8 @@
 // managers. It records what was done to it in the token cookie it sets at
 // the end, the way the gateway would.
 //
-// It needs a real window system: WebKit does not run offscreen.
+// It needs a real window system: WebKit does not run offscreen. On Linux it
+// runs Qt WebEngine on the session's display.
 
 #include "Platform.h"
 #include "SamlBrowser.h"
@@ -17,7 +18,9 @@
 
 using namespace Qt::StringLiterals;
 
+#ifdef Q_OS_MACOS
 bool postCommandKey(const QString &windowTitle, const QString &key);
+#endif
 
 namespace {
 
@@ -171,6 +174,9 @@ private slots:
         QVERIFY(!view);
     }
 
+#ifdef Q_OS_MACOS
+    // the app has no Edit menu on macOS, which is what turns ⌘V into a
+    // command; on Linux the page takes the keys itself
     void editKeysReachThePageInTheAppsWindow()
     {
         std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
@@ -197,6 +203,7 @@ private slots:
         QVERIFY2(ok.wait(5'000), qPrintable(failed.isEmpty() ? u"nothing selected"_s : failed[0][0].toString()));
         QCOMPARE(ok[0][0].toByteArray(), "selected");
     }
+#endif
 
     void givesTheLoginUpInTheAppsWindow()
     {
@@ -320,6 +327,7 @@ private slots:
         QCOMPARE(failed[0][0].toString(), u"The gateway refused the sign-in: Access denied!"_s);
     }
 
+#ifdef Q_OS_MACOS
     // ⌘A stands for ⌘V, which would need the user's clipboard: both are
     // menu commands, and the app has no menu for them
     void editKeysReachThePage()
@@ -341,6 +349,7 @@ private slots:
         QVERIFY2(ok.wait(5'000), qPrintable(failed.isEmpty() ? u"nothing selected"_s : failed[0][0].toString()));
         QCOMPARE(ok[0][0].toByteArray(), "selected");
     }
+#endif
 
     void ignoresCookiesOfOtherHosts()
     {

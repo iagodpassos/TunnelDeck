@@ -1918,21 +1918,6 @@
     <context>
         <name>SamlBrowser</name>
         <message>
-            <source>The sign-in did not finish in %1 minutes.</source>
-            <translation>O login não terminou em %1 minutos.</translation>
-        </message>
-        <message>
-            <source>The gateway refused the sign-in: %1</source>
-            <translation>O gateway recusou o login: %1</translation>
-        </message>
-        <message>
-            <source>The page could not be loaded: %1</source>
-            <translation>Não foi possível carregar a página: %1</translation>
-        </message>
-    </context>
-    <context>
-        <name>SamlBrowserMac</name>
-        <message>
             <source>Sign in to %1</source>
             <translation>Login em %1</translation>
         </message>
@@ -1955,6 +1940,18 @@
         <message>
             <source>The page shows an error, so it is no longer filled in for you. Check it and finish signing in yourself.</source>
             <translation>A página mostra um erro, então ela não é mais preenchida automaticamente. Confira e termine o login por conta própria.</translation>
+        </message>
+        <message>
+            <source>The sign-in did not finish in %1 minutes.</source>
+            <translation>O login não terminou em %1 minutos.</translation>
+        </message>
+        <message>
+            <source>The gateway refused the sign-in: %1</source>
+            <translation>O gateway recusou o login: %1</translation>
+        </message>
+        <message>
+            <source>The page could not be loaded: %1</source>
+            <translation>Não foi possível carregar a página: %1</translation>
         </message>
     </context>
     <context>
