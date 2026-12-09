@@ -42,13 +42,16 @@ pub struct Charon {
     log: mpsc::Sender<Vec<u8>>,
     net: Arc<FakeNet>,
     iface: String,
+    /// `iface` is the service's XFRM interface (Linux), where the address
+    /// goes and comes; otherwise charon's own utun, made and taken away.
+    xfrm: bool,
     local: Ipv4Addr,
     otp: PathBuf,
 }
 
 impl Charon {
-    pub fn new(log: mpsc::Sender<Vec<u8>>, net: Arc<FakeNet>, iface: &str, local: Ipv4Addr, otp: &Path) -> Arc<Self> {
-        Arc::new(Self { state: Mutex::default(), log, net, iface: iface.into(), local, otp: otp.into() })
+    pub fn new(log: mpsc::Sender<Vec<u8>>, net: Arc<FakeNet>, iface: &str, xfrm: bool, local: Ipv4Addr, otp: &Path) -> Arc<Self> {
+        Arc::new(Self { state: Mutex::default(), log, net, iface: iface.into(), xfrm, local, otp: otp.into() })
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -200,7 +203,13 @@ impl Charon {
 
     fn down(&self, conn: &str) {
         let mut net = self.net.state();
-        net.interfaces.retain(|i| i.name != self.iface);
+        if self.xfrm {
+            if let Some(i) = net.interfaces.iter_mut().find(|i| i.name == self.iface) {
+                i.ipv4.clear();
+            }
+        } else {
+            net.interfaces.retain(|i| i.name != self.iface);
+        }
         net.table.routes.retain(|r| r.iface != self.iface);
         drop(net);
         let gone = Message::new().with("up", "no").section(conn, Message::new().with("state", "DELETING"));
@@ -264,17 +273,43 @@ impl Charon {
             // terminated meanwhile
             return;
         }
-        self.say(&format!("created TUN device: {}", self.iface)).await;
-        self.say(&format!("installing new virtual IP {}", self.local)).await;
-        {
+        if !self.xfrm {
+            self.say(&format!("created TUN device: {}", self.iface)).await;
+        }
+        // the events come on the socket, the log from a file: the line may
+        // be read after them, as it was on Linux
+        let late = password == "late-log";
+        if !late {
+            self.say(&format!("installing new virtual IP {}", self.local)).await;
+        }
+        let installed = {
             let mut net = self.net.state();
-            net.interfaces.retain(|i| i.name != self.iface);
-            net.interfaces.push(Interface { name: self.iface.clone(), ipv4: vec![self.local] });
+            match net.interfaces.iter_mut().find(|i| i.name == self.iface) {
+                Some(i) if self.xfrm => {
+                    i.ipv4 = vec![self.local];
+                    true
+                }
+                // charon on Linux puts it on an interface it is given
+                None if self.xfrm => false,
+                _ => {
+                    net.interfaces.retain(|i| i.name != self.iface);
+                    net.interfaces.push(Interface { name: self.iface.clone(), ipv4: vec![self.local] });
+                    true
+                }
+            }
+        };
+        if !installed {
+            self.say(&format!("unable to install virtual IP {}: {} is not there", self.local, self.iface)).await;
+            return;
         }
         self.lock().sas.insert(conn.clone(), true);
         let mut up = self.sa(&conn, true);
         up = Message::new().with("up", "yes").section(&conn, up.section_of(&conn).cloned().unwrap_or_default());
         self.event("ike-updown", up.clone());
         self.event("child-updown", up);
+        if late {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            self.say(&format!("installing new virtual IP {}", self.local)).await;
+        }
     }
 }

@@ -192,11 +192,20 @@ fn password(rest: &str) -> Password {
     Password::Other
 }
 
-/// The device openvpn opened, from its log ("Opened utun device utun9").
+/// The device openvpn opened, from its log: "Opened utun device utun9" on
+/// macOS, "TUN/TAP device tun0 opened" on Linux ("DCO device tun0 opened"
+/// when the kernel carries the data). On Linux the configuration may name
+/// it: any name an interface can have.
 pub fn opened_device(text: &str) -> Option<&str> {
-    let name = text.strip_prefix("Opened utun device ")?.trim();
-    let digits = name.strip_prefix("utun")?;
-    (!digits.is_empty() && digits.len() <= 4 && digits.bytes().all(|b| b.is_ascii_digit())).then_some(name)
+    let text = text.trim_end();
+    if let Some(name) = text.strip_prefix("Opened utun device ") {
+        let digits = name.strip_prefix("utun")?;
+        return (!digits.is_empty() && digits.len() <= 4 && digits.bytes().all(|b| b.is_ascii_digit())).then_some(name);
+    }
+    let name = text.strip_prefix("TUN/TAP device ").or_else(|| text.strip_prefix("DCO device "))?.strip_suffix(" opened")?;
+    let first = name.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric());
+    let rest = name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
+    (first && rest && name.len() <= 15).then_some(name)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -321,6 +330,12 @@ mod tests {
         assert_eq!(opened_device("Opened utun device utun9"), Some("utun9"));
         assert_eq!(opened_device("Opened utun device utun"), None);
         assert_eq!(opened_device("Opened utun device ../x"), None);
-        assert_eq!(opened_device("TUN/TAP device tun0 opened"), None);
+        assert_eq!(opened_device("TUN/TAP device tun0 opened"), Some("tun0"));
+        assert_eq!(opened_device("DCO device tun3 opened\r"), Some("tun3"));
+        assert_eq!(opened_device("TUN/TAP device corp_vpn opened"), Some("corp_vpn"));
+        for bad in ["TUN/TAP device  opened", "TUN/TAP device ../x opened", "TUN/TAP device a b opened",
+                    "TUN/TAP device abcdefghijklmnop opened", "TUN/TAP device tun0 closed", "TUN/TAP device -x opened"] {
+            assert_eq!(opened_device(bad), None, "{bad}");
+        }
     }
 }

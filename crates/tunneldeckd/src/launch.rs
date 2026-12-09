@@ -42,6 +42,8 @@ pub struct Spec<'a> {
     pub socket: &'a Path,
     pub log: &'a Path,
     pub log_owner: Option<u32>,
+    /// Where charon's output goes, which only root reads.
+    pub output: &'a Path,
 }
 
 pub struct Launched {
@@ -163,7 +165,7 @@ impl Launcher {
                 }
                 None => Err(io::Error::new(io::ErrorKind::NotFound, "charon is not trusted")),
             },
-            Launcher::Sim(sim) => Ok(sim.launch_charon(spec.socket, otp)),
+            Launcher::Sim(sim) => Ok(sim.launch_charon(spec.socket, spec.config, otp)),
         }
     }
 
@@ -180,7 +182,9 @@ impl Launcher {
     pub fn other_charon(&self) -> Option<u32> {
         match self {
             Launcher::Real(_) => {
-                tunneldeck_sys::processes().ok()?.into_iter().find(|p| p.name == "charon").map(|p| p.pid)
+                // on Linux the system's may be systemd's
+                let charon = |name: &str| name == "charon" || name == "charon-systemd";
+                tunneldeck_sys::processes().ok()?.into_iter().find(|p| charon(&p.name)).map(|p| p.pid)
             }
             Launcher::Sim(sim) => match sim.foreign_charon.load(Ordering::Relaxed) {
                 0 => None,
@@ -411,20 +415,22 @@ fn spawn_talking(tool: &Tool, spec: &Spec, args: Vec<OsString>, name: &'static s
 /// lists are loaded, and nothing is included.
 fn spawn_charon(tool: &Tool, spec: &Spec) -> io::Result<Logging> {
     let log = open_log(spec.log, spec.log_owner)?;
-    let path = spec.dir.join("output");
+    let path = spec.output;
+    // one a crash left, when it is not in the session's folder
+    let _ = fs::remove_file(path);
     let output = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(&path)?;
+        .open(path)?;
     let child = command(tool, spec.dir)
         .env("STRONGSWAN_CONF", spec.config)
         .stdin(Stdio::null())
         .stdout(output.try_clone()?)
         .stderr(output)
         .spawn()?;
-    let output = follow(&path, false, Some(log))?;
+    let output = follow(path, false, Some(log))?;
     Ok(Logging { launched: reap(child, "charon")?, output })
 }
 
@@ -629,14 +635,18 @@ impl Sim {
         Talking { launched: Launched { pid, started: 1, exited }, input: Box::new(ours), output }
     }
 
-    fn launch_charon(self: &Arc<Self>, socket: &Path, otp: &Path) -> Logging {
+    /// On Linux the configuration names the interface for the address.
+    fn launch_charon(self: &Arc<Self>, socket: &Path, config: &Path, otp: &Path) -> Logging {
         let (pid, n, _) = self.next();
-        let iface = format!("utun{}", 100 + n % 900);
+        let conf = fs::read_to_string(config).unwrap_or_default();
+        let on = conf.lines().find_map(|l| l.trim().strip_prefix("install_virtual_ip_on = ")).map(str::to_owned);
+        let xfrm = on.is_some();
+        let iface = on.unwrap_or_else(|| format!("utun{}", 100 + n % 900));
         let local = std::net::Ipv4Addr::new(10, 97, (n % 250) as u8, 2);
         let (clients, rx) = mpsc::channel(1);
         let (out, output) = mpsc::channel(64);
         let (tx, exited) = oneshot::channel();
-        let charon = crate::simcharon::Charon::new(out, self.net.clone(), &iface, local, otp);
+        let charon = crate::simcharon::Charon::new(out, self.net.clone(), &iface, xfrm, local, otp);
         let me = self.clone();
         let task = tokio::spawn(async move {
             let why = charon.run(rx).await;
@@ -920,6 +930,7 @@ mod tests {
             socket: Path::new("/run/s/acme.sock"),
             log: Path::new("/log"),
             log_owner: None,
+            output: Path::new("/run/x/output"),
         };
         let line = |modern| {
             arguments(&spec, modern).iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ")

@@ -17,7 +17,7 @@ mod resolved;
 
 #[cfg(target_os = "linux")]
 pub use {
-    apply::{execute, forget_ipsec, route_table, set_address},
+    apply::{add_xfrm, delete_xfrm, execute, forget_ipsec, route_table, set_address},
     procs::{Peer, process_started, processes},
     resolved::{dns_keys, resolv_conf_head, resolvers},
 };

@@ -12,7 +12,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use tunneldeck_core::ipsec::config::{self as ipsec_config, Gateway};
+use tunneldeck_core::ipsec::config::{self as ipsec_config, Gateway, Platform};
+use tunneldeck_core::ipsec::{XFRM_IF_ID, XFRM_IFACE};
 use tunneldeck_core::ipsec::kernel::Kernel;
 use tunneldeck_core::ipsec::output::{self as ipsec_out, Line as IpsecLine};
 use tunneldeck_core::ipsec::sa::{self, Sa};
@@ -33,6 +34,12 @@ const QUIET: Duration = Duration::from_secs(2);
 /// For a tunnel that went down to come back on its own.
 const BACK: Duration = Duration::from_secs(30);
 
+/// How this system's charon reaches the kernel: on Linux, through the XFRM
+/// interface the session makes.
+pub(super) fn platform() -> Platform<'static> {
+    Platform::here(XFRM_IFACE, XFRM_IF_ID)
+}
+
 /// What goes to charon: the connections in the order they are tried
 /// (`<id>`, then `<id>-bkp`), and the secrets.
 pub(super) struct Plan {
@@ -48,7 +55,7 @@ impl Plan {
         let conns = gateway
             .hosts(id)
             .into_iter()
-            .map(|(name, host)| gateway.conn(&name, &host, user).map(|m| (name, m)))
+            .map(|(name, host)| gateway.conn(&name, &host, user, platform()).map(|m| (name, m)))
             .collect::<Result<_, _>>()?;
         Ok(Self { conns, shared: vec![ipsec_config::psk(id, psk), ipsec_config::xauth(id, user, password)] })
     }
@@ -287,7 +294,11 @@ impl Session {
             IpsecLine::Tun(name) => self.device = Some(name),
             IpsecLine::VirtualIp(ip) => {
                 st.local = Some(ip);
-                self.set_state(SessionState::Connecting { step: "ASSIGN_IP".into() });
+                // the tunnel may be up already: its events come on the
+                // socket, this line from a file read behind them
+                if !self.connected && st.down_since.is_none() {
+                    self.set_state(SessionState::Connecting { step: "ASSIGN_IP".into() });
+                }
             }
             IpsecLine::NoAnswer if !self.connected && st.down_since.is_none() => {
                 if st.attempt + 1 < st.names.len() {
@@ -462,6 +473,27 @@ impl Session {
         }
     }
 
+    /// The XFRM interface, made before charon starts (Linux).
+    pub(super) async fn make_xfrm(&mut self) -> Result<(), String> {
+        let Platform::Linux { xfrm, if_id } = platform() else { return Ok(()) };
+        let net = self.mgr.net.clone();
+        blocking(move || net.add_xfrm(xfrm, if_id)).await.map_err(|e| format!("cannot make the IPsec interface: {e}"))
+    }
+
+    /// And taken away once charon is gone, which leaves it (Linux).
+    pub(super) async fn drop_xfrm(&mut self) {
+        let Platform::Linux { xfrm, .. } = platform() else { return };
+        if let (Some(pid), Some(started)) = (self.entry.pid, self.entry.started)
+            && self.mgr.launcher.alive(pid, started)
+        {
+            return;
+        }
+        let net = self.mgr.net.clone();
+        if let Err(e) = blocking(move || net.delete_xfrm(xfrm)).await {
+            eprintln!("{}: {e}", self.entry.id);
+        }
+    }
+
     /// The routes first, then the SAs through VICI (the gateway hears of
     /// it), then charon itself, which takes its interface with it.
     async fn stop_charon(&mut self, vici: &mut Client, st: &Ipsec, exited: &mut oneshot::Receiver<String>) {
@@ -518,12 +550,24 @@ mod tests {
         let s = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
         assert_eq!(s.stack, Stack::Ipsec);
         let iface = s.iface.clone().unwrap();
-        assert!(iface.starts_with("utun"), "{iface}");
+        // on Linux, the interface the session made, which the policies are of
+        match platform() {
+            Platform::Linux { xfrm, if_id } => {
+                assert_eq!((iface.as_str(), f.net.state().xfrm_made), (xfrm, 1));
+                let conf = fs::read_to_string(f.mgr.layout.charon("acme").conf).unwrap();
+                assert!(conf.contains(&format!("install_virtual_ip_on = {xfrm}\n")));
+                // where Debian's AppArmor profile lets charon in
+                let name = f.mgr.layout.charon("acme").conf.file_name().unwrap().to_owned();
+                assert_eq!(name, "charon.tunneldeck-acme.conf");
+                assert!(if_id != 0);
+            }
+            Platform::MacOs => assert!(iface.starts_with("utun"), "{iface}"),
+        }
         assert_eq!(s.routes, ["10.50.0.0/16".parse().unwrap(), "10.60.0.53/32".parse().unwrap()]);
         assert_eq!(f.net.state().dns["tunneldeck-acme"].servers, [Ipv4Addr::new(10, 60, 0, 53)]);
         assert_eq!(s.pushed.unwrap().routes, ["10.50.0.0/16".parse().unwrap()]);
-        let conf = fs::read_to_string(f.mgr.layout.session_dir("acme").join("strongswan.conf")).unwrap();
-        assert!(conf.contains(&format!("unix://{}", f.mgr.layout.vici("acme").display())));
+        let conf = fs::read_to_string(f.mgr.layout.charon("acme").conf).unwrap();
+        assert!(conf.contains(&format!("unix://{}", f.mgr.layout.charon("acme").vici.display())));
         // one IPsec connection at a time
         let second = f.mgr.connect("beta".into(), "Beta".into(), routing(), ipsec_request("vpn.example.org", None, "pw"));
         assert!(matches!(second, Err(ConnectError::Busy(_))), "{second:?}");
@@ -535,6 +579,21 @@ mod tests {
         assert!(!f.net.state().interfaces.iter().any(|i| i.name == iface));
         assert!(f.mgr.journal.load_all().is_empty());
         assert!(!f.mgr.layout.session_dir("acme").exists());
+        let charon = f.mgr.layout.charon("acme");
+        assert!(![charon.conf, charon.vici, charon.output].iter().any(|p| p.exists()));
+    }
+
+    #[tokio::test]
+    async fn stays_connected_when_the_log_comes_late() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "late-log")).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        // the line that the address is being installed, read after the event
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let s = f.mgr.sessions().into_iter().find(|s| s.id == "acme").unwrap();
+        assert_eq!(s.state, SessionState::Connected);
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
     }
 
     #[tokio::test]

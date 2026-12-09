@@ -1,8 +1,8 @@
-//! What charon puts in the kernel for a tunnel (macOS, PF_KEY): the SAs
-//! between the two hosts, and the policies between the virtual address and
-//! the networks behind the gateway. charon removes them when it stops; one
-//! that is killed leaves them behind, for the service to remove, and only
-//! them.
+//! What charon puts in the kernel for a tunnel: the SAs between the two
+//! hosts, and the policies between the virtual address and the networks
+//! behind the gateway (PF_KEY on macOS, XFRM on Linux, where they carry the
+//! tunnel interface's id). charon removes them when it stops; one that is
+//! killed leaves them behind, for the service to remove, and only them.
 
 use std::fmt::Write;
 use std::net::Ipv4Addr;
@@ -36,6 +36,32 @@ impl Kernel {
             let _ = writeln!(out, "spddelete {ts}[any] {vip}/32[any] any -P in none;");
         }
         out
+    }
+
+    /// For `ip xfrm` (Linux), one command each: the SAs both ways, and the
+    /// policies, out, in and forward, of this id. A policy is found by its
+    /// selector, direction and id.
+    pub fn ip_xfrm(&self, if_id: u32) -> Vec<Vec<String>> {
+        let Self { local, remote, vip, .. } = self;
+        let words = |line: String| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        let mut out = vec![
+            words(format!("state deleteall src {local} dst {remote} proto esp")),
+            words(format!("state deleteall src {remote} dst {local} proto esp")),
+        ];
+        for ts in &self.remote_ts {
+            out.push(words(format!("policy delete dir out src {vip}/32 dst {ts} if_id {if_id}")));
+            for dir in ["in", "fwd"] {
+                out.push(words(format!("policy delete dir {dir} src {ts} dst {vip}/32 if_id {if_id}")));
+            }
+        }
+        out
+    }
+
+    /// Whether `ip xfrm policy` still lists one for the virtual address.
+    pub fn left_in_xfrm(&self, policies: &str) -> bool {
+        let vip = format!("{}/32", self.vip);
+        let words: Vec<&str> = policies.split_whitespace().collect();
+        words.windows(2).any(|w| matches!(w[0], "src" | "dst") && w[1] == vip)
     }
 
     /// Whether `setkey -DP` (the policies, which hold no keys) still lists
@@ -80,6 +106,30 @@ mod tests {
         assert!(k.left_in("0.0.0.0/0[any] 10.9.0.5/32[any] any\n\tin ipsec\n"));
         assert!(!k.left_in("10.9.0.55[any] 0.0.0.0/0[any] any\n\tout ipsec\n"));
         assert!(!k.left_in("No SPD entries.\n"));
+    }
+
+    #[test]
+    fn commands_for_ip_xfrm() {
+        let lines: Vec<String> = kernel().ip_xfrm(7).iter().map(|c| c.join(" ")).collect();
+        assert_eq!(
+            lines,
+            [
+                "state deleteall src 192.0.2.10 dst 198.51.100.1 proto esp",
+                "state deleteall src 198.51.100.1 dst 192.0.2.10 proto esp",
+                "policy delete dir out src 10.9.0.5/32 dst 0.0.0.0/0 if_id 7",
+                "policy delete dir in src 0.0.0.0/0 dst 10.9.0.5/32 if_id 7",
+                "policy delete dir fwd src 0.0.0.0/0 dst 10.9.0.5/32 if_id 7",
+                "policy delete dir out src 10.9.0.5/32 dst 10.20.0.0/16 if_id 7",
+                "policy delete dir in src 10.20.0.0/16 dst 10.9.0.5/32 if_id 7",
+                "policy delete dir fwd src 10.20.0.0/16 dst 10.9.0.5/32 if_id 7",
+            ]
+        );
+        let k = kernel();
+        let dump = "src 10.9.0.5/32 dst 0.0.0.0/0 \\    dir out priority 383615 \\    tmpl src 192.0.2.10 dst 198.51.100.1\\    if_id 0x7\n";
+        assert!(k.left_in_xfrm(dump));
+        assert!(k.left_in_xfrm("src 0.0.0.0/0 dst 10.9.0.5/32\n\tdir in priority 1\n"));
+        assert!(!k.left_in_xfrm("src 10.9.0.55/32 dst 0.0.0.0/0\n"));
+        assert!(!k.left_in_xfrm(""));
     }
 
     #[test]

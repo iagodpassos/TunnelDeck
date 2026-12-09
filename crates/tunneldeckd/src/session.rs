@@ -213,7 +213,7 @@ impl Manager {
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let socket = match kind {
             Stack::Forti | Stack::Cisco => self.layout.session_dir(&id).join("output"),
-            Stack::Ipsec => self.layout.vici(&id),
+            Stack::Ipsec => self.layout.charon(&id).vici,
             _ => self.layout.socket(&id),
         };
         let entry = Entry {
@@ -557,18 +557,21 @@ impl Session {
                 let dir = self.mgr.layout.session_dir(&id);
                 let _ = fs::remove_dir_all(&dir);
                 private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                let charon = self.mgr.layout.charon(&id);
                 let config = match &prepared {
-                    Prepared::OpenVpn(c) => Some(("config.ovpn", c.clone())),
-                    Prepared::Forti(c) => Some(("config", c.clone())),
+                    Prepared::OpenVpn(c) => Some((dir.join("config.ovpn"), c.clone())),
+                    Prepared::Forti(c) => Some((dir.join("config"), c.clone())),
                     Prepared::Ipsec(_) => {
-                        let conf = tunneldeck_core::ipsec::config::strongswan_conf(&self.entry.socket).map_err(|e| e.to_string())?;
-                        Some(("strongswan.conf", Zeroizing::new(conf)))
+                        let conf = tunneldeck_core::ipsec::config::strongswan_conf(&self.entry.socket, ipsec::platform())
+                            .map_err(|e| e.to_string())?;
+                        Some((charon.conf.clone(), Zeroizing::new(conf)))
                     }
                     Prepared::Cisco { .. } => None,
                 };
                 let path = match config {
-                    Some((name, config)) => {
-                        let path = dir.join(name);
+                    Some((path, config)) => {
+                        // one a crash left, when it is not in the session's folder
+                        let _ = fs::remove_file(&path);
                         write_private(&path, config.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
                         path
                     }
@@ -580,6 +583,9 @@ impl Session {
                 let _ = fs::remove_file(&self.entry.socket);
                 // the journal knows of it before anything exists
                 self.save().map_err(|e| format!("journal: {e}"))?;
+                if let Prepared::Ipsec(_) = prepared {
+                    self.make_xfrm().await?;
+                }
                 let log = self.mgr.layout.log(&id);
                 let spec = Spec {
                     dir: &dir,
@@ -587,6 +593,7 @@ impl Session {
                     socket: &self.entry.socket,
                     log: &log,
                     log_owner: self.mgr.layout.log_owner,
+                    output: &charon.output,
                 };
                 let cannot = |e: io::Error| format!("cannot start {}: {e}", self.program());
                 let (launched, running) = match prepared {
@@ -630,7 +637,7 @@ impl Session {
                 let running = match self.entry.stack {
                     Stack::Forti => Running::Forti { input: None, output: follow(&self.entry.socket) },
                     Stack::Cisco => Running::Cisco { input: None, cookie: None, output: follow(&self.entry.socket) },
-                    Stack::Ipsec => Running::Ipsec { output: follow(&layout.session_dir(&id).join("output")), plan: None },
+                    Stack::Ipsec => Running::Ipsec { output: follow(&layout.charon(&id).output), plan: None },
                     _ => Running::OpenVpn,
                 };
                 Ok((launch::watch(self.mgr.clone(), pid, started, self.program()), running))
@@ -941,9 +948,17 @@ impl Session {
         if let Some(kernel) = self.entry.ipsec.take() {
             self.forget_ipsec(kernel).await;
         }
+        if self.entry.stack == Stack::Ipsec {
+            self.drop_xfrm().await;
+        }
         let id = self.entry.id.clone();
         let _ = fs::remove_dir_all(self.mgr.layout.session_dir(&id));
         let _ = fs::remove_file(&self.entry.socket);
+        if self.entry.stack == Stack::Ipsec {
+            let charon = self.mgr.layout.charon(&id);
+            let _ = fs::remove_file(charon.conf);
+            let _ = fs::remove_file(charon.output);
+        }
         let kept = if self.entry.applied.is_empty() {
             self.mgr.journal.remove(&id)
         } else {
@@ -1251,7 +1266,9 @@ pub mod tests {
         static N: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!("td-sessions-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let net = Arc::new(FakeNet::new(table(), Vec::new()));
-        let layout = Layout { run: dir.join("run"), logs: dir.join("logs"), log_owner: None };
+        // charon's files apart, as the service has them on Linux
+        let charon = cfg!(target_os = "linux").then(|| dir.join("run"));
+        let layout = Layout { run: dir.join("run"), logs: dir.join("logs"), log_owner: None, charon };
         let mgr = Manager::new(net.clone(), Launcher::Sim(Sim::new(net.clone())), layout).unwrap();
         Fixture { mgr, net, dir }
     }

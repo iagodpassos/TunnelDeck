@@ -248,7 +248,7 @@ impl Tool {
 }
 
 /// From Homebrew's directory (`Cellar/openvpn/2.7.9/sbin/openvpn`), or else
-/// from the version string inside the program. Never by running it: that
+/// from the program's own title inside it. Never by running it: that
 /// would run it as root before it is trusted.
 fn version(path: &Path, bytes: &[u8]) -> Option<String> {
     let parts: Vec<_> = path.iter().filter_map(|p| p.to_str()).collect();
@@ -257,10 +257,36 @@ fn version(path: &Path, bytes: &[u8]) -> Option<String> {
     {
         return Some((*v).to_owned());
     }
-    let marker = b"OpenVPN 2.";
-    let at = bytes.windows(marker.len()).position(|w| w == marker)? + "OpenVPN ".len();
-    let v: String = bytes[at..].iter().take(16).take_while(|b| b.is_ascii_digit() || **b == b'.').map(|&b| b as char).collect();
-    (!v.is_empty()).then_some(v)
+    let ends = |rest: &[u8], marks: &[u8]| rest.first().is_some_and(|b| marks.contains(b));
+    match path.file_name()?.to_str()? {
+        // "OpenVPN 2.6.14 aarch64-unknown-linux-gnu [SSL ...": its messages
+        // name other versions too ("will be removed in OpenVPN 2.7.")
+        "openvpn" => titled(bytes, b"OpenVPN ", |rest| {
+            let word = rest.strip_prefix(b" ").unwrap_or_default();
+            let word = &word[..word.iter().position(|b| *b == b' ' || *b == 0).unwrap_or(word.len())];
+            word.contains(&b'-') || word.starts_with(b"[git:")
+        }),
+        "openfortivpn" => titled(bytes, b"openfortivpn ", |rest| ends(rest, b"\n\0")),
+        "charon" | "charon-systemd" => titled(bytes, b"strongSwan ", |rest| ends(rest, b",\0")),
+        "openconnect" => titled(bytes, b"\0v", |rest| ends(rest, b"-\0")),
+        _ => None,
+    }
+}
+
+/// The first `<prefix>X.Y[.Z]` that `after` says is the program's title.
+fn titled(bytes: &[u8], prefix: &[u8], after: impl Fn(&[u8]) -> bool) -> Option<String> {
+    let mut from = 0;
+    while let Some(at) = bytes[from..].windows(prefix.len()).position(|w| w == prefix) {
+        let start = from + at + prefix.len();
+        let len = bytes[start..].iter().take(16).take_while(|b| b.is_ascii_digit() || **b == b'.').count();
+        let v = &bytes[start..start + len];
+        let whole = v.first().is_some_and(u8::is_ascii_digit) && v.last().is_some_and(u8::is_ascii_digit);
+        if whole && v.contains(&b'.') && after(&bytes[start + len..]) {
+            return Some(String::from_utf8_lossy(v).into_owned());
+        }
+        from = start;
+    }
+    None
 }
 
 /// What the installer records.
@@ -340,10 +366,18 @@ fn describe_charon(program: &Path) -> Result<Tool, String> {
     // <prefix>/libexec/ipsec/charon
     let prefix = real.ancestors().nth(3).ok_or_else(|| format!("{}: no prefix", real.display()))?;
     let dir = prefix.join("lib/ipsec/plugins");
-    let plugins: Vec<PathBuf> =
-        tunneldeck_core::ipsec::config::PLUGINS.iter().map(|p| dir.join(format!("libstrongswan-{p}.so"))).collect();
+    use tunneldeck_core::ipsec::{XFRM_IF_ID, XFRM_IFACE, config::Platform};
+    let names = Platform::here(XFRM_IFACE, XFRM_IF_ID).plugins();
+    let plugins: Vec<PathBuf> = names.iter().map(|p| dir.join(format!("libstrongswan-{p}.so"))).collect();
     if let Some(missing) = plugins.iter().find(|p| !p.exists()) {
-        return Err(format!("{} is missing", missing.display()));
+        // Debian puts them in several packages
+        let package = match missing.file_name().and_then(|n| n.to_str()) {
+            Some("libstrongswan-vici.so") if cfg!(target_os = "linux") => " (Debian: strongswan-swanctl)",
+            Some("libstrongswan-xauth-generic.so") if cfg!(target_os = "linux") => " (Debian: libcharon-extauth-plugins)",
+            Some("libstrongswan-unity.so") if cfg!(target_os = "linux") => " (Debian: libcharon-extra-plugins)",
+            _ => "",
+        };
+        return Err(format!("{} is missing{package}", missing.display()));
     }
     Tool::describe_with(&real, &plugins)
 }
@@ -370,7 +404,7 @@ mod tests {
         // only where strongSwan is installed
         let Some(charon) = CHARON.iter().map(Path::new).find(|p| p.exists()) else { return };
         let tool = describe_charon(charon).unwrap();
-        for plugin in tunneldeck_core::ipsec::config::PLUGINS {
+        for plugin in tunneldeck_core::ipsec::config::Platform::MacOs.plugins() {
             let name = format!("libstrongswan-{plugin}.so");
             assert!(tool.files.keys().any(|f| f.ends_with(&name)), "{name}");
         }
@@ -460,8 +494,19 @@ mod tests {
     fn versions() {
         let p = Path::new("/opt/homebrew/Cellar/openvpn/2.7.9/sbin/openvpn");
         assert_eq!(version(p, b""), Some("2.7.9".into()));
-        assert_eq!(version(Path::new("/usr/sbin/openvpn"), b"..OpenVPN 2.6.14 x86_64.."), Some("2.6.14".into()));
+        // as Debian's has them: messages that name other versions come first
+        let debian = b"..removed in OpenVPN 2.7.\0with OpenVPN 2.1, '--script\0peers running OpenVPN 2.6.0 or higher)\0\
+            OpenVPN 2.6.14 aarch64-unknown-linux-gnu [SSL (OpenSSL)]\0";
+        assert_eq!(version(Path::new("/usr/sbin/openvpn"), debian), Some("2.6.14".into()));
+        let git = b"\0OpenVPN 2.7.1 [git:release/2.7/abc] x86_64-pc-linux-gnu\0";
+        assert_eq!(version(Path::new("/usr/sbin/openvpn"), git), Some("2.7.1".into()));
         assert_eq!(version(Path::new("/usr/sbin/openvpn"), b"nothing"), None);
+        assert_eq!(version(Path::new("/usr/sbin/openvpn"), b"OpenVPN 2.6.14"), None);
+        assert_eq!(version(Path::new("/usr/bin/openfortivpn"), b"\0openfortivpn 1.23.1\n\0"), Some("1.23.1".into()));
+        let charon = b"\0Starting IKE charon daemon (strongSwan 6.0.1, %s %s, %s)\0";
+        assert_eq!(version(Path::new("/usr/lib/ipsec/charon"), charon), Some("6.0.1".into()));
+        assert_eq!(version(Path::new("/usr/sbin/openconnect"), b"\0v9.12-3+deb13u2\0"), Some("9.12".into()));
+        assert_eq!(version(Path::new("/usr/sbin/openconnect"), b"\0v1\0"), None);
         let tool = |v: &str| Tool { path: p.into(), version: Some(v.into()), files: BTreeMap::new(), libs: None, source: None };
         assert!(tool("2.7.9").at_least(2, 7));
         assert!(!tool("2.6.14").at_least(2, 7));

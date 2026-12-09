@@ -14,21 +14,43 @@ pub struct Layout {
     /// Who owns each tunnel's log, alone: openvpn writes the username in
     /// it. Root when unset.
     pub log_owner: Option<u32>,
+    /// Where charon's own files go, by name, when it may not get into
+    /// `run` (see [`Layout::charon`]).
+    pub charon: Option<PathBuf>,
+}
+
+/// What charon reads, listens on and writes.
+pub struct CharonFiles {
+    pub conf: PathBuf,
+    pub vici: PathBuf,
+    /// What it logs, which only root reads.
+    pub output: PathBuf,
 }
 
 impl Layout {
     pub fn service() -> Self {
         if cfg!(target_os = "macos") {
-            Self { run: "/var/run/tunneldeck/state".into(), logs: "/Library/Logs/TunnelDeck".into(), log_owner: None }
+            Self {
+                run: "/var/run/tunneldeck/state".into(),
+                logs: "/Library/Logs/TunnelDeck".into(),
+                log_owner: None,
+                charon: None,
+            }
         } else {
-            Self { run: "/run/tunneldeck/state".into(), logs: "/var/log/tunneldeck".into(), log_owner: None }
+            Self {
+                run: "/run/tunneldeck/state".into(),
+                logs: "/var/log/tunneldeck".into(),
+                log_owner: None,
+                charon: Some("/run".into()),
+            }
         }
     }
 
     /// Next to the development socket.
     pub fn dev(socket: &Path) -> Self {
         let base = socket.parent().unwrap_or(Path::new(".")).to_owned();
-        Self { run: base.join("state"), logs: base.join("logs"), log_owner: None }
+        let charon = cfg!(target_os = "linux").then(|| base.join("state"));
+        Self { run: base.join("state"), logs: base.join("logs"), log_owner: None, charon }
     }
 
     pub fn journal(&self) -> PathBuf {
@@ -46,9 +68,24 @@ impl Layout {
         self.run.join("s").join(format!("{id}.sock"))
     }
 
-    /// charon's VICI socket, as short.
-    pub fn vici(&self, id: &str) -> PathBuf {
-        self.run.join("s").join(format!("{id}.vici"))
+    /// charon's files: in the session's folder, the socket next to the
+    /// management sockets. On Linux, Debian's and Ubuntu's AppArmor profile
+    /// for charon (`usr.lib.ipsec.charon`) lets it read a configuration and
+    /// make a socket in `/run/charon.*` alone, besides the system's, and
+    /// closes any other file it is handed: there, by the session's name.
+    pub fn charon(&self, id: &str) -> CharonFiles {
+        match &self.charon {
+            Some(dir) => {
+                let file = |ext: &str| dir.join(format!("charon.tunneldeck-{id}.{ext}"));
+                CharonFiles { conf: file("conf"), vici: file("vici"), output: file("output") }
+            }
+            None => CharonFiles {
+                conf: self.session_dir(id).join("strongswan.conf"),
+                // as short as the management socket
+                vici: self.run.join("s").join(format!("{id}.vici")),
+                output: self.session_dir(id).join("output"),
+            },
+        }
     }
 
     pub fn log(&self, id: &str) -> PathBuf {
@@ -76,7 +113,8 @@ mod tests {
     #[test]
     fn socket_paths_fit() {
         let id = "a".repeat(64);
-        let path = Layout::service().socket(&id);
-        assert!(path.as_os_str().len() < 104, "{}", path.display());
+        for path in [Layout::service().socket(&id), Layout::service().charon(&id).vici] {
+            assert!(path.as_os_str().len() < 104, "{}", path.display());
+        }
     }
 }

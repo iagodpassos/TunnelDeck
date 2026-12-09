@@ -25,7 +25,9 @@ const NLM_F_DUMP: u16 = 0x300;
 const HEADER: usize = 16;
 
 // <linux/rtnetlink.h>, <linux/if_link.h>, <linux/if_addr.h>
-const RTM_NEWLINK: u16 = 16;
+pub const RTM_NEWLINK: u16 = 16;
+const RTM_DELLINK: u16 = 17;
+const RTM_GETLINK: u16 = 18;
 const RTM_NEWADDR: u16 = 20;
 pub const RTM_NEWROUTE: u16 = 24;
 const RTM_DELROUTE: u16 = 25;
@@ -44,7 +46,13 @@ const RT_SCOPE_UNIVERSE: u8 = 0;
 const RT_SCOPE_LINK: u8 = 253;
 const RT_SCOPE_NOWHERE: u8 = 255;
 const RTM_F_CLONED: u32 = 0x200;
+const IFLA_IFNAME: u16 = 3;
 const IFLA_MTU: u16 = 4;
+const IFLA_LINKINFO: u16 = 18;
+const IFLA_INFO_KIND: u16 = 1;
+const IFLA_INFO_DATA: u16 = 2;
+const IFLA_XFRM_IF_ID: u16 = 2;
+const NLA_F_NESTED: u16 = 0x8000;
 const IFA_ADDRESS: u16 = 1;
 const IFA_LOCAL: u16 = 2;
 const IFF_UP: u32 = 0x1;
@@ -127,15 +135,44 @@ pub fn delete_route(seq: u32, dest: Ipv4Cidr, via: Via) -> Vec<u8> {
     request(RTM_DELROUTE, NLM_F_ACK, seq, &body)
 }
 
-/// Brings an interface up with this MTU.
-pub fn link_up(seq: u32, index: u32, mtu: u32) -> Vec<u8> {
+fn ifinfomsg(index: u32, flags: u32) -> Vec<u8> {
     // struct ifinfomsg: family, pad, type, index, flags, change
     let mut body = vec![AF_UNSPEC, 0, 0, 0];
     body.extend_from_slice(&index.to_ne_bytes());
-    body.extend_from_slice(&IFF_UP.to_ne_bytes());
-    body.extend_from_slice(&IFF_UP.to_ne_bytes());
+    body.extend_from_slice(&flags.to_ne_bytes());
+    body.extend_from_slice(&flags.to_ne_bytes());
+    body
+}
+
+/// Brings an interface up with this MTU.
+pub fn link_up(seq: u32, index: u32, mtu: u32) -> Vec<u8> {
+    let mut body = ifinfomsg(index, IFF_UP);
     attr(&mut body, IFLA_MTU, &mtu.to_ne_bytes());
     request(RTM_NEWLINK, NLM_F_ACK, seq, &body)
+}
+
+/// A new XFRM interface, up, as `ip link add <name> type xfrm if_id <id>`:
+/// what is routed into it meets the SAs and policies of that id. It needs
+/// no device beneath it.
+pub fn add_xfrm(seq: u32, name: &str, if_id: u32, mtu: u32) -> Vec<u8> {
+    let mut body = ifinfomsg(0, IFF_UP);
+    attr(&mut body, IFLA_IFNAME, &[name.as_bytes(), b"\0"].concat());
+    attr(&mut body, IFLA_MTU, &mtu.to_ne_bytes());
+    let mut data = Vec::new();
+    attr(&mut data, IFLA_XFRM_IF_ID, &if_id.to_ne_bytes());
+    let mut info = Vec::new();
+    attr(&mut info, IFLA_INFO_KIND, b"xfrm");
+    attr(&mut info, IFLA_INFO_DATA | NLA_F_NESTED, &data);
+    attr(&mut body, IFLA_LINKINFO | NLA_F_NESTED, &info);
+    request(RTM_NEWLINK, NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL, seq, &body)
+}
+
+pub fn delete_link(seq: u32, index: u32) -> Vec<u8> {
+    request(RTM_DELLINK, NLM_F_ACK, seq, &ifinfomsg(index, 0))
+}
+
+pub fn dump_links(seq: u32) -> Vec<u8> {
+    request(RTM_GETLINK, NLM_F_DUMP, seq, &ifinfomsg(0, 0))
 }
 
 /// Gives an interface `addr`/32, its peer being itself, as openconnect's
@@ -150,6 +187,30 @@ pub fn set_address(seq: u32, index: u32, addr: Ipv4Addr) -> Vec<u8> {
 }
 
 // ---- reading
+
+/// An interface of a dump: its index, name and kind ("xfrm", "dummy"; none
+/// for a device of its own, such as a network card).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Link {
+    pub index: u32,
+    pub name: String,
+    pub kind: Option<String>,
+}
+
+pub fn parse_link(body: &[u8]) -> Option<Link> {
+    let index = u32_at(body, 4)?;
+    let text = |data: &[u8]| String::from_utf8_lossy(data.split(|&b| b == 0).next().unwrap_or_default()).into_owned();
+    let mut name = None;
+    let mut kind = None;
+    for (key, data) in attrs(body.get(16..)?) {
+        match key {
+            IFLA_IFNAME => name = Some(text(data)),
+            IFLA_LINKINFO => kind = attrs(data).into_iter().find(|(k, _)| *k == IFLA_INFO_KIND).map(|(_, d)| text(d)),
+            _ => {}
+        }
+    }
+    Some(Link { index, name: name?, kind })
+}
 
 /// One message of a reply.
 #[derive(Debug, PartialEq, Eq)]
@@ -435,6 +496,27 @@ mod tests {
         assert_eq!(u32_at(body, 4), Some(9));
         assert_eq!((u32_at(body, 8), u32_at(body, 12)), (Some(IFF_UP), Some(IFF_UP)));
         assert_eq!(attrs(&body[16..]), [(IFLA_MTU, &1412u32.to_ne_bytes()[..])]);
+
+        let xfrm = add_xfrm(12, "tdipsec0", 0x7464, 1400);
+        let flags = u16_at(&xfrm, 6).unwrap();
+        assert_eq!(flags, NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL);
+        let body = replies(&xfrm).unwrap()[0].body;
+        assert_eq!((u32_at(body, 4), u32_at(body, 8)), (Some(0), Some(IFF_UP)));
+        let found = attrs(&body[16..]);
+        assert_eq!(found[0], (IFLA_IFNAME, &b"tdipsec0\0"[..]));
+        assert_eq!(found[1], (IFLA_MTU, &1400u32.to_ne_bytes()[..]));
+        assert_eq!(found[2].0, IFLA_LINKINFO);
+        let info = attrs(found[2].1);
+        assert_eq!(info[0], (IFLA_INFO_KIND, &b"xfrm"[..]));
+        assert_eq!(attrs(info[1].1), [(IFLA_XFRM_IF_ID, &0x7464u32.to_ne_bytes()[..])]);
+        // nested, as the kernel wants them
+        assert_eq!(u16_at(body, 16 + 16 + 8 + 2), Some(IFLA_LINKINFO | NLA_F_NESTED));
+        // it reads back what it wrote, as a dump would give it
+        let link = parse_link(body).unwrap();
+        assert_eq!((link.name.as_str(), link.kind.as_deref()), ("tdipsec0", Some("xfrm")));
+        let gone = delete_link(13, 21);
+        assert_eq!(u32_at(replies(&gone).unwrap()[0].body, 4), Some(21));
+        assert_eq!(parse_link(&ifinfomsg(3, 0)), None);
 
         let addr = set_address(11, 9, "10.5.0.7".parse().unwrap());
         let body = replies(&addr).unwrap()[0].body;

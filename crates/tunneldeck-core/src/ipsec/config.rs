@@ -14,25 +14,46 @@ use crate::vici::Message;
 /// The plugins charon loads, and nothing else: no `stroke` (it reads
 /// `ipsec.secrets` and runs `_updown`), no `updown`, no `osx-attr` or
 /// `resolve` (they would make the gateway's DNS the system's), no `curl`.
-pub const PLUGINS: &[&str] = &[
-    "nonce",
-    "x509",
-    "revocation",
-    "constraints",
-    "pubkey",
-    "pkcs1",
-    "pem",
-    "openssl",
-    "pkcs8",
-    "curve25519",
-    "kdf",
-    "kernel-pfkey",
-    "kernel-pfroute",
-    "socket-default",
-    "vici",
-    "xauth-generic",
-    "unity",
-];
+const COMMON: &[&str] = &["nonce", "x509", "revocation", "constraints", "pubkey", "pkcs1", "pem", "openssl", "pkcs8"];
+const THEN: &[&str] = &["socket-default", "vici", "xauth-generic", "unity"];
+
+/// Where charon runs: how it reaches the kernel differs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform<'a> {
+    /// PF_KEY for the SAs and policies, the routing socket for addresses:
+    /// charon makes a utun for the virtual address, and the policies leave
+    /// from it, so the routes decide what goes in.
+    MacOs,
+    /// XFRM over netlink. The SAs and policies carry `if_id`, and so hold
+    /// only for what is routed into the interface of that id, which the
+    /// service makes for the tunnel and where charon puts the virtual
+    /// address: there too the routes decide, whatever the selectors.
+    Linux { xfrm: &'a str, if_id: u32 },
+}
+
+impl Platform<'_> {
+    /// This system's; `xfrm` and `if_id` are the tunnel's interface on Linux.
+    pub fn here(xfrm: &str, if_id: u32) -> Platform<'_> {
+        if cfg!(target_os = "linux") { Platform::Linux { xfrm, if_id } } else { Platform::MacOs }
+    }
+
+    /// The plugins, in the order charon loads them. On Linux OpenSSL does
+    /// X25519 and the key derivation, as in Debian's default set.
+    pub fn plugins(self) -> Vec<&'static str> {
+        let kernel: &[&str] = match self {
+            Platform::MacOs => &["curve25519", "kdf", "kernel-pfkey", "kernel-pfroute"],
+            Platform::Linux { .. } => &["kernel-netlink"],
+        };
+        COMMON.iter().chain(kernel).chain(THEN).copied().collect()
+    }
+
+    fn if_id(self) -> Option<u32> {
+        match self {
+            Platform::MacOs => None,
+            Platform::Linux { if_id, .. } => Some(if_id),
+        }
+    }
+}
 
 /// Where and how to log in, from the client. Checked again by the service.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,11 +137,15 @@ impl Gateway {
 
     /// `load-conn` for one gateway. The CHILD_SA has the connection's name.
     /// Lifetimes and DPD are those the scripts used.
-    pub fn conn(&self, name: &str, host: &str, username: &str) -> Result<Message, Invalid> {
+    pub fn conn(&self, name: &str, host: &str, username: &str, platform: Platform) -> Result<Message, Invalid> {
         self.validate()?;
         identity("username", username)?;
         let id = self.local_id.as_deref().unwrap_or(username);
-        let child = Message::new()
+        let mut child = Message::new();
+        if let Some(if_id) = platform.if_id() {
+            child = child.with("if_id_in", if_id.to_string()).with("if_id_out", if_id.to_string());
+        }
+        let child = child
             .list("remote_ts", self.subnets.iter().map(ToString::to_string))
             .list("esp_proposals", proposals(&self.esp))
             .with("rekey_time", "42660s")
@@ -164,13 +189,24 @@ pub fn xauth(id: &str, username: &str, password: &Secret) -> Message {
 /// belongs to the user. Its log goes to standard error, level 1.
 /// It gives up on a silent gateway after about 47 s (three retransmissions)
 /// rather than 165 s, so that the backup is tried sooner.
-pub fn strongswan_conf(vici: &Path) -> Result<String, Invalid> {
-    let socket = vici.to_str().filter(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)));
+pub fn strongswan_conf(vici: &Path, platform: Platform) -> Result<String, Invalid> {
+    let plain = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b));
+    let socket = vici.to_str().filter(|s| plain(s));
     let Some(socket) = socket else { return invalid("vici socket", format!("{}", vici.display())) };
+    let on = match platform {
+        Platform::MacOs => String::new(),
+        // no routing rule either: with no routes of its own it would be
+        // for nothing, and one that is killed leaves it behind
+        Platform::Linux { xfrm, .. } if plain(xfrm) && !xfrm.contains('/') => {
+            format!("    install_virtual_ip_on = {xfrm}\n    routing_table = 0\n")
+        }
+        Platform::Linux { xfrm, .. } => return invalid("XFRM interface", xfrm.to_owned()),
+    };
     Ok(format!(
         "charon {{\n\
          \x20   install_routes = no\n\
          \x20   install_virtual_ip = yes\n\
+         {on}\
          \x20   retransmit_tries = 3\n\
          \x20   load = {plugins}\n\
          \x20   filelog {{\n\
@@ -191,7 +227,7 @@ pub fn strongswan_conf(vici: &Path) -> Result<String, Invalid> {
          \x20       }}\n\
          \x20   }}\n\
          }}\n",
-        plugins = PLUGINS.join(" "),
+        plugins = platform.plugins().join(" "),
     ))
 }
 
@@ -217,7 +253,7 @@ mod tests {
             g.hosts("acme"),
             [("acme".to_owned(), "vpn.example.com".to_owned()), ("acme-bkp".into(), "192.0.2.10".into())]
         );
-        let m = g.conn("acme", "vpn.example.com", "ana.souza").unwrap();
+        let m = g.conn("acme", "vpn.example.com", "ana.souza", Platform::MacOs).unwrap();
         let c = m.section_of("acme").unwrap();
         assert_eq!((c.text("version"), c.text("aggressive")), (Some("1"), Some("yes")));
         assert_eq!(c.texts("remote_addrs"), ["vpn.example.com"]);
@@ -231,9 +267,16 @@ mod tests {
         assert_eq!(child.texts("remote_ts"), ["10.20.0.0/16", "0.0.0.0/0"]);
         assert_eq!(child.texts("esp_proposals"), ["aes256-sha1-modp2048", "aes128-sha1-modp2048"]);
         assert_eq!(child.text("start_action"), Some("none"));
+        assert!(child.get("if_id_in").is_none());
+        // on Linux, the SAs and policies are the XFRM interface's
+        let linux = Platform::Linux { xfrm: "tdipsec0", if_id: 7 };
+        let m = g.conn("acme", "vpn.example.com", "ana.souza", linux).unwrap();
+        let child = m.section_of("acme").unwrap().section_of("children").unwrap().section_of("acme").unwrap();
+        assert_eq!((child.text("if_id_in"), child.text("if_id_out")), (Some("7"), Some("7")));
+        assert_eq!(child.texts("remote_ts"), ["10.20.0.0/16", "0.0.0.0/0"]);
         // the username is the identity when there is no other
         let plain = Gateway { local_id: None, host_backup: None, ..g };
-        let m = plain.conn("acme", "vpn.example.com", "ana").unwrap();
+        let m = plain.conn("acme", "vpn.example.com", "ana", Platform::MacOs).unwrap();
         assert_eq!(m.section_of("acme").unwrap().section_of("local-1").unwrap().text("id"), Some("ana"));
         assert_eq!(plain.hosts("acme").len(), 1);
     }
@@ -242,7 +285,7 @@ mod tests {
     fn refuses_what_charon_would_read_otherwise() {
         let g = gateway();
         for user in ["", "%any", "CN=x, O=y", "ana souza", "a\nb", &"a".repeat(256)] {
-            assert!(g.conn("acme", "vpn.example.com", user).is_err(), "{user:?}");
+            assert!(g.conn("acme", "vpn.example.com", user, Platform::MacOs).is_err(), "{user:?}");
         }
         for bad in [
             Gateway { host: "vpn example".into(), ..gateway() },
@@ -267,14 +310,31 @@ mod tests {
         let x = xauth("acme", "ana", &Secret::new("pw"));
         assert_eq!((x.text("type"), x.texts("owners")), (Some("XAUTH"), vec!["ana"]));
 
-        let conf = strongswan_conf(Path::new("/var/run/tunneldeck/s/acme.vici")).unwrap();
-        assert!(conf.contains("socket = unix:///var/run/tunneldeck/s/acme.vici\n"));
-        assert!(conf.contains("install_routes = no\n"));
-        assert!(conf.contains("retransmit_tries = 3\n"));
-        let load = conf.lines().find_map(|l| l.trim().strip_prefix("load = ")).unwrap();
-        for absent in ["stroke", "updown", "osx-attr", "resolve", "curl"] {
-            assert!(!load.split(' ').any(|p| p == absent), "{absent}");
+        let vici = Path::new("/var/run/tunneldeck/s/acme.vici");
+        let linux = Platform::Linux { xfrm: "tdipsec0", if_id: 7 };
+        for platform in [Platform::MacOs, linux] {
+            let conf = strongswan_conf(vici, platform).unwrap();
+            assert!(conf.contains("socket = unix:///var/run/tunneldeck/s/acme.vici\n"));
+            assert!(conf.contains("install_routes = no\n"));
+            assert!(conf.contains("retransmit_tries = 3\n"));
+            let load: Vec<&str> = conf.lines().find_map(|l| l.trim().strip_prefix("load = ")).unwrap().split(' ').collect();
+            for absent in ["stroke", "updown", "osx-attr", "resolve", "curl"] {
+                assert!(!load.contains(&absent), "{absent}");
+            }
+            for present in ["vici", "xauth-generic", "openssl", "socket-default"] {
+                assert!(load.contains(&present), "{present}");
+            }
+            assert_eq!(load, platform.plugins());
+            assert!(strongswan_conf(Path::new("/tmp/a b\n}"), platform).is_err());
         }
-        assert!(strongswan_conf(Path::new("/tmp/a b\n}")).is_err());
+        let mac = strongswan_conf(vici, Platform::MacOs).unwrap();
+        assert!(mac.contains(" kernel-pfkey kernel-pfroute ") && !mac.contains("install_virtual_ip_on"));
+        assert!(!mac.contains("routing_table"));
+        let conf = strongswan_conf(vici, linux).unwrap();
+        assert!(conf.contains(" kernel-netlink ") && !conf.contains("pfkey"));
+        assert!(conf.contains("\n    install_virtual_ip_on = tdipsec0\n    routing_table = 0\n"));
+        for bad in ["", "td ipsec", "x\n}", "../x"] {
+            assert!(strongswan_conf(vici, Platform::Linux { xfrm: bad, if_id: 7 }).is_err(), "{bad:?}");
+        }
     }
 }

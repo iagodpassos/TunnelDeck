@@ -27,6 +27,11 @@ pub trait Net: Send + Sync {
     /// Gives a tunnel's interface its address (point to point, to itself)
     /// and MTU, and brings it up: openconnect leaves that to its script.
     fn set_address(&self, iface: &str, addr: Ipv4Addr, mtu: u16) -> Result<()>;
+    /// On Linux, the interface an IPsec tunnel goes through, made anew and
+    /// up (see `tunneldeck_core::ipsec::config::Platform`).
+    fn add_xfrm(&self, iface: &str, if_id: u32) -> Result<()>;
+    /// Takes it away; one that is not there is as good as gone.
+    fn delete_xfrm(&self, iface: &str) -> Result<()>;
 }
 
 /// The machine's own network configuration.
@@ -56,6 +61,26 @@ impl Net for System {
     fn set_address(&self, iface: &str, addr: Ipv4Addr, mtu: u16) -> Result<()> {
         crate::platform::set_address(iface, addr, mtu)
     }
+
+    #[cfg(target_os = "linux")]
+    fn add_xfrm(&self, iface: &str, if_id: u32) -> Result<()> {
+        crate::platform::add_xfrm(iface, if_id)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn delete_xfrm(&self, iface: &str) -> Result<()> {
+        crate::platform::delete_xfrm(iface)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn add_xfrm(&self, _iface: &str, _if_id: u32) -> Result<()> {
+        Err(Error::Unsupported("XFRM interfaces"))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn delete_xfrm(&self, _iface: &str) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// A routing table and DNS entries in memory.
@@ -73,6 +98,8 @@ pub struct FakeState {
     pub done: Vec<Action>,
     /// What was removed of an IPsec tunnel's, in the kernel.
     pub ipsec_forgotten: Vec<Kernel>,
+    /// XFRM interfaces made.
+    pub xfrm_made: usize,
 }
 
 impl FakeNet {
@@ -148,6 +175,20 @@ impl Net for FakeNet {
 
     fn forget_ipsec(&self, kernel: &Kernel) -> Result<()> {
         self.state().ipsec_forgotten.push(kernel.clone());
+        Ok(())
+    }
+
+    fn add_xfrm(&self, iface: &str, _if_id: u32) -> Result<()> {
+        iface_name(iface)?;
+        let mut s = self.state();
+        s.interfaces.retain(|i| i.name != iface);
+        s.interfaces.push(Interface { name: iface.to_owned(), ipv4: Vec::new() });
+        s.xfrm_made += 1;
+        Ok(())
+    }
+
+    fn delete_xfrm(&self, iface: &str) -> Result<()> {
+        self.state().interfaces.retain(|i| i.name != iface);
         Ok(())
     }
 
