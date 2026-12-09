@@ -70,6 +70,11 @@ char *td_profile_check(const char *profile_json);
  * Runs them: call it off the main thread. */
 char *td_tools_json(void);
 
+/* Where the app listens for tunneldeckctl, which asks it there to connect
+ * a profile that signs in through the app's browser (docs/ipc.md). Release
+ * the path with td_string_free. */
+char *td_app_link_path(void);
+
 /* Removes what dead sessions left behind that TunnelDeck may remove: its own
  * DNS entries, by the service, and the user's temporary files that hold a
  * password: {"ok": true, "removed": [...], "failed": [...]}, lists for

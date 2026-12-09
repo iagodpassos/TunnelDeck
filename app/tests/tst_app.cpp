@@ -1,3 +1,4 @@
+#include "AppLink.h"
 #include "AppState.h"
 #include "CodeEntry.h"
 #include "ConnectionList.h"
@@ -27,6 +28,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -38,6 +40,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QPainter>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -46,6 +49,13 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+
+#include <cstring>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
 #include <QTest>
 #include <QTimeEdit>
 
@@ -2318,6 +2328,112 @@ private slots:
                      "ConnectionPage",
                      "Type the code sent to you, or shown by your authenticator app: %n second(s) left.", nullptr, 1),
                  u"Type the code sent to you, or shown by your authenticator app: 1 second left."_s);
+    }
+
+    // tunneldeckctl asks the app to connect a profile and hears how its
+    // sign-in goes, line by line, until done
+    void appLinkTalksToTunneldeckctl()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(u"app.sock"_s);
+        const QByteArray name = QFile::encodeName(path);
+        // one left by an app that stopped
+        QVERIFY(bindAt(name) >= 0);
+        AppLink link;
+        QVERIFY(link.listen(path));
+        struct stat info{};
+        QCOMPARE(::lstat(name.constData(), &info), 0);
+        QCOMPARE(info.st_mode & 0777, mode_t(0600));
+        QSignalSpy asked(&link, &AppLink::connectRequested);
+
+        const int ctl = connectTo(name);
+        QVERIFY(ctl >= 0);
+        const QByteArray request = R"({"request":"connect","profile":"acme"})" "\n";
+        QCOMPARE(::write(ctl, request.constData(), size_t(request.size())), ssize_t(request.size()));
+        QTRY_COMPARE(asked.count(), 1);
+        QCOMPARE(asked[0][0].toString(), u"acme"_s);
+        link.stage(u"other"_s, u"not this one"_s, {}, false);
+        link.stage(u"acme"_s, u"Approve the sign-in on your phone: 72"_s, u"72"_s, false);
+        link.finished(u"other"_s, u"nor this"_s);
+        link.finished(u"acme"_s, {});
+        const QList<QByteArray> lines = readAll(ctl).split('\n');
+        ::close(ctl);
+        QCOMPARE(lines.size(), 3);
+        const QJsonObject stage = QJsonDocument::fromJson(lines[0]).object();
+        QCOMPARE(stage[u"event"_s].toString(), u"stage"_s);
+        QCOMPARE(stage[u"number"_s].toString(), u"72"_s);
+        QCOMPARE(stage[u"needs_user"_s].toBool(true), false);
+        const QJsonObject done = QJsonDocument::fromJson(lines[1]).object();
+        QCOMPARE(done[u"event"_s].toString(), u"done"_s);
+        QCOMPARE(done[u"error"_s].toString(u"-"_s), QString());
+        QVERIFY(lines[2].isEmpty());
+
+        // what is not a request is answered and let go
+        const int stranger = connectTo(name);
+        QVERIFY(stranger >= 0);
+        const QByteArray junk = "GET / HTTP/1.1\n";
+        QCOMPARE(::write(stranger, junk.constData(), size_t(junk.size())), ssize_t(junk.size()));
+        QVERIFY(readAll(stranger).contains(R"("event":"done")"));
+        ::close(stranger);
+        QCOMPARE(asked.count(), 1);
+    }
+
+    void appLinkLeavesOtherFilesAlone()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(u"app.sock"_s);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        AppLink link;
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(u"something else is at"_s));
+        QVERIFY(!link.listen(path));
+        QVERIFY(QFileInfo(path).isFile());
+    }
+
+private:
+    static int bindAt(const QByteArray &name)
+    {
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        std::memcpy(address.sun_path, name.constData(), size_t(name.size()));
+        const int bound = ::bind(fd, reinterpret_cast<const sockaddr *>(&address), sizeof address);
+        ::close(fd);
+        return bound;
+    }
+
+    static int connectTo(const QByteArray &name)
+    {
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        std::memcpy(address.sun_path, name.constData(), size_t(name.size()));
+        if (::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof address) != 0) {
+            ::close(fd);
+            return -1;
+        }
+        return fd;
+    }
+
+    // until the app closes it, letting the app's loop run meanwhile
+    static QByteArray readAll(int fd)
+    {
+        ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+        QByteArray out;
+        QDeadlineTimer deadline(5000);
+        while (!deadline.hasExpired()) {
+            char buffer[512];
+            const ssize_t n = ::read(fd, buffer, sizeof buffer);
+            if (n == 0)
+                break;
+            if (n > 0)
+                out.append(buffer, n);
+            else
+                QTest::qWait(20);
+        }
+        return out;
     }
 };
 

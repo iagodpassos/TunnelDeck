@@ -59,6 +59,10 @@ signals:
     // connecting it failed before the service had it, or the service
     // refused to; `error` for people
     void connectFailed(const QString &id, const QString &error);
+    // a connection the app was asked for is the service's now, or `error`
+    // says why not; empty without a connection: the user gave up its
+    // sign-in
+    void connectEnded(const QString &id, const QString &error);
     // its secrets are in the passwords file, which needs its master
     // password first (or to be made: `missing`)
     void vaultNeeded(const QString &id, bool missing);
@@ -102,4 +106,6 @@ private:
     QSet<QString> m_keptUp;
     // connecting for KeepUp: no message for a failure
     QSet<QString> m_quiet;
+    // asked to connect before the state was first read
+    QSet<QString> m_early;
 };

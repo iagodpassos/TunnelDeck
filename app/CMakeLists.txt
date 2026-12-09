@@ -1,6 +1,7 @@
 # Everything but main(), shared with the tests.
 qt_add_library(app_core STATIC
   Activity.cpp Activity.h
+  AppLink.cpp AppLink.h
   AppState.cpp AppState.h
   CodeEntry.cpp CodeEntry.h
   Backend.cpp Backend.h

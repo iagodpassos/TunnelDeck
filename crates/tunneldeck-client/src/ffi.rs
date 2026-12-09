@@ -126,6 +126,16 @@ pub extern "C" fn td_state_json() -> *mut c_char {
         .map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+/// Where the app listens for `tunneldeckctl` (see [`crate::app_link`]), a
+/// path to be released with [`td_string_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn td_app_link_path() -> *mut c_char {
+    catch_unwind(|| CString::new(crate::app_link::path().into_os_string().into_encoded_bytes()).ok())
+        .ok()
+        .flatten()
+        .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
 /// Removes what dead sessions left behind that TunnelDeck may remove (see
 /// [`crate::clean`]). Takes a moment: call it off the main thread.
 ///

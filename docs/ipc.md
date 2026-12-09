@@ -262,6 +262,36 @@ for 15 seconds while no approval is awaited. A session that ends in
 `expired` is logged in again once, the same way, unless its profile has
 hours to be kept up in (below).
 
+## Between tunneldeckctl and the app
+
+Only the app has the browser, so `tunneldeckctl connect` hands a Cisco
+profile to the running app, which connects it as its Connect button would.
+The app listens on a socket of its own, `$XDG_RUNTIME_DIR/tunneldeck-app.sock`
+on Linux and `app.sock` in the app's data folder on macOS (or without a
+runtime folder), given to the app by `td_app_link_path()`. The socket is the
+user's alone (0600), and the app turns away a peer of another uid.
+
+One request per connection, a line of JSON:
+
+```json
+{"request": "connect", "profile": "acme"}
+```
+
+The app answers with lines of JSON until `done`, then closes the
+connection:
+
+- `{"event": "stage", "text", "number", "needs_user"}` where the sign-in
+  stands, in the app's words and language: the number to type on the
+  phone, if any, and whether the app's window waits for the user;
+- `{"event": "done", "error"}` the sign-in is over. With `error` empty the
+  service has the connection (`tunneldeckctl` then follows it there), or,
+  if the service has none, the user gave up the sign-in in the app.
+
+A request asked before the app has read its state waits for it.
+`tunneldeckctl` opens the app when nothing listens (the bundle it is in on
+macOS, the `tunneldeck` beside it on Linux, in a desktop session); closing
+`tunneldeckctl` stops only its telling: the app carries on.
+
 ### Keeping a connection up
 
 A profile's `keep_up` gives the hours, in local time, in which the app

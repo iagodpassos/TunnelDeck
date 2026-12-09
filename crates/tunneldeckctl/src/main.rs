@@ -13,7 +13,7 @@ use tunneldeck_client::connect::ConnectError;
 use tunneldeck_client::credential::{self, CredentialError};
 use tunneldeck_client::settings::{self, EditError};
 use tunneldeck_client::vault::{self, VaultError};
-use tunneldeck_client::{collect, connect, doctor, paths, saml, store};
+use tunneldeck_client::{app_link, collect, connect, doctor, paths, saml, store};
 use tunneldeck_core::cisco;
 use tunneldeck_core::overview::{self, State};
 use tunneldeck_core::profile::StackParams;
@@ -90,7 +90,9 @@ enum Cmd {
     },
     /// Ask the gateway of a SAML profile how it logs in, without logging in
     SamlCheck { profile: String },
-    /// Connect a profile through the service; 1Password may ask for approval
+    /// Connect a profile through the service; 1Password may ask for approval.
+    /// One that signs in through a browser (Cisco) connects through the app,
+    /// which is opened if it is not running
     Connect {
         profile: String,
         /// Return once the service has accepted, without waiting
@@ -482,10 +484,23 @@ fn read_line_secret() -> anyhow::Result<Secret> {
 
 fn connect_profile(id: &str, wait: bool, endpoint: &Endpoint) -> anyhow::Result<bool> {
     let set = store::load(&paths::profiles())?;
-    with_vault(|| Ok(connect::connect(endpoint, &set, id)?))?;
-    if !wait {
-        outln!("{id}: accepted");
-        return Ok(true);
+    match set.get(id) {
+        // only the app has the browser
+        Some(profile) if matches!(profile.params, StackParams::Cisco { .. }) => {
+            if !sign_in_through_app(id, &profile.name, wait, endpoint)? {
+                return Ok(false);
+            }
+            if !wait {
+                return Ok(true);
+            }
+        }
+        _ => {
+            with_vault(|| Ok(connect::connect(endpoint, &set, id)?))?;
+            if !wait {
+                outln!("{id}: accepted");
+                return Ok(true);
+            }
+        }
     }
     let mut last = String::new();
     let mut asked = None;
@@ -521,6 +536,92 @@ fn connect_profile(id: &str, wait: bool, endpoint: &Endpoint) -> anyhow::Result<
             _ => std::thread::sleep(std::time::Duration::from_millis(500)),
         }
     }
+}
+
+/// Asks the app to connect it, as its Connect button would, opening the
+/// app if it is not running, and tells how the sign-in goes. Ctrl+C stops
+/// only the telling: the app carries on.
+fn sign_in_through_app(id: &str, name: &str, wait: bool, endpoint: &Endpoint) -> anyhow::Result<bool> {
+    // the app would sign in for nothing: the service turns it away after
+    if let Some(s) = service::sessions(endpoint)?.iter().find(|s| s.id == id && !s.state.is_over()) {
+        bail!("{name} is already connected or busy: {}", describe(s));
+    }
+    let mut link = match app_link::Link::connect(id) {
+        Err(app_link::LinkError::NotRunning) => {
+            outln!("{id}: opening the TunnelDeck app");
+            open_app()?;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            loop {
+                match app_link::Link::connect(id) {
+                    Err(app_link::LinkError::NotRunning) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                    Err(app_link::LinkError::NotRunning) => bail!("the TunnelDeck app did not open"),
+                    other => break other?,
+                }
+            }
+        }
+        other => other?,
+    };
+    outln!("{id}: signing in through the TunnelDeck app");
+    if !wait {
+        return Ok(true);
+    }
+    let mut last = String::new();
+    loop {
+        match link.event()? {
+            Some(app_link::Event::Stage { text, .. }) => {
+                if text != last {
+                    outln!("{id}: {text}");
+                    last = text;
+                }
+            }
+            Some(app_link::Event::Done { error }) if error.is_empty() => break,
+            Some(app_link::Event::Done { error }) => bail!("{error}"),
+            None => bail!("the TunnelDeck app quit during the sign-in"),
+        }
+    }
+    // the service has it, unless the user gave up in the app
+    if !service::sessions(endpoint)?.iter().any(|s| s.id == id) {
+        outln!("{id}: the sign-in was cancelled in the app");
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// The app this tunneldeckctl came with: the bundle it is in on macOS, the
+/// `tunneldeck` beside it on Linux, in the desktop session.
+fn open_app() -> anyhow::Result<()> {
+    let exe = std::env::current_exe().and_then(fs::canonicalize).context("where tunneldeckctl is")?;
+    if cfg!(target_os = "macos") {
+        let bundle = exe.ancestors().nth(3).filter(|b| {
+            b.extension().is_some_and(|e| e == "app") && exe.parent().is_some_and(|p| p.ends_with("Contents/MacOS"))
+        });
+        let Some(bundle) = bundle else { bail!("open the TunnelDeck app first") };
+        // in the background: the window comes when the sign-in needs it
+        let status = std::process::Command::new("/usr/bin/open").arg("-g").arg(bundle).status()?;
+        if !status.success() {
+            bail!("could not open {}", bundle.display());
+        }
+        return Ok(());
+    }
+    let app = exe.with_file_name("tunneldeck");
+    if !app.is_file() {
+        bail!("open the TunnelDeck app first");
+    }
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
+        bail!("open the TunnelDeck app first: there is no desktop session here");
+    }
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new(&app)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        // not stopped with this terminal's Ctrl+C
+        .process_group(0)
+        .spawn()
+        .with_context(|| format!("could not open {}", app.display()))?;
+    Ok(())
 }
 
 fn read_code() -> anyhow::Result<String> {

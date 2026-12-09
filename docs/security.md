@@ -257,6 +257,12 @@ service, and handles the account's password:
   socket, and is never written to a file. The login is only started once
   the service answers, so that it is not wasted (the gateway may count
   sessions).
+- `tunneldeckctl` starts a Cisco connection by asking the running app over
+  a socket of the app's (`docs/ipc.md`): 0600, in the user's runtime or
+  data folder, and the app checks that the peer has the user's uid. Only
+  "connect this profile" goes in and only the sign-in's stages come out,
+  never a credential or the session: a process of the user's can make the
+  app sign in, as it could by running `tunneldeckctl`, and nothing more.
 
 ## The 1Password CLI
 

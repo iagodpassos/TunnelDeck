@@ -2,6 +2,7 @@
 //! `tunneldeckctl`: profiles, credentials, the audit and the connection to
 //! the root service.
 
+pub mod app_link;
 pub mod clean;
 pub mod collect;
 pub mod connect;

@@ -1,3 +1,4 @@
+#include "AppLink.h"
 #include "Backend.h"
 #include "KeepUp.h"
 #include "MainWindow.h"
@@ -162,6 +163,14 @@ int main(int argc, char **argv)
     QObject::connect(&panel, &MainWindow::connectRequested, &keepUp, &KeepUp::userConnected);
     QObject::connect(&panel, &MainWindow::disconnectRequested, &keepUp, &KeepUp::userDisconnected);
     QObject::connect(&panel, &MainWindow::keepUpStopped, &keepUp, &KeepUp::stop);
+    // tunneldeckctl connects through the app what signs in in its browser,
+    // as if the user pressed Connect
+    AppLink link;
+    link.listen(AppLink::defaultPath());
+    QObject::connect(&link, &AppLink::connectRequested, &keepUp, &KeepUp::userConnected);
+    QObject::connect(&link, &AppLink::connectRequested, &backend, &Backend::connectProfile);
+    QObject::connect(&signIn, &SamlLogin::stageChanged, &link, &AppLink::stage);
+    QObject::connect(&backend, &Backend::connectEnded, &link, &AppLink::finished);
     QObject::connect(&tray, &TrayController::connectRequested, &backend, &Backend::connectProfile);
     QObject::connect(&tray, &TrayController::disconnectRequested, &backend, &Backend::disconnectProfile);
     QObject::connect(&panel, &MainWindow::connectRequested, &backend, &Backend::connectProfile);

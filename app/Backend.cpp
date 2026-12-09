@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <mutex>
+#include <utility>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -118,6 +119,8 @@ void Backend::finish(const QByteArray &json)
         m_last->service.kind = ServiceState::Kind::Replaced;
     signInAgain();
     publish();
+    for (const QString &id : std::exchange(m_early, {}))
+        connectProfile(id);
 }
 
 void Backend::setKeptUp(const QSet<QString> &ids)
@@ -174,7 +177,13 @@ void Backend::connectQuietly(const QString &id)
 
 void Backend::connectProfile(const QString &id)
 {
-    if (m_last) {
+    // asked before the state was first read (tunneldeckctl opens the app
+    // for it): whether it signs in first is not known yet
+    if (!m_last) {
+        m_early.insert(id);
+        return;
+    }
+    {
         for (const ConnectionRow &r : std::as_const(m_last->profiles)) {
             if (r.id == id && r.kind == u"cisco") {
                 if (!m_pending.contains(id))
@@ -208,6 +217,7 @@ void Backend::signInFinished(const QString &id, const QString &error)
         connectionFailed(id, error);
     else
         m_quiet.remove(id);
+    emit connectEnded(id, error);
     publish();
     refresh();
 }
@@ -273,8 +283,9 @@ void Backend::actionDone(const QString &id, const QByteArray &json, bool connect
 {
     m_pending.remove(id);
     const QJsonObject result = QJsonDocument::fromJson(json).object();
+    QString error;
     if (!result["ok"_L1].toBool()) {
-        QString error = result["error"_L1].toString();
+        error = result["error"_L1].toString();
         if (error.isEmpty())
             error = tr("Unknown error");
         if (connecting)
@@ -285,6 +296,8 @@ void Backend::actionDone(const QString &id, const QByteArray &json, bool connect
         // what follows is the service's to say
         m_quiet.remove(id);
     }
+    if (connecting)
+        emit connectEnded(id, error);
     publish();
     refresh();
 }

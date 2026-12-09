@@ -36,11 +36,10 @@ every day with real gateways of all four kinds. It also shows the VPNs
 started by other means.
 
 On Linux the app runs on GNOME and Plasma, and the service, installed as a
-systemd unit, connects OpenVPN, FortiGate SSL VPN and IPsec, tried with real
-gateways on Debian 13: routes and interfaces over netlink, split DNS through
-systemd-resolved, an XFRM interface of its own for IPsec. The Cisco sign-in
-page runs on Qt WebEngine; a Cisco connection there, and the packages, are
-still to be done.
+systemd unit, connects the same four, tried with real gateways on Debian 13:
+routes and interfaces over netlink, split DNS through systemd-resolved, an
+XFRM interface of its own for IPsec, and the Cisco sign-in page on Qt
+WebEngine. The packages are still to be done.
 
 ## How it works
 
@@ -132,6 +131,7 @@ tunneldeckctl doctor                 # are the VPN clients installed?
 tunneldeckctl import ~/bin/vpn       # profiles from shell wrappers (add --write to save)
 tunneldeckctl status                 # service, profiles and what is connected
 tunneldeckctl connect acme           # connect, typing a one-time code if asked
+                                     # (Cisco: through the app, opened if needed)
 tunneldeckctl sessions               # the service's connections in detail
 tunneldeckctl disconnect acme
 tunneldeckctl fetch acme             # which credential fields are filled (never their values)
