@@ -116,9 +116,31 @@ The VPN clients come from the distribution. On Debian and Ubuntu: `openvpn`,
 `strongswan-swanctl` (its VICI plugin), `libcharon-extauth-plugins` (XAuth)
 and `libcharon-extra-plugins` (Unity). The service runs a charon of its own
 and refuses IPsec while another runs: `strongswan-starter` and
-`strongswan.service` are not needed and should stay stopped. The Cisco
+`strongswan.service` are not needed and should stay stopped
+(`sudo systemctl mask strongswan-starter`). The Cisco
 sign-in page needs Qt WebEngine (`qt6-webengine-dev` to build); without it
-the app builds without Cisco.
+the app builds without Cisco. A gateway that asks for a one-time code over
+IPsec needs a patched strongSwan, for now on macOS only: on Linux such a
+connection fails, saying so. Arch's and Fedora's strongSwan come without
+the XAuth plugin the IPsec connections need (`xauth-generic`): there it has
+to be rebuilt with `--enable-xauth-generic`.
+
+### Packages for Linux
+
+- **Debian and Ubuntu**: a `.deb` made by CPack, on the system it is for:
+  `cmake -S . -B build-deb -G Ninja -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF`, `cmake --build build-deb`,
+  then `cpack -G DEB` in `build-deb`. It recommends openvpn, openfortivpn and
+  openconnect, and only suggests the IPsec packages (which bring
+  `strongswan-starter`) and systemd-resolved (installing it while the system
+  runs may leave it without DNS until a restart).
+- **Arch**: `packaging/linux/arch/PKGBUILD`, for the AUR.
+
+Once the app has installed the service, the packages keep it current: an
+update of TunnelDeck, or a VPN client installed, updated or removed later,
+has the service find the clients again and restart, for the same user and
+with the tunnels up (`install-service --refresh`). Removing the package
+stops the service and its connections.
 
 To work on the service without installing it, run `tunneldeckd --dev` and
 point the tools at its socket: `tunneldeckctl status --socket PATH`, or
