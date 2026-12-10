@@ -8,7 +8,7 @@ pkgrel=1
 pkgdesc="Connect and disconnect your VPNs from the tray: OpenVPN, FortiGate SSL VPN, IPsec and Cisco Secure Access"
 arch=('x86_64' 'aarch64')
 url="https://github.com/iagodpassos/TunnelDeck"
-license=('MIT')
+license=('LicenseRef-TunnelDeck')
 depends=('bash' 'glibc' 'hicolor-icon-theme' 'layer-shell-qt' 'libgcc' 'libstdc++' 'polkit' 'qt6-base' 'qt6-svg'
          'qt6-webengine' 'systemd')
 makedepends=('cargo' 'cmake' 'corrosion' 'ninja' 'qt6-tools')

@@ -18,10 +18,10 @@ The check is a build option, on by default:
 
 Off, none of it is compiled in: the app says the copy was compiled with
 licensing turned off, and `tunneldeckctl license status` says none is
-needed. Who may use such a copy is up to the license terms: a person for
-their own use, their work included, and an organization that pays a seat for
-everyone who uses it on its behalf. Package recipes that others install from
-keep it on.
+needed. Who may use such a copy is up to the [license](../LICENSE)
+(sections 3 and 5.3): a person for their own use, their work included, and an
+organization that pays a seat for everyone who uses it on its behalf.
+Package recipes that others install from keep it on (section 2.3).
 
 ## What a copy goes through
 

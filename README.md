@@ -175,4 +175,10 @@ tunneldeckctl license install FILE   # add a license (- reads it from the standa
 
 ## License
 
-[MIT](LICENSE). The VPN clients are separate programs under their own licenses.
+Source available, not open source: under the [TunnelDeck License](LICENSE),
+still a draft under legal review, a person may build TunnelDeck and use it
+for free, also for their work, and an organization pays a seat for each
+person who uses it; official builds need a license after a 60-day
+evaluation. Contributions come in under 0BSD, each commit signed off
+([CONTRIBUTING.md](CONTRIBUTING.md)). The VPN clients are separate programs
+under their own licenses.

@@ -1,21 +1,195 @@
-MIT License
+TunnelDeck License 1.0 (DRAFT)
 
-Copyright (c) 2026 Iago Passos
+Copyright (c) 2026 Iago Passos. All rights not expressly granted below are
+reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+[This is a draft under legal review. Text in square brackets marks points
+still open.]
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Summary (not part of the license)
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+- Anyone may read the source code, report issues and propose changes.
+- An Individual may build TunnelDeck from source with licensing turned off and
+  use that build for free, including for paid work.
+- Official Builds need a License Key after a 60-day evaluation.
+- Organizations need a paid Seat for every person who uses TunnelDeck on their
+  behalf, whether they use Official Builds or build it themselves.
+- Builds may not be shared; the source code may.
+
+1. Definitions
+
+1.1. "Licensor" means Iago Passos [or a company that later holds the rights].
+
+1.2. "Software" means TunnelDeck, in source code and object code, as made
+     available by the Licensor, including its documentation.
+
+1.3. "Official Build" means object code of the Software distributed by the
+     Licensor or through a channel the Licensor authorizes.
+
+1.4. "Self-Built Copy" means object code that you compile yourself from the
+     source code of the Software, on a device you control, for your own use.
+
+1.5. "Individual" means a natural person acting for themselves, including a
+     person who works on their own account (freelancer, self-employed
+     professional, sole proprietor, or a company owned by that one person in
+     which no one else uses the Software), also when they use the Software to
+     serve their own clients.
+
+1.6. "Organization" means any legal entity, government body, association,
+     partnership or other group that is not an Individual.
+
+1.7. "Use on behalf of an Organization" means any use of the Software (a) by
+     an employee, officer or intern of an Organization in the course of their
+     work for it, or (b) on a device owned, leased or managed by an
+     Organization. [An Individual who serves clients on their own device is
+     not using the Software on behalf of those clients.]
+
+1.8. "License Key" means a license file or key issued by the Licensor that
+     names the licensee, the type of license, the number of Seats and the
+     Updates End Date.
+
+1.9. "Seat" means one person authorized to use the Software on behalf of an
+     Organization, on any number of devices that person uses.
+
+1.10. "Updates End Date" means the date until which a paid license includes
+      new versions: one year after purchase, extended by each renewal.
+
+1.11. "Covered Version" means any version of the Software whose release line
+      (for example, 1.4) was first published on or before the Updates End
+      Date, including later fixes of that line (for example, 1.4.7).
+
+1.12. "Evaluation Period" means 60 days from the first use of an Official
+      Build.
+
+2. Source code
+
+2.1. You may view, download and fork the source code, build and modify it, and
+     submit contributions, under the conditions of this license.
+
+2.2. You may distribute the source code, modified or not, only under this
+     license, keeping this license text and every copyright and license
+     notice.
+
+2.3. You may publish scripts or package recipes that build the Software from
+     source on the device of the person who runs them (for example, an Arch
+     Linux PKGBUILD). That person is the one who compiles the Software under
+     this license. A recipe must not turn off the license key functionality by
+     default.
+
+3. Free use of Self-Built Copies by Individuals
+
+3.1. If you are an Individual, you may compile a Self-Built Copy, turn off its
+     license key functionality with the build option the Licensor provides or
+     an equivalent change to the source code, and use that copy free of charge
+     for any purpose, including professional and commercial work.
+
+3.2. This permission is personal. It does not let anyone else use your
+     Self-Built Copy, and it does not cover Use on behalf of an Organization.
+
+4. Official Builds
+
+4.1. Anyone may install an Official Build and use it during the Evaluation
+     Period.
+
+4.2. After the Evaluation Period, an Official Build may only be used with a
+     valid License Key: an Individual License for an Individual, or an
+     Organization License with enough Seats for Use on behalf of an
+     Organization.
+
+5. Organizations
+
+5.1. Use on behalf of an Organization requires an Organization License with
+     one Seat for each person who uses the Software on its behalf. This
+     applies to Official Builds and to Self-Built Copies alike.
+
+5.2. An Organization may evaluate the Software for up to 60 days before
+     buying.
+
+5.3. An Organization that holds enough Seats for every person who uses the
+     Software on its behalf may build the Software itself and deploy that
+     build to those persons, and may turn off the license key functionality in
+     that build.
+
+6. Paid licenses
+
+6.1. A paid license covers the Covered Versions of its License Key and, for
+     those versions, does not expire: after the Updates End Date the licensee
+     may keep using every Covered Version indefinitely.
+
+6.2. Versions first published after the Updates End Date require a renewal.
+     The Software lets such a version run for 30 days with a notice, to give
+     time to renew or to return to a Covered Version.
+
+6.3. Prices, payment, renewals and refunds follow the terms of the order
+     placed with the Licensor or its reseller.
+
+6.4. A License Key may not be shared, sold or transferred, except that an
+     Organization may move a Seat from one person to another. An Individual
+     License does not cover Use on behalf of an Organization.
+
+7. License key functionality
+
+You may not move, change, disable or circumvent the license key functionality
+of the Software, forge or alter a License Key, or hide any notice of licensing
+status, except as section 3 allows to Individuals and section 5.3 allows to
+Organizations.
+
+8. Restrictions
+
+8.1. You may not distribute, sell, rent, lend or sublicense object code of the
+     Software, whether Official Builds or builds you made, or make it
+     available for others to download, unless the Licensor allows it in
+     writing.
+
+8.2. You may not offer the Software to others as a hosted or managed service.
+
+8.3. This license grants no rights to the name TunnelDeck or its logo. A fork
+     distributed in source form must not suggest that the Licensor made or
+     endorses it.
+
+9. Third-party components
+
+The Software uses third-party components under their own licenses, such as Qt
+under the GNU LGPL version 3 and Rust libraries under the MIT, Apache 2.0 and
+similar licenses. The VPN programs it runs (OpenVPN, openfortivpn, strongSwan,
+openconnect) are separate programs under their own licenses and are not part
+of the Software. Nothing in this license limits the rights those licenses give
+you, including the right to modify the LGPL libraries and to reverse engineer
+the Software as far as needed to debug such modifications. Each Official Build
+comes with the list of these components and their licenses.
+
+10. Contributions
+
+By submitting a contribution to the Licensor's repository (code, documentation
+or translations), you license it to the Licensor and to everyone under the BSD
+Zero Clause License (0BSD), and you certify under the Developer Certificate of
+Origin 1.1 that you may do so, by signing off each commit ("Signed-off-by").
+
+11. Termination
+
+11.1. If you break this license, your rights under it end.
+
+11.2. If you comply within 30 days after the Licensor first notifies you of a
+      violation, your rights are restored. This applies once per licensee.
+
+11.3. An Organization found using the Software without enough Seats must buy
+      the missing Seats, counted from the start of that use. [confirm with
+      counsel]
+
+12. No warranty and limitation of liability
+
+The Software is provided "as is", without warranty of any kind. To the extent
+the law allows, the Licensor is not liable for any damage arising from the use
+of the Software, including loss of connectivity, data or business, or security
+incidents. [Adapt to consumer law.]
+
+13. New versions of this license
+
+The Licensor may publish new versions of this license for future versions of
+the Software. Each version of the Software remains under the license it was
+published with.
+
+14. Governing law
+
+[To be defined with counsel: governing law and venue, for buyers in Brazil and
+abroad.]
