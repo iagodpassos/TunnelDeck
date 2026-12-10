@@ -50,8 +50,7 @@ jobs:
 
   linux:
     name: Linux
-    # its Qt (6.4) is the oldest supported. Only the code is checked here:
-    # the service's Linux side is still to be written.
+    # its Qt (6.4) is the oldest supported
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -75,3 +74,67 @@ jobs:
           # sandbox needs, from programs without an AppArmor profile; the
           # test's pages are its own
           QTWEBENGINE_DISABLE_SANDBOX: 1
+
+  deb:
+    name: .deb (${{ matrix.image }}, ${{ matrix.runner }})
+    # built on each system it is for, against its own libraries; with
+    # rustup's Rust, as Debian's is older than the project needs
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:trixie', 'ubuntu:24.04']
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake ninja-build \
+            dpkg-dev file qt6-base-dev qt6-svg-dev qt6-webengine-dev qt6-tools-dev qt6-tools-dev-tools \
+            qt6-l10n-tools libgl1-mesa-dev libxkbcommon-dev
+          # layer-shell-qt for Qt 6 comes with Plasma 6 (Ubuntu 24.04 has Plasma 5's)
+          if apt-cache show liblayershellqtinterface6 > /dev/null 2>&1; then
+            apt-get install -y --no-install-recommends liblayershellqtinterface-dev
+          fi
+          version="$(awk '$1 == "rust" { print $2 }' .tool-versions)"
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$version"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
+      - run: cmake --build build
+      - run: cd build && cpack -G DEB
+      - name: Check the package
+        run: |
+          dpkg-deb -I build/*.deb
+          # install-service refuses a program in a folder others may write
+          ! dpkg-deb -c build/*.deb | awk '$1 ~ /^d/ && (substr($1, 6, 1) == "w" || substr($1, 9, 1) == "w")' | grep .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ strategy.job-index }}
+          path: build/*.deb
+
+  arch:
+    name: Arch package
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - name: Install the tools
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git namcap cargo cmake corrosion ninja qt6-tools \
+            qt6-base qt6-svg qt6-webengine layer-shell-qt polkit hicolor-icon-theme
+      - uses: actions/checkout@v4
+      - name: Build the package from this commit
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          pkgver="$(. packaging/linux/arch/PKGBUILD && echo "$pkgver")"
+          useradd -m builder
+          mkdir /build
+          git archive --prefix="TunnelDeck-$pkgver/" -o "/build/tunneldeck-$pkgver.tar.gz" HEAD
+          cp packaging/linux/arch/PKGBUILD packaging/linux/arch/tunneldeck.install /build/
+          sed -i 's|^source=.*|source=("$pkgname-$pkgver.tar.gz")|' /build/PKGBUILD
+          chown -R builder /build
+          su builder -c 'cd /build && makepkg --noconfirm --nodeps'
+      - run: namcap /build/PKGBUILD /build/tunneldeck-[0-9]*.pkg.tar.zst
+      - run: pacman -U --noconfirm /build/tunneldeck-[0-9]*.pkg.tar.zst && tunneldeckctl --version
+
