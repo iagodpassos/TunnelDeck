@@ -171,6 +171,28 @@ public:
     {
         vaultCalls.append({token, action, password});
     }
+
+    QStringList licensesGiven;
+    // what the next license given gets for an answer
+    QJsonObject licenseAnswer;
+    int licenseRemovals = 0;
+
+    QJsonObject installLicense(const QString &text) override
+    {
+        licensesGiven.append(text);
+        QJsonObject out = std::exchange(licenseAnswer, {});
+        if (out[u"ok"_s].toBool())
+            emit licenseChanged();
+        return out;
+    }
+
+    QJsonObject removeLicense() override
+    {
+        ++licenseRemovals;
+        emit licenseChanged();
+        return {{u"ok"_s, true}, {u"state"_s, u"trial"_s},       {u"until"_s, u"2027-02-07"_s},
+                {u"days_left"_s, 59}, {u"buy_url"_s, u"https://example.com/buy"_s}};
+    }
 };
 
 // The fixture is written by the Rust tests, from the code that feeds the app.
@@ -2229,6 +2251,115 @@ private slots:
         shot(&window, u"dark-window-settings"_s);
     }
 
+    void licenseCard()
+    {
+        QVERIFY(Translations::install(QLocale(QLocale::English, QLocale::UnitedStates)));
+        const auto plain = qScopeGuard([] { Translations::uninstall(); });
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        SettingsPage page(&store);
+        page.resize(720, 1600);
+        page.setData(store.data);
+        page.show();
+        // an older library says nothing of it
+        QVERIFY(!page.licenseCard()->isVisibleTo(&page));
+
+        page.setLicense(m_state.license);
+        QVERIFY(page.licenseCard()->isVisibleTo(&page));
+        QCOMPARE(page.licenseText(),
+                 u"Licensed to Ana Example.\nAna Example (ana@example.com)\nNew versions are included until January "
+                 "10, 2028; each one that comes out by then stays licensed for good."_s);
+        QVERIFY(page.removeLicenseButton()->isVisibleTo(&page));
+        shot(page.licenseCard(), u"settings-license"_s);
+
+        // a key refused says why
+        store.licenseAnswer = {{u"ok"_s, false}, {u"error"_s, u"the license is damaged"_s}};
+        QTest::keyClicks(page.licenseField()->edit(), u"TD1-x"_s);
+        page.addLicenseButton()->click();
+        QCOMPARE(store.licensesGiven, QStringList{u"TD1-x"_s});
+        QVERIFY(page.licenseField()->hasProblem());
+        QCOMPARE(page.licenseRefusal(), u"The license was not added: the license is damaged"_s);
+        shot(page.licenseCard(), u"settings-license-refused"_s);
+
+        // one that checks out shows at once, and the state is read again
+        QSignalSpy changed(&store, &SettingsStore::licenseChanged);
+        const QJsonObject org{{u"kind"_s, u"organization"_s}, {u"id"_s, u"TD-2"_s},         {u"name"_s, u"IT"_s},
+                              {u"email"_s, u"it@example.com"_s},  {u"org"_s, u"Example Ltd"_s}, {u"seats"_s, 40},
+                              {u"updates_until"_s, u"2028-12-31"_s}, {u"covers"_s, true},     {u"system"_s, true}};
+        store.licenseAnswer = {{u"ok"_s, true}, {u"state"_s, u"licensed"_s}, {u"license"_s, org},
+                               {u"buy_url"_s, u"https://example.com/buy"_s}};
+        page.licenseField()->setText(u"TD1-y"_s);
+        page.addLicenseButton()->click();
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(page.licenseField()->text().isEmpty());
+        QVERIFY(page.licenseRefusal().isEmpty());
+        QVERIFY(page.licenseText().startsWith(u"Licensed to Example Ltd.\nExample Ltd, 40 seats\n"_s));
+        QVERIFY(page.licenseText().endsWith(u"Installed for everyone on this computer, by your organization."_s));
+        // the organization's is theirs to remove
+        QVERIFY(!page.removeLicenseButton()->isVisibleTo(&page));
+
+        // removing this user's asks first
+        page.setLicense(m_state.license);
+        answer(QMessageBox::Cancel);
+        page.removeLicenseButton()->click();
+        QCOMPARE(store.licenseRemovals, 0);
+        answerDestructive();
+        page.removeLicenseButton()->click();
+        QCOMPARE(store.licenseRemovals, 1);
+        QCOMPARE(page.licenseText(), u"Evaluation: 59 days left, until February 7, 2027."_s);
+        QVERIFY(!page.removeLicenseButton()->isVisibleTo(&page));
+
+        // compiled without it: nothing to add
+        LicenseInfo own;
+        own.state = LicenseInfo::State::SelfBuilt;
+        page.setLicense(own);
+        QVERIFY(page.licenseText().startsWith(u"This copy was compiled with licensing turned off.\n"_s));
+        QVERIFY(!page.licenseField()->isVisibleTo(&page));
+        shot(page.licenseCard(), u"settings-license-own"_s);
+    }
+
+    void licenseBanner()
+    {
+        QVERIFY(Translations::install(QLocale(QLocale::English, QLocale::UnitedStates)));
+        const auto plain = qScopeGuard([] { Translations::uninstall(); });
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
+        window.resize(1100, 720);
+        window.setState(m_state);
+        window.show();
+        window.showConnection(u"depot"_s);
+        QVERIFY(window.banner().isEmpty());
+
+        // weeks left: nothing to say yet
+        AppState state = m_state;
+        state.license = {};
+        state.license.state = LicenseInfo::State::Trial;
+        state.license.until = QDate(2027, 2, 7);
+        state.license.daysLeft = 30;
+        window.setState(state);
+        QVERIFY(window.banner().isEmpty());
+        state.license.daysLeft = 5;
+        window.setState(state);
+        QCOMPARE(window.banner(), u"Evaluation: 5 days left, until February 7, 2027."_s);
+
+        state.license.state = LicenseInfo::State::Required;
+        window.setState(state);
+        QVERIFY(window.banner().startsWith(u"The evaluation is over, so TunnelDeck no longer opens new "_s));
+        shot(&window, u"window-license"_s);
+        Ui::Button *go = nullptr;
+        for (Ui::Button *b : window.findChildren<Ui::Button *>()) {
+            if (b->text() == u"License…"_s && b->isVisibleTo(&window))
+                go = b;
+        }
+        QVERIFY(go);
+        go->click();
+        QVERIFY(window.settings()->isVisibleTo(&window));
+        QVERIFY(window.settings()->licenseText().startsWith(u"The evaluation is over"_s));
+        // Settings says it itself
+        QVERIFY(window.banner().isEmpty());
+    }
+
     void speaksPortuguese()
     {
         QVERIFY(Translations::install(QLocale(QLocale::Portuguese, QLocale::Brazil)));
@@ -2241,6 +2372,18 @@ private slots:
                  u"o servidor recusou o usuário ou a senha"_s);
         QCOMPARE(ServiceText::translate(u"a resolver is bound to utun9, which is gone"_s),
                  u"um resolvedor está ligado a utun9, que não existe mais"_s);
+        // the license, the months in the same language
+        QCOMPARE(Describe::license(m_state.license), u"Licenciado para Ana Example."_s);
+        LicenseInfo trial;
+        trial.state = LicenseInfo::State::Trial;
+        trial.until = QDate(2027, 2, 7);
+        trial.daysLeft = 1;
+        QCOMPARE(Describe::license(trial), u"Avaliação: falta 1 dia, até 7 de fevereiro de 2027."_s);
+        QCOMPARE(ServiceText::translate(u"the 60-day evaluation of TunnelDeck is over: a license is needed to "
+                                        "connect"_s),
+                 u"a avaliação de 60 dias do TunnelDeck terminou: é preciso uma licença para conectar"_s);
+        QCOMPARE(ServiceText::translate(u"the license's end of updates is not valid"_s),
+                 u"a licença tem um campo inválido: fim das atualizações"_s);
         QCOMPARE(ServiceText::translate(u"openvpn stopped: openvpn was killed"_s), u"o openvpn parou: o openvpn foi encerrado à força"_s);
         QCOMPARE(ServiceText::translate(u"cannot start openvpn: No such file"_s), u"não foi possível iniciar o openvpn: No such file"_s);
         QCOMPARE(ServiceText::translate(u"something new"_s), u"something new"_s);

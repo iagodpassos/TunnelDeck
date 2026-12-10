@@ -1,8 +1,11 @@
 #pragma once
 
+#include "AppState.h"
+
 #include <QJsonObject>
 #include <QWidget>
 
+class QScrollArea;
 class SettingsStore;
 
 namespace Ui {
@@ -18,7 +21,8 @@ class Text;
 // What holds for every connection: whether credentials may come from
 // 1Password and where its tool is, where the passwords kept on this
 // computer are, what a click on the icon opens, the notifications, and the
-// hosts that stay on the local network. A page of the main window.
+// hosts that stay on the local network, and the license. A page of the main
+// window.
 class SettingsPage : public QWidget
 {
     Q_OBJECT
@@ -48,6 +52,19 @@ public:
     // right one but on a Mac
     Ui::Segmented *clickChoice(bool right) const;
 
+    // where this copy stands with its license, from the state
+    void setLicense(const LicenseInfo &license);
+    // brings the license into view
+    void showLicense();
+    QWidget *licenseCard() const;
+    // what the license card says
+    QString licenseText() const;
+    Ui::Field *licenseField() const { return m_licenseField; }
+    Ui::Button *addLicenseButton() const { return m_licenseAdd; }
+    Ui::Button *removeLicenseButton() const { return m_licenseRemove; }
+    // why the last license given was refused
+    QString licenseRefusal() const;
+
 private:
     void fillHosts();
     void addHost();
@@ -62,6 +79,10 @@ private:
     void chooseSecrets(int index);
     void openVault(int mode);
     void lockVault();
+    void fillLicense();
+    void addLicense(const QString &text);
+    void openLicenseFile();
+    void removeLicense();
 
     SettingsStore *m_store;
     QJsonObject m_data;
@@ -96,4 +117,18 @@ private:
     Ui::Switch *m_login = nullptr;
     Ui::Text *m_loginNote = nullptr;
     Ui::Button *m_loginOpen = nullptr;
+
+    QScrollArea *m_scroll = nullptr;
+    LicenseInfo m_license;
+    Ui::Card *m_licenseCard = nullptr;
+    Ui::Text *m_licenseState = nullptr;
+    Ui::Text *m_licenseWho = nullptr;
+    Ui::Text *m_licenseMore = nullptr;
+    Ui::Text *m_licenseProblem = nullptr;
+    QWidget *m_licenseEntry = nullptr;
+    Ui::Field *m_licenseField = nullptr;
+    Ui::Button *m_licenseAdd = nullptr;
+    Ui::Button *m_licenseBuy = nullptr;
+    Ui::Button *m_licenseRemove = nullptr;
+    Ui::Text *m_licenseNote = nullptr;
 };

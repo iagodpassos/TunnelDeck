@@ -40,6 +40,11 @@ public:
     // Argon2 takes a moment; answered by vaultDone().
     enum class VaultAction { Create, Unlock, Change, Lock };
     virtual void vault(int token, VaultAction action, const QString &password);
+    // A license for this user, as pasted or read from its file, checked
+    // first; or this user's removed. The answer has the license's status;
+    // licenseChanged() follows when it worked.
+    virtual QJsonObject installLicense(const QString &text);
+    virtual QJsonObject removeLicense();
 
 signals:
     void checked(int token, const QJsonObject &result);
@@ -50,6 +55,8 @@ signals:
     void vaultDone(int token, const QJsonObject &result);
     // profiles.json was written
     void changed();
+    // a license was installed or removed: the state is worth reading again
+    void licenseChanged();
 
 private:
     void runAsync(std::function<char *()> call, std::function<void(const QJsonObject &)> done);

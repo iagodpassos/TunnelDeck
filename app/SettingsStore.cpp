@@ -62,6 +62,23 @@ QJsonObject SettingsStore::putSettings(const QJsonObject &settings)
     return out;
 }
 
+QJsonObject SettingsStore::installLicense(const QString &text)
+{
+    const QByteArray raw = text.toUtf8();
+    QJsonObject out = take(td_license_install(raw.constData()));
+    if (out[u"ok"_s].toBool())
+        emit licenseChanged();
+    return out;
+}
+
+QJsonObject SettingsStore::removeLicense()
+{
+    QJsonObject out = take(td_license_remove());
+    if (out[u"ok"_s].toBool())
+        emit licenseChanged();
+    return out;
+}
+
 void SettingsStore::check(int token, const QJsonObject &profile)
 {
     const QByteArray json = compact(profile);

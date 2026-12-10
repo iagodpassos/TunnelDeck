@@ -2,6 +2,8 @@
 
 #include "ServiceText.h"
 
+#include <QLocale>
+
 using namespace Qt::StringLiterals;
 using Theme::Tone;
 
@@ -160,4 +162,65 @@ QString Describe::service(const ServiceState &s)
         break;
     }
     return tr("The service could not be reached: %1").arg(s.reason);
+}
+
+QString Describe::day(const QDate &day)
+{
+    // the month's name in the language of the words around it, which is
+    // the system's only when there is a translation for it
+    const QLocale words(tr("en_US", "the locale of this translation, for the names of the months"));
+    return words.toString(day, tr("MMMM d, yyyy", "a date's pattern for QLocale, as in February 7, 2027"));
+}
+
+QString Describe::license(const LicenseInfo &l)
+{
+    switch (l.state) {
+    case LicenseInfo::State::Unknown:
+        return {};
+    case LicenseInfo::State::SelfBuilt:
+        return tr("This copy was compiled with licensing turned off.");
+    case LicenseInfo::State::Trial:
+        return tr("Evaluation: %n day(s) left, until %1.", nullptr, l.daysLeft).arg(day(l.until));
+    case LicenseInfo::State::Licensed:
+        return tr("Licensed to %1.").arg(l.organization ? l.org : l.name);
+    case LicenseInfo::State::Grace:
+        return tr("This version came out after your license's updates ended, on %1. It opens new connections for "
+                  "%n more day(s), until %2: renew the license, or go back to an earlier version.",
+                  nullptr, l.daysLeft)
+            .arg(day(l.updatesUntil), day(l.until));
+    case LicenseInfo::State::Required:
+        if (l.notCovered)
+            return tr("This version came out after your license's updates ended, on %1, so it no longer opens new "
+                      "connections: renew the license, or go back to an earlier version. The connections that are "
+                      "up stay up.")
+                .arg(day(l.updatesUntil));
+        return tr("The evaluation is over, so TunnelDeck no longer opens new connections. The ones that are up stay "
+                  "up, and disconnecting always works.");
+    }
+    return {};
+}
+
+Theme::Tone Describe::tone(const LicenseInfo &l)
+{
+    switch (l.state) {
+    case LicenseInfo::State::Licensed:
+        return Theme::Tone::Up;
+    case LicenseInfo::State::Trial:
+        return l.daysLeft <= 7 ? Theme::Tone::Warning : Theme::Tone::Idle;
+    case LicenseInfo::State::Grace:
+        return Theme::Tone::Warning;
+    case LicenseInfo::State::Required:
+        return Theme::Tone::Failed;
+    default:
+        return Theme::Tone::Idle;
+    }
+}
+
+QString Describe::licensee(const LicenseInfo &l)
+{
+    if (!l.has)
+        return {};
+    if (l.organization)
+        return tr("%1, %n seat(s)", nullptr, l.seats).arg(l.org);
+    return u"%1 (%2)"_s.arg(l.name, l.email);
 }

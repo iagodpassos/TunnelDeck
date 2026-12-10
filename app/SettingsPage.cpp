@@ -1,5 +1,6 @@
 #include "SettingsPage.h"
 
+#include "Describe.h"
 #include "Platform.h"
 #include "Preferences.h"
 #include "ServiceText.h"
@@ -7,14 +8,19 @@
 #include "VaultPrompt.h"
 #include "ui/Widgets.h"
 
+#include <QDesktopServices>
+#include <QDir>
 #include <QEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QUrl>
 #include <QVBoxLayout>
 
 using namespace Qt::StringLiterals;
@@ -59,7 +65,7 @@ private:
     Tone m_tone = Tone::Idle;
 };
 
-QWidget *scrolling(QWidget *inside)
+QScrollArea *scrolling(QWidget *inside)
 {
     auto *area = new QScrollArea;
     area->setWidget(inside);
@@ -344,6 +350,58 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     box->addWidget(m_hostNote);
     box->addWidget(later);
 
+    QVBoxLayout *licenseBox = nullptr;
+    m_licenseCard = group(Icons::Name::Document, tr("License"),
+                          tr("Official builds of TunnelDeck open new connections during a 60-day evaluation, then with "
+                             "a license. A license never takes a connection down."),
+                          &licenseBox);
+    m_licenseState = new Ui::Text;
+    m_licenseState->setWordWrap(true);
+    m_licenseWho = new Ui::Text({}, 0.95, QFont::Normal, Ui::Text::Ink::Secondary);
+    m_licenseWho->setWordWrap(true);
+    m_licenseWho->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_licenseMore = new Ui::Text({}, 0.88, QFont::Normal, Ui::Text::Ink::Faint);
+    m_licenseMore->setWordWrap(true);
+    m_licenseProblem = new Ui::Text({}, 0.92);
+    m_licenseProblem->setTone(Tone::Warning);
+    m_licenseProblem->setWordWrap(true);
+    m_licenseField = new Ui::Field(u"TD1-…"_s);
+    m_licenseField->setMono(true);
+    m_licenseField->edit()->setAccessibleName(tr("License key"));
+    m_licenseAdd = new Ui::Button(tr("Add"), Ui::Button::Kind::Tinted);
+    m_licenseAdd->setGlyph(Icons::Name::Plus);
+    connect(m_licenseAdd, &QPushButton::clicked, this, [this] { addLicense(m_licenseField->text()); });
+    connect(m_licenseField->edit(), &QLineEdit::returnPressed, this, [this] { addLicense(m_licenseField->text()); });
+    auto *openLicense = new Ui::Button(tr("Open File…"));
+    openLicense->setGlyph(Icons::Name::Folder);
+    connect(openLicense, &QPushButton::clicked, this, &SettingsPage::openLicenseFile);
+    m_licenseEntry = new QWidget;
+    auto *entry = new QHBoxLayout(m_licenseEntry);
+    entry->setContentsMargins(0, 0, 0, 0);
+    entry->setSpacing(8);
+    entry->addWidget(m_licenseField, 1);
+    entry->addWidget(m_licenseAdd);
+    entry->addWidget(openLicense);
+    m_licenseNote = failure();
+    m_licenseBuy = new Ui::Button(tr("Buy a License…"), Ui::Button::Kind::Link);
+    m_licenseBuy->setTone(std::nullopt);
+    connect(m_licenseBuy, &QPushButton::clicked, this, [this] { QDesktopServices::openUrl(QUrl(m_license.buyUrl)); });
+    m_licenseRemove = new Ui::Button(tr("Remove License…"));
+    connect(m_licenseRemove, &QPushButton::clicked, this, &SettingsPage::removeLicense);
+    auto *licenseButtons = new QHBoxLayout;
+    licenseButtons->setSpacing(8);
+    licenseButtons->addWidget(m_licenseBuy);
+    licenseButtons->addStretch(1);
+    licenseButtons->addWidget(m_licenseRemove);
+    licenseBox->addWidget(m_licenseState);
+    licenseBox->addWidget(m_licenseWho);
+    licenseBox->addWidget(m_licenseMore);
+    licenseBox->addWidget(m_licenseProblem);
+    licenseBox->addWidget(m_licenseEntry);
+    licenseBox->addWidget(m_licenseNote);
+    licenseBox->addLayout(licenseButtons);
+    m_licenseCard->hide();
+
     auto *intro = new Ui::Text(tr("For every connection. What is only one connection's is in its Configuration tab."),
                                1.0, QFont::Normal, Ui::Text::Ink::Secondary);
     intro->setWordWrap(true);
@@ -359,11 +417,144 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     layout->addWidget(m_loginCard);
     layout->addWidget(notices);
     layout->addWidget(card);
+    layout->addWidget(m_licenseCard);
     layout->addStretch(1);
 
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
-    outer->addWidget(scrolling(inside));
+    m_scroll = scrolling(inside);
+    outer->addWidget(m_scroll);
+}
+
+// ---- the license
+
+void SettingsPage::setLicense(const LicenseInfo &license)
+{
+    m_license = license;
+    fillLicense();
+}
+
+void SettingsPage::showLicense()
+{
+    if (m_licenseCard->isVisible())
+        m_scroll->ensureWidgetVisible(m_licenseCard, 0, 24);
+}
+
+QWidget *SettingsPage::licenseCard() const
+{
+    return m_licenseCard;
+}
+
+QString SettingsPage::licenseText() const
+{
+    QStringList lines;
+    for (const Ui::Text *t : {m_licenseState, m_licenseWho, m_licenseMore, m_licenseProblem}) {
+        if (!t->isHidden() && !t->text().isEmpty())
+            lines.append(t->text());
+    }
+    return lines.join(u'\n');
+}
+
+QString SettingsPage::licenseRefusal() const
+{
+    return m_licenseNote->isHidden() ? QString() : m_licenseNote->text();
+}
+
+void SettingsPage::fillLicense()
+{
+    const LicenseInfo &l = m_license;
+    m_licenseCard->setVisible(l.state != LicenseInfo::State::Unknown);
+    const bool selfBuilt = l.state == LicenseInfo::State::SelfBuilt;
+    m_licenseState->setTextIfChanged(Describe::license(l));
+    m_licenseState->setTone(Describe::tone(l));
+    m_licenseWho->setTextIfChanged(Describe::licensee(l));
+    m_licenseWho->setVisible(l.has);
+
+    QString more;
+    if (selfBuilt) {
+        more = tr("That is free for a person who uses it for themselves, also for their work, and for an organization "
+                  "that pays a seat for everyone who uses it on its behalf.");
+    } else if (l.has && !l.covers) {
+        more = tr("The license covers the versions that came out until %1.").arg(Describe::day(l.updatesUntil));
+    } else if (l.has && l.updatesEnded) {
+        more = tr("Updates ended on %1: this version stays licensed for good, and newer ones need a renewal.")
+                   .arg(Describe::day(l.updatesUntil));
+    } else if (l.has) {
+        more = tr("New versions are included until %1; each one that comes out by then stays licensed for good.")
+                   .arg(Describe::day(l.updatesUntil));
+    }
+    if (l.has && l.system)
+        more += u' ' + tr("Installed for everyone on this computer, by your organization.");
+    m_licenseMore->setTextIfChanged(more.trimmed());
+    m_licenseMore->setVisible(!more.isEmpty());
+    m_licenseProblem->setTextIfChanged(l.problem.isEmpty() ? QString()
+                                                           : tr("A license file could not be used: %1").arg(l.problem));
+    m_licenseProblem->setVisible(!l.problem.isEmpty());
+
+    m_licenseEntry->setVisible(!selfBuilt);
+    m_licenseBuy->setVisible(!selfBuilt && !l.buyUrl.isEmpty()
+                             && !(l.state == LicenseInfo::State::Licensed && !l.updatesEnded));
+    m_licenseBuy->setText(l.has ? tr("Renew the License…") : tr("Buy a License…"));
+    // one the organization installed is theirs to remove
+    m_licenseRemove->setVisible(!selfBuilt && l.has && !l.system);
+    if (selfBuilt)
+        m_licenseNote->hide();
+}
+
+void SettingsPage::addLicense(const QString &text)
+{
+    if (text.trimmed().isEmpty())
+        return;
+    const QJsonObject out = m_store->installLicense(text);
+    if (!out[u"ok"_s].toBool()) {
+        m_licenseField->setProblem(true);
+        m_licenseNote->setText(
+            tr("The license was not added: %1").arg(ServiceText::translate(out[u"error"_s].toString())));
+        m_licenseNote->show();
+        return;
+    }
+    m_licenseField->setProblem(false);
+    m_licenseField->setText({});
+    m_licenseNote->hide();
+    setLicense(LicenseInfo::fromJson(out));
+}
+
+void SettingsPage::openLicenseFile()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("Open a License"), QDir::homePath());
+    if (path.isEmpty())
+        return;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        m_licenseNote->setText(tr("Could not read %1: %2").arg(QFileInfo(path).fileName(), file.errorString()));
+        m_licenseNote->show();
+        return;
+    }
+    addLicense(QString::fromUtf8(file.read(64 * 1024)));
+}
+
+void SettingsPage::removeLicense()
+{
+    QMessageBox box(QMessageBox::Warning, window()->windowTitle(), tr("Remove the license from this computer?"),
+                    QMessageBox::Cancel, this);
+    box.setInformativeText(tr("Without it, TunnelDeck opens new connections only while it is in its evaluation. Keep "
+                              "the license's e-mail to add it again."));
+    QPushButton *remove = box.addButton(tr("Remove"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    // a sheet on the window
+    box.setWindowModality(Qt::WindowModal);
+    box.exec();
+    if (box.clickedButton() != remove)
+        return;
+    const QJsonObject out = m_store->removeLicense();
+    if (!out[u"ok"_s].toBool()) {
+        m_licenseNote->setText(
+            tr("The license was not removed: %1").arg(ServiceText::translate(out[u"error"_s].toString())));
+        m_licenseNote->show();
+        return;
+    }
+    m_licenseNote->hide();
+    setLicense(LicenseInfo::fromJson(out));
 }
 
 void SettingsPage::setData(const QJsonObject &editable)

@@ -39,6 +39,34 @@ ServiceState readService(const QJsonObject &o)
 
 } // namespace
 
+LicenseInfo LicenseInfo::fromJson(const QJsonObject &o)
+{
+    static const QHash<QString, LicenseInfo::State> states{
+        {u"self_built"_s, State::SelfBuilt}, {u"trial"_s, State::Trial},       {u"licensed"_s, State::Licensed},
+        {u"grace"_s, State::Grace},          {u"required"_s, State::Required},
+    };
+    LicenseInfo l;
+    l.state = states.value(o["state"_L1].toString(), State::Unknown);
+    l.until = QDate::fromString(o["until"_L1].toString(), Qt::ISODate);
+    l.daysLeft = o["days_left"_L1].toInt();
+    l.notCovered = o["reason"_L1].toString() == "not_covered"_L1;
+    const QJsonObject license = o["license"_L1].toObject();
+    l.has = !license.isEmpty();
+    l.organization = license["kind"_L1].toString() == "organization"_L1;
+    l.id = license["id"_L1].toString();
+    l.name = license["name"_L1].toString();
+    l.email = license["email"_L1].toString();
+    l.org = license["org"_L1].toString();
+    l.seats = license["seats"_L1].toInt();
+    l.updatesUntil = QDate::fromString(license["updates_until"_L1].toString(), Qt::ISODate);
+    l.updatesEnded = license["updates_ended"_L1].toBool();
+    l.covers = license["covers"_L1].toBool();
+    l.system = license["system"_L1].toBool();
+    l.problem = ServiceText::translate(o["problem"_L1].toString());
+    l.buyUrl = o["buy_url"_L1].toString();
+    return l;
+}
+
 std::optional<AppState> AppState::fromJson(const QByteArray &json)
 {
     const QJsonDocument doc = QJsonDocument::fromJson(json);
@@ -50,6 +78,7 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
 
     AppState s;
     s.service = readService(root["service"_L1].toObject());
+    s.license = LicenseInfo::fromJson(root["license"_L1].toObject());
     for (const QJsonValue v : root["profiles"_L1].toArray()) {
         const QJsonObject o = v.toObject();
         ConnectionRow row;

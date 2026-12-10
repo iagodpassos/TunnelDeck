@@ -645,6 +645,53 @@
             <source>The service could not be reached: %1</source>
             <translation type="unfinished" />
         </message>
+        <message>
+            <source>en_US</source>
+            <comment>the locale of this translation, for the names of the months</comment>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>MMMM d, yyyy</source>
+            <comment>a date's pattern for QLocale, as in February 7, 2027</comment>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>This copy was compiled with licensing turned off.</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>Evaluation: %n day(s) left, until %1.</source>
+            <translation>
+                <numerusform>Evaluation: %n day left, until %1.</numerusform>
+                <numerusform>Evaluation: %n days left, until %1.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Licensed to %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>This version came out after your license's updates ended, on %1. It opens new connections for %n more day(s), until %2: renew the license, or go back to an earlier version.</source>
+            <translation>
+                <numerusform>This version came out after your license's updates ended, on %1. It opens new connections for %n more day, until %2: renew the license, or go back to an earlier version.</numerusform>
+                <numerusform>This version came out after your license's updates ended, on %1. It opens new connections for %n more days, until %2: renew the license, or go back to an earlier version.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>This version came out after your license's updates ended, on %1, so it no longer opens new connections: renew the license, or go back to an earlier version. The connections that are up stay up.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The evaluation is over, so TunnelDeck no longer opens new connections. The ones that are up stay up, and disconnecting always works.</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>%1, %n seat(s)</source>
+            <translation>
+                <numerusform>%1, %n seat</numerusform>
+                <numerusform>%1, %n seats</numerusform>
+            </translation>
+        </message>
     </context>
     <context>
         <name>HealthPage</name>
@@ -1068,7 +1115,7 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;Every client's VPN in one place, each with its own routes and DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;MIT License&lt;/p&gt;</source>
+            <source>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;Every client's VPN in one place, each with its own routes and DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;%3&lt;/p&gt;</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -1148,6 +1195,10 @@
         </message>
         <message>
             <source>The service could not be installed.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>License…</source>
             <translation type="unfinished" />
         </message>
     </context>
@@ -2083,6 +2134,10 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>the gateway asks for a one-time code (%1), which this strongSwan cannot pass on: it needs a build with the code patch</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>a code is already on its way</source>
             <translation type="unfinished" />
         </message>
@@ -2462,6 +2517,86 @@
             <source>adding the routes</source>
             <translation type="unfinished" />
         </message>
+        <message>
+            <source>the %1-day evaluation of TunnelDeck is over: a license is needed to connect</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>this version of TunnelDeck came out after the license's updates ended (%1): renew the license, or go back to a version from before then</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>this is not a TunnelDeck license</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the license is damaged</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the license does not match its signature: it was changed or is damaged</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the license was signed with a key this version of TunnelDeck does not know (%1)</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the license is of a newer kind: update TunnelDeck to use it</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the license's %1 is not valid</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>key id</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>number</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>name</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>e-mail</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>organization</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>number of seats</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>issue date</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>end of updates</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>this copy of TunnelDeck was compiled with licensing turned off: it needs no license</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>could not save the license: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>could not remove the license: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>could not read %1: %2</source>
+            <translation type="unfinished" />
+        </message>
     </context>
     <context>
         <name>SettingsPage</name>
@@ -2749,6 +2884,86 @@
         </message>
         <message>
             <source>They could not be listed: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>License</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Official builds of TunnelDeck open new connections during a 60-day evaluation, then with a license. A license never takes a connection down.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>License key</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Open File…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Buy a License…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Remove License…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>That is free for a person who uses it for themselves, also for their work, and for an organization that pays a seat for everyone who uses it on its behalf.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The license covers the versions that came out until %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Updates ended on %1: this version stays licensed for good, and newer ones need a renewal.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>New versions are included until %1; each one that comes out by then stays licensed for good.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Installed for everyone on this computer, by your organization.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Renew the License…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Open a License</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Could not read %1: %2</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Remove the license from this computer?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Without it, TunnelDeck opens new connections only while it is in its evaluation. Keep the license's e-mail to add it again.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The license was not added: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The license was not removed: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A license file could not be used: %1</source>
             <translation type="unfinished" />
         </message>
     </context>

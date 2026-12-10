@@ -127,6 +127,28 @@ const char *const Texts[] = {
     QT_TRANSLATE_NOOP("ServiceText", "unexpected answer from the service"),
     QT_TRANSLATE_NOOP("ServiceText", "the installed service (%1) is another version: update it"),
     QT_TRANSLATE_NOOP("ServiceText", "this copy of TunnelDeck is not registered with the service: update it"),
+    // the license
+    QT_TRANSLATE_NOOP("ServiceText", "the %1-day evaluation of TunnelDeck is over: a license is needed to connect"),
+    QT_TRANSLATE_NOOP("ServiceText", "this version of TunnelDeck came out after the license's updates ended (%1): renew the license, or go back to a version from before then"),
+    QT_TRANSLATE_NOOP("ServiceText", "this is not a TunnelDeck license"),
+    QT_TRANSLATE_NOOP("ServiceText", "the license is damaged"),
+    QT_TRANSLATE_NOOP("ServiceText", "the license does not match its signature: it was changed or is damaged"),
+    QT_TRANSLATE_NOOP("ServiceText", "the license was signed with a key this version of TunnelDeck does not know (%1)"),
+    QT_TRANSLATE_NOOP("ServiceText", "the license is of a newer kind: update TunnelDeck to use it"),
+    QT_TRANSLATE_NOOP("ServiceText", "the license's %1 is not valid"),
+    // what in it
+    QT_TRANSLATE_NOOP("ServiceText", "key id"),
+    QT_TRANSLATE_NOOP("ServiceText", "number"),
+    QT_TRANSLATE_NOOP("ServiceText", "name"),
+    QT_TRANSLATE_NOOP("ServiceText", "e-mail"),
+    QT_TRANSLATE_NOOP("ServiceText", "organization"),
+    QT_TRANSLATE_NOOP("ServiceText", "number of seats"),
+    QT_TRANSLATE_NOOP("ServiceText", "issue date"),
+    QT_TRANSLATE_NOOP("ServiceText", "end of updates"),
+    QT_TRANSLATE_NOOP("ServiceText", "this copy of TunnelDeck was compiled with licensing turned off: it needs no license"),
+    QT_TRANSLATE_NOOP("ServiceText", "could not save the license: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "could not remove the license: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "could not read %1: %2"),
 };
 
 struct Pattern

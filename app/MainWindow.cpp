@@ -312,10 +312,15 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     m_bannerText->setWordWrap(true);
     m_bannerButton = new Ui::Button({}, Ui::Button::Kind::Primary);
     connect(m_bannerButton, &QPushButton::clicked, this, [this] {
-        if (m_bannerAction == u"health")
+        if (m_bannerAction == u"health") {
             showHealth();
-        else
+        } else if (m_bannerAction == u"license") {
+            showSettings();
+            if (m_view == View::Settings)
+                m_settings->showLicense();
+        } else {
             installService();
+        }
     });
     auto *bannerLayout = new QHBoxLayout(m_banner);
     bannerLayout->setContentsMargins(16, 10, 10, 10);
@@ -420,6 +425,8 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     layout->setMenuBar(m_menuBar);
 
     connect(m_store, &SettingsStore::changed, this, &MainWindow::reloadSettings);
+    // what the license allows shows at once
+    connect(m_store, &SettingsStore::licenseChanged, this, &MainWindow::refreshRequested);
 
     // the times shown move on
     m_tick.setInterval(1s);
@@ -614,9 +621,10 @@ void MainWindow::about()
     auto *box = new QMessageBox(this);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setWindowTitle(tr("About TunnelDeck"));
+    const QString license = m_state ? Describe::license(m_state->license) : QString();
     box->setText(tr("<h3>TunnelDeck %1</h3><p>Every client's VPN in one place, each with its own routes and "
-                    "DNS.</p><p>%2</p><p>MIT License</p>")
-                     .arg(QCoreApplication::applicationVersion(), service.toHtmlEscaped()));
+                    "DNS.</p><p>%2</p><p>%3</p>")
+                     .arg(QCoreApplication::applicationVersion(), service.toHtmlEscaped(), license.toHtmlEscaped()));
     box->setIconPixmap(icon);
     box->setStandardButtons(QMessageBox::Ok);
     box->open();
@@ -866,6 +874,7 @@ void MainWindow::render()
     const AppState &state = *m_state;
     m_list->setState(state, now());
     m_health->setState(state);
+    m_settings->setLicense(state.license);
     QSet<QString> busy;
     for (const ConnectionRow &row : state.profiles) {
         if (row.managed || row.pending)
@@ -1001,8 +1010,22 @@ void MainWindow::fillBanner()
         tone = Tone::Failed;
         text = m_loadProblem;
     }
+    // the license, when it stops new connections or is about to; Settings
+    // says it all itself
+    bool license = false;
+    if (!tone && m_state) {
+        const LicenseInfo &l = m_state->license;
+        const bool soon = l.state == LicenseInfo::State::Trial && l.daysLeft <= 14;
+        if (soon || l.state == LicenseInfo::State::Grace || l.state == LicenseInfo::State::Required) {
+            tone = Describe::tone(l);
+            text = Describe::license(l);
+            button = tr("License…");
+            action = u"license"_s;
+            license = true;
+        }
+    }
     // the Diagnostics page says it all itself
-    m_banner->setVisible(tone && m_view != View::Health);
+    m_banner->setVisible(tone && m_view != View::Health && !(license && m_view == View::Settings));
     if (!tone)
         return;
     m_bannerAction = action;

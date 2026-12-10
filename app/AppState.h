@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QByteArray>
+#include <QDate>
 #include <QHash>
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -156,11 +158,55 @@ struct Leftover
     bool removable = false;
 };
 
+// Where this copy stands with its license (docs/licensing.md): the
+// "license" of td_state_json().
+struct LicenseInfo
+{
+    enum class State {
+        Unknown,   // not said
+        SelfBuilt, // compiled with licensing turned off
+        Trial,     // in its evaluation, until `until`
+        Licensed,  // a license covers this version
+        Grace,     // a license that does not cover it: new connections until `until`
+        Required,  // no new connections
+    };
+    State state = State::Unknown;
+    // the last day of the evaluation or of the thirty days
+    QDate until;
+    int daysLeft = 0;
+    // Required because this version came out after the license's updates
+    // ended, not because the evaluation is over
+    bool notCovered = false;
+
+    // the license in use, if any
+    bool has = false;
+    bool organization = false;
+    QString id;
+    QString name;
+    QString email;
+    QString org;
+    int seats = 0;
+    QDate updatesUntil;
+    bool updatesEnded = false;
+    // whether it covers this version
+    bool covers = false;
+    // installed for the whole computer, by an organization
+    bool system = false;
+
+    // a license file that could not be used, and why
+    QString problem;
+    QString buyUrl;
+
+    static LicenseInfo fromJson(const QJsonObject &o);
+    bool allowsNewConnections() const { return state != State::Required; }
+};
+
 // What the tray menu and the main window show, read from the JSON of
 // td_state_json().
 struct AppState
 {
     ServiceState service;
+    LicenseInfo license;
     // the primary first, then by name
     QList<ConnectionRow> profiles;
     // running VPNs that no profile accounts for

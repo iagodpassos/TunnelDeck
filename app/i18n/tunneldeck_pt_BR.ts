@@ -645,6 +645,53 @@
             <source>The service could not be reached: %1</source>
             <translation>Não foi possível falar com o serviço: %1</translation>
         </message>
+        <message>
+            <source>en_US</source>
+            <comment>the locale of this translation, for the names of the months</comment>
+            <translation>pt_BR</translation>
+        </message>
+        <message>
+            <source>MMMM d, yyyy</source>
+            <comment>a date's pattern for QLocale, as in February 7, 2027</comment>
+            <translation>d 'de' MMMM 'de' yyyy</translation>
+        </message>
+        <message>
+            <source>This copy was compiled with licensing turned off.</source>
+            <translation>Esta cópia foi compilada com a licença desligada.</translation>
+        </message>
+        <message numerus="yes">
+            <source>Evaluation: %n day(s) left, until %1.</source>
+            <translation>
+                <numerusform>Avaliação: falta %n dia, até %1.</numerusform>
+                <numerusform>Avaliação: faltam %n dias, até %1.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Licensed to %1.</source>
+            <translation>Licenciado para %1.</translation>
+        </message>
+        <message numerus="yes">
+            <source>This version came out after your license's updates ended, on %1. It opens new connections for %n more day(s), until %2: renew the license, or go back to an earlier version.</source>
+            <translation>
+                <numerusform>Esta versão saiu depois que as atualizações da sua licença terminaram, em %1. Ela abre conexões novas por mais %n dia, até %2: renove a licença ou volte para uma versão anterior.</numerusform>
+                <numerusform>Esta versão saiu depois que as atualizações da sua licença terminaram, em %1. Ela abre conexões novas por mais %n dias, até %2: renove a licença ou volte para uma versão anterior.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>This version came out after your license's updates ended, on %1, so it no longer opens new connections: renew the license, or go back to an earlier version. The connections that are up stay up.</source>
+            <translation>Esta versão saiu depois que as atualizações da sua licença terminaram, em %1, então não abre mais conexões novas: renove a licença ou volte para uma versão anterior. As conexões que estão de pé continuam de pé.</translation>
+        </message>
+        <message>
+            <source>The evaluation is over, so TunnelDeck no longer opens new connections. The ones that are up stay up, and disconnecting always works.</source>
+            <translation>A avaliação terminou, então o TunnelDeck não abre mais conexões novas. As que estão de pé continuam, e desconectar sempre funciona.</translation>
+        </message>
+        <message numerus="yes">
+            <source>%1, %n seat(s)</source>
+            <translation>
+                <numerusform>%1, %n assento</numerusform>
+                <numerusform>%1, %n assentos</numerusform>
+            </translation>
+        </message>
     </context>
     <context>
         <name>HealthPage</name>
@@ -1068,8 +1115,8 @@
             <translation>Não foi possível ler o estado</translation>
         </message>
         <message>
-            <source>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;Every client's VPN in one place, each with its own routes and DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;MIT License&lt;/p&gt;</source>
-            <translation>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;A VPN de cada cliente num lugar só, cada uma com as suas rotas e o seu DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;Licença MIT&lt;/p&gt;</translation>
+            <source>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;Every client's VPN in one place, each with its own routes and DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;%3&lt;/p&gt;</source>
+            <translation>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;A VPN de cada cliente num lugar só, cada uma com as suas rotas e o seu DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;%3&lt;/p&gt;</translation>
         </message>
         <message>
             <source>Service unreachable</source>
@@ -1149,6 +1196,10 @@
         <message>
             <source>The service could not be installed.</source>
             <translation>Não foi possível instalar o serviço.</translation>
+        </message>
+        <message>
+            <source>License…</source>
+            <translation>Licença…</translation>
         </message>
     </context>
     <context>
@@ -2466,6 +2517,86 @@
             <source>adding the routes</source>
             <translation>adicionando as rotas</translation>
         </message>
+        <message>
+            <source>the %1-day evaluation of TunnelDeck is over: a license is needed to connect</source>
+            <translation>a avaliação de %1 dias do TunnelDeck terminou: é preciso uma licença para conectar</translation>
+        </message>
+        <message>
+            <source>this version of TunnelDeck came out after the license's updates ended (%1): renew the license, or go back to a version from before then</source>
+            <translation>esta versão do TunnelDeck saiu depois que as atualizações da licença terminaram (%1): renove a licença ou volte para uma versão anterior a essa data</translation>
+        </message>
+        <message>
+            <source>this is not a TunnelDeck license</source>
+            <translation>isto não é uma licença do TunnelDeck</translation>
+        </message>
+        <message>
+            <source>the license is damaged</source>
+            <translation>a licença está danificada</translation>
+        </message>
+        <message>
+            <source>the license does not match its signature: it was changed or is damaged</source>
+            <translation>a licença não confere com a assinatura: foi alterada ou está danificada</translation>
+        </message>
+        <message>
+            <source>the license was signed with a key this version of TunnelDeck does not know (%1)</source>
+            <translation>a licença foi assinada com uma chave que esta versão do TunnelDeck não conhece (%1)</translation>
+        </message>
+        <message>
+            <source>the license is of a newer kind: update TunnelDeck to use it</source>
+            <translation>a licença é de um tipo mais novo: atualize o TunnelDeck para usá-la</translation>
+        </message>
+        <message>
+            <source>the license's %1 is not valid</source>
+            <translation>a licença tem um campo inválido: %1</translation>
+        </message>
+        <message>
+            <source>key id</source>
+            <translation>identificador da chave</translation>
+        </message>
+        <message>
+            <source>number</source>
+            <translation>número</translation>
+        </message>
+        <message>
+            <source>name</source>
+            <translation>nome</translation>
+        </message>
+        <message>
+            <source>e-mail</source>
+            <translation>e-mail</translation>
+        </message>
+        <message>
+            <source>organization</source>
+            <translation>organização</translation>
+        </message>
+        <message>
+            <source>number of seats</source>
+            <translation>número de assentos</translation>
+        </message>
+        <message>
+            <source>issue date</source>
+            <translation>data de emissão</translation>
+        </message>
+        <message>
+            <source>end of updates</source>
+            <translation>fim das atualizações</translation>
+        </message>
+        <message>
+            <source>this copy of TunnelDeck was compiled with licensing turned off: it needs no license</source>
+            <translation>esta cópia do TunnelDeck foi compilada com a licença desligada: ela não precisa de licença</translation>
+        </message>
+        <message>
+            <source>could not save the license: %1</source>
+            <translation>não foi possível salvar a licença: %1</translation>
+        </message>
+        <message>
+            <source>could not remove the license: %1</source>
+            <translation>não foi possível remover a licença: %1</translation>
+        </message>
+        <message>
+            <source>could not read %1: %2</source>
+            <translation>não foi possível ler %1: %2</translation>
+        </message>
     </context>
     <context>
         <name>SettingsPage</name>
@@ -2754,6 +2885,86 @@
         <message>
             <source>They could not be listed: %1</source>
             <translation>Não foi possível listá-las: %1</translation>
+        </message>
+        <message>
+            <source>License</source>
+            <translation>Licença</translation>
+        </message>
+        <message>
+            <source>Official builds of TunnelDeck open new connections during a 60-day evaluation, then with a license. A license never takes a connection down.</source>
+            <translation>As versões oficiais do TunnelDeck abrem conexões novas durante uma avaliação de 60 dias e, depois, com uma licença. A licença nunca derruba uma conexão.</translation>
+        </message>
+        <message>
+            <source>License key</source>
+            <translation>Chave da licença</translation>
+        </message>
+        <message>
+            <source>Open File…</source>
+            <translation>Abrir Arquivo…</translation>
+        </message>
+        <message>
+            <source>Buy a License…</source>
+            <translation>Comprar uma Licença…</translation>
+        </message>
+        <message>
+            <source>Remove License…</source>
+            <translation>Remover a Licença…</translation>
+        </message>
+        <message>
+            <source>That is free for a person who uses it for themselves, also for their work, and for an organization that pays a seat for everyone who uses it on its behalf.</source>
+            <translation>Isso é gratuito para uma pessoa que o usa para si mesma, inclusive no trabalho, e para uma organização que paga um assento para cada pessoa que o usa em nome dela.</translation>
+        </message>
+        <message>
+            <source>The license covers the versions that came out until %1.</source>
+            <translation>A licença cobre as versões lançadas até %1.</translation>
+        </message>
+        <message>
+            <source>Updates ended on %1: this version stays licensed for good, and newer ones need a renewal.</source>
+            <translation>As atualizações terminaram em %1: esta versão continua licenciada para sempre, e as mais novas precisam de renovação.</translation>
+        </message>
+        <message>
+            <source>New versions are included until %1; each one that comes out by then stays licensed for good.</source>
+            <translation>Versões novas estão incluídas até %1; cada uma lançada até lá continua licenciada para sempre.</translation>
+        </message>
+        <message>
+            <source>Installed for everyone on this computer, by your organization.</source>
+            <translation>Instalada para todos neste computador, pela sua organização.</translation>
+        </message>
+        <message>
+            <source>Renew the License…</source>
+            <translation>Renovar a Licença…</translation>
+        </message>
+        <message>
+            <source>Open a License</source>
+            <translation>Abrir uma Licença</translation>
+        </message>
+        <message>
+            <source>Could not read %1: %2</source>
+            <translation>Não foi possível ler %1: %2</translation>
+        </message>
+        <message>
+            <source>Remove the license from this computer?</source>
+            <translation>Remover a licença deste computador?</translation>
+        </message>
+        <message>
+            <source>Without it, TunnelDeck opens new connections only while it is in its evaluation. Keep the license's e-mail to add it again.</source>
+            <translation>Sem ela, o TunnelDeck só abre conexões novas enquanto estiver na avaliação. Guarde o e-mail da licença para adicioná-la de novo.</translation>
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation>Remover</translation>
+        </message>
+        <message>
+            <source>The license was not added: %1</source>
+            <translation>A licença não foi adicionada: %1</translation>
+        </message>
+        <message>
+            <source>The license was not removed: %1</source>
+            <translation>A licença não foi removida: %1</translation>
+        </message>
+        <message>
+            <source>A license file could not be used: %1</source>
+            <translation>Um arquivo de licença não pôde ser usado: %1</translation>
         </message>
     </context>
     <context>

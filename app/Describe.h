@@ -30,4 +30,13 @@ public:
     static QString summary(const AppState &state);
     // What the service is up to, for people.
     static QString service(const ServiceState &service);
+
+    // A day, in words: "February 7, 2027"
+    static QString day(const QDate &day);
+    // Where this copy stands with its license, in full, and its tone.
+    static QString license(const LicenseInfo &license);
+    static Theme::Tone tone(const LicenseInfo &license);
+    // Whom the license is for: "Ana Example (ana@example.com)", "Example
+    // Ltd, 40 seats"; empty without one.
+    static QString licensee(const LicenseInfo &license);
 };
