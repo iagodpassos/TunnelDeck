@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+
+# stops the service and the connections it holds, and forgets its user
+if [ "$1" = remove ]; then
+  @LIBEXEC@/uninstall-service || true
+fi

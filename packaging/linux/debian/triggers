@@ -1,0 +1,6 @@
+# The TunnelDeck service runs only the VPN clients it found when it was set
+# up: a client installed, updated or removed since is found again.
+interest-noawait /usr/sbin/openvpn
+interest-noawait /usr/bin/openfortivpn
+interest-noawait /usr/sbin/openconnect
+interest-noawait /usr/lib/ipsec/charon

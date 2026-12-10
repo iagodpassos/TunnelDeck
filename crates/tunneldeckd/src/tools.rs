@@ -51,9 +51,11 @@ const OPENCONNECT: [&str; 2] = ["/opt/homebrew/bin/openconnect", "/usr/local/bin
 #[cfg(not(target_os = "macos"))]
 const OPENCONNECT: [&str; 2] = ["/usr/sbin/openconnect", "/usr/bin/openconnect"];
 #[cfg(target_os = "macos")]
-const CHARON: [&str; 2] = ["/opt/homebrew/opt/strongswan/libexec/ipsec/charon", "/usr/local/opt/strongswan/libexec/ipsec/charon"];
+const CHARON: &[&str] = &["/opt/homebrew/opt/strongswan/libexec/ipsec/charon", "/usr/local/opt/strongswan/libexec/ipsec/charon"];
+/// Debian's, then Arch's and Fedora's
 #[cfg(not(target_os = "macos"))]
-const CHARON: [&str; 2] = ["/usr/lib/ipsec/charon", "/usr/libexec/ipsec/charon"];
+const CHARON: &[&str] =
+    &["/usr/lib/ipsec/charon", "/usr/libexec/ipsec/charon", "/usr/lib/strongswan/charon", "/usr/libexec/strongswan/charon"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -268,16 +270,26 @@ fn version(path: &Path, bytes: &[u8]) -> Option<String> {
         }),
         "openfortivpn" => titled(bytes, b"openfortivpn ", |rest| ends(rest, b"\n\0")),
         "charon" | "charon-systemd" => titled(bytes, b"strongSwan ", |rest| ends(rest, b",\0")),
-        "openconnect" => titled(bytes, b"\0v", |rest| ends(rest, b"-\0")),
+        // "v9.12-3+deb13u2" or "v9.21", after a byte that is not text
+        "openconnect" => found(bytes, b"v", |before| before == 0 || !before.is_ascii(), |rest| ends(rest, b"-\0")),
         _ => None,
     }
 }
 
 /// The first `<prefix>X.Y[.Z]` that `after` says is the program's title.
 fn titled(bytes: &[u8], prefix: &[u8], after: impl Fn(&[u8]) -> bool) -> Option<String> {
+    found(bytes, prefix, |_| true, after)
+}
+
+/// [`titled`], for a prefix that only counts after a byte `before` accepts.
+fn found(bytes: &[u8], prefix: &[u8], before: impl Fn(u8) -> bool, after: impl Fn(&[u8]) -> bool) -> Option<String> {
     let mut from = 0;
     while let Some(at) = bytes[from..].windows(prefix.len()).position(|w| w == prefix) {
         let start = from + at + prefix.len();
+        if (from + at).checked_sub(1).is_some_and(|i| !before(bytes[i])) {
+            from = start;
+            continue;
+        }
         let len = bytes[start..].iter().take(16).take_while(|b| b.is_ascii_digit() || **b == b'.').count();
         let v = &bytes[start..start + len];
         let whole = v.first().is_some_and(u8::is_ascii_digit) && v.last().is_some_and(u8::is_ascii_digit);
@@ -359,22 +371,35 @@ pub fn install(dest: &Path) -> io::Result<Tools> {
     Ok(tools)
 }
 
-/// charon opens its plugins from `lib/ipsec/plugins` beside it: only those
-/// the service's configuration names, each of which must be there.
+/// Where charon opens its plugins from: `lib/ipsec/plugins` under its prefix
+/// (Homebrew, Debian, Arch), or `lib64/strongswan/plugins` (Fedora).
+fn charon_plugins(real: &Path) -> Result<PathBuf, String> {
+    // <prefix>/libexec/ipsec/charon, <prefix>/lib/strongswan/charon...
+    let prefix = real.ancestors().nth(3).ok_or_else(|| format!("{}: no prefix", real.display()))?;
+    let ipsec = prefix.join("lib/ipsec/plugins");
+    let fedora = prefix.join("lib64/strongswan/plugins");
+    Ok(if !ipsec.is_dir() && fedora.is_dir() { fedora } else { ipsec })
+}
+
+/// charon's plugins: only those the service's configuration names, each of
+/// which must be there.
 fn describe_charon(program: &Path) -> Result<Tool, String> {
     let real = fs::canonicalize(program).map_err(|e| format!("{}: {e}", program.display()))?;
-    // <prefix>/libexec/ipsec/charon
-    let prefix = real.ancestors().nth(3).ok_or_else(|| format!("{}: no prefix", real.display()))?;
-    let dir = prefix.join("lib/ipsec/plugins");
+    let dir = charon_plugins(&real)?;
     use tunneldeck_core::ipsec::{XFRM_IF_ID, XFRM_IFACE, config::Platform};
     let names = Platform::here(XFRM_IFACE, XFRM_IF_ID).plugins();
     let plugins: Vec<PathBuf> = names.iter().map(|p| dir.join(format!("libstrongswan-{p}.so"))).collect();
     if let Some(missing) = plugins.iter().find(|p| !p.exists()) {
-        // Debian puts them in several packages
+        // Debian puts them in several packages; Arch and Fedora build
+        // strongSwan without XAuth's client side
+        let debian = cfg!(target_os = "linux") && Path::new("/etc/debian_version").exists();
         let package = match missing.file_name().and_then(|n| n.to_str()) {
-            Some("libstrongswan-vici.so") if cfg!(target_os = "linux") => " (Debian: strongswan-swanctl)",
-            Some("libstrongswan-xauth-generic.so") if cfg!(target_os = "linux") => " (Debian: libcharon-extauth-plugins)",
-            Some("libstrongswan-unity.so") if cfg!(target_os = "linux") => " (Debian: libcharon-extra-plugins)",
+            Some("libstrongswan-vici.so") if debian => " (Debian: strongswan-swanctl)",
+            Some("libstrongswan-xauth-generic.so") if debian => " (Debian: libcharon-extauth-plugins)",
+            Some("libstrongswan-unity.so") if debian => " (Debian: libcharon-extra-plugins)",
+            Some("libstrongswan-xauth-generic.so") if cfg!(target_os = "linux") => {
+                " (this strongSwan was built without it, as Arch's and Fedora's are: it needs --enable-xauth-generic)"
+            }
             _ => "",
         };
         return Err(format!("{} is missing{package}", missing.display()));
@@ -507,10 +532,42 @@ mod tests {
         assert_eq!(version(Path::new("/usr/lib/ipsec/charon"), charon), Some("6.0.1".into()));
         assert_eq!(version(Path::new("/usr/sbin/openconnect"), b"\0v9.12-3+deb13u2\0"), Some("9.12".into()));
         assert_eq!(version(Path::new("/usr/sbin/openconnect"), b"\0v1\0"), None);
+        // Arch's: after the end of other data, not a NUL
+        assert_eq!(version(Path::new("/usr/bin/openconnect"), b"Mw\xff\xffv9.21\0\0/etc"), Some("9.21".into()));
+        assert_eq!(version(Path::new("/usr/bin/openconnect"), b"use v9.21-1 now\0"), None);
         let tool = |v: &str| Tool { path: p.into(), version: Some(v.into()), files: BTreeMap::new(), libs: None, source: None };
         assert!(tool("2.7.9").at_least(2, 7));
         assert!(!tool("2.6.14").at_least(2, 7));
         assert!(tool("3.0").at_least(2, 7));
+    }
+
+    #[test]
+    fn finds_charons_plugins_where_each_system_keeps_them() {
+        let root = std::env::temp_dir().join(format!("td-charon-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        // Arch: /usr/lib/strongswan/charon and /usr/lib/ipsec/plugins
+        let arch = root.join("arch/usr");
+        fs::create_dir_all(arch.join("lib/ipsec/plugins")).unwrap();
+        assert_eq!(charon_plugins(&arch.join("lib/strongswan/charon")).unwrap(), arch.join("lib/ipsec/plugins"));
+        // Debian: /usr/lib/ipsec/charon and /usr/lib/ipsec/plugins
+        let debian = root.join("debian/usr/lib/ipsec");
+        fs::create_dir_all(debian.join("plugins")).unwrap();
+        assert_eq!(charon_plugins(&debian.join("charon")).unwrap(), debian.join("plugins"));
+        // Homebrew: <prefix>/libexec/ipsec/charon and <prefix>/lib/ipsec/plugins
+        let brew = root.join("brew");
+        fs::create_dir_all(brew.join("lib/ipsec/plugins")).unwrap();
+        assert_eq!(charon_plugins(&brew.join("libexec/ipsec/charon")).unwrap(), brew.join("lib/ipsec/plugins"));
+        // Fedora: /usr/libexec/strongswan/charon and /usr/lib64/strongswan/plugins
+        let fedora = root.join("fedora/usr");
+        fs::create_dir_all(fedora.join("lib64/strongswan/plugins")).unwrap();
+        assert_eq!(
+            charon_plugins(&fedora.join("libexec/strongswan/charon")).unwrap(),
+            fedora.join("lib64/strongswan/plugins")
+        );
+        // none: said where Debian keeps them
+        let none = root.join("none/usr/lib/ipsec/charon");
+        assert_eq!(charon_plugins(&none).unwrap(), root.join("none/usr/lib/ipsec/plugins"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

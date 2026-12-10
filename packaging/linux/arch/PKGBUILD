@@ -1,0 +1,48 @@
+# Maintainer: Iago Passos
+#
+# Kept in TunnelDeck's repository (packaging/linux/arch), copied to the AUR
+# at each release, with sha256sums filled in from the release's tarball.
+pkgname=tunneldeck
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Connect and disconnect your VPNs from the tray: OpenVPN, FortiGate SSL VPN, IPsec and Cisco Secure Access"
+arch=('x86_64' 'aarch64')
+url="https://github.com/iagodpassos/TunnelDeck"
+license=('MIT')
+depends=('bash' 'glibc' 'hicolor-icon-theme' 'layer-shell-qt' 'libgcc' 'libstdc++' 'polkit' 'qt6-base' 'qt6-svg'
+         'qt6-webengine' 'systemd')
+makedepends=('cargo' 'cmake' 'corrosion' 'ninja' 'qt6-tools')
+optdepends=('openvpn: OpenVPN and WatchGuard connections'
+            'openfortivpn: FortiGate SSL VPN connections'
+            'strongswan: IPsec connections, rebuilt with --enable-xauth-generic (XAuth)'
+            'openconnect: Cisco Secure Access connections'
+            '1password-cli: credentials kept in 1Password')
+install=tunneldeck.install
+# ring's C parts, built as LTO bytecode, would not link into the Rust programs
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "TunnelDeck-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  export RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true
+  cmake -S "TunnelDeck-$pkgver" -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=None \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBEXECDIR=lib \
+    -DBUILD_TESTING=OFF
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  cd "TunnelDeck-$pkgver"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+  # the service hears of VPN clients installed, updated or removed later
+  install -Dm644 packaging/linux/arch/tunneldeck-tools.hook -t "$pkgdir/usr/share/libalpm/hooks"
+}

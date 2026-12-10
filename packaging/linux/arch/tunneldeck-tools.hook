@@ -1,0 +1,16 @@
+# The TunnelDeck service runs only the VPN clients it found when it was set
+# up: a client installed, updated or removed since is found again.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/bin/openvpn
+Target = usr/bin/openfortivpn
+Target = usr/bin/openconnect
+Target = usr/lib/strongswan/charon
+
+[Action]
+Description = Letting the TunnelDeck service know of the VPN clients...
+When = PostTransaction
+Exec = /usr/lib/tunneldeck/install-service --refresh

@@ -1,0 +1,14 @@
+post_install() {
+  echo "Open TunnelDeck and click Install… to set up its service,"
+  echo "or run: sudo /usr/lib/tunneldeck/install-service"
+}
+
+# the service restarted with the new files, for the same user; the tunnels stay up
+post_upgrade() {
+  /usr/lib/tunneldeck/install-service --refresh || true
+}
+
+# stops the service and the connections it holds, and forgets its user
+pre_remove() {
+  /usr/lib/tunneldeck/uninstall-service || true
+}

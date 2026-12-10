@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+  configure)
+    # an upgrade: the service, if set up, restarted with the new files for
+    # the same user; the tunnels stay up
+    if [ -n "$2" ]; then
+      @LIBEXEC@/install-service --refresh || true
+    fi
+    ;;
+  triggered)
+    # a VPN client installed, updated or removed: the service finds them again
+    @LIBEXEC@/install-service --refresh || true
+    ;;
+esac

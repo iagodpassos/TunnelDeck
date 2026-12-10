@@ -16,11 +16,15 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Svg LinguistTools)
 qt_standard_project_setup()
 
-include(FetchContent)
-FetchContent_Declare(Corrosion
-  GIT_REPOSITORY https://github.com/corrosion-rs/corrosion.git
-  GIT_TAG 1499b14e4906a2890f5cee1547c8848db261753d) # v0.6.1
-FetchContent_MakeAvailable(Corrosion)
+# the system's, for packages built without the network; else fetched
+find_package(Corrosion 0.5 QUIET)
+if(NOT Corrosion_FOUND)
+  include(FetchContent)
+  FetchContent_Declare(Corrosion
+    GIT_REPOSITORY https://github.com/corrosion-rs/corrosion.git
+    GIT_TAG 1499b14e4906a2890f5cee1547c8848db261753d) # v0.6.1
+  FetchContent_MakeAvailable(Corrosion)
+endif()
 
 corrosion_import_crate(
   MANIFEST_PATH Cargo.toml

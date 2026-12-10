@@ -2,6 +2,10 @@
 # Installs or updates the TunnelDeck service, for the user who asks. Run as
 # root by the app (through pkexec), or by hand:
 #   sudo @LIBEXEC@/install-service
+# With --refresh, for the packages, once TunnelDeck or a VPN client was
+# installed, updated or removed: the same user as before, the programs found
+# again, the service restarted if it runs (the tunnels stay up); nothing if
+# the service was never installed.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 022
@@ -19,9 +23,22 @@ fail() {
 
 [ "$(id -u)" -eq 0 ] || fail "must run as root"
 
-# whoever asked, as pkexec or sudo tell
-USER_ID="${PKEXEC_UID:-${SUDO_UID:-}}"
-[[ "$USER_ID" =~ ^[0-9]+$ ]] || fail "run it through pkexec or sudo, as the user it is for"
+REFRESH=false
+case "${1:-}" in
+  "") ;;
+  --refresh) REFRESH=true ;;
+  *) fail "unknown option $1" ;;
+esac
+
+if $REFRESH; then
+  [ -f "$CONFIG_DIR/service.json" ] || exit 0
+  USER_ID="$(grep -o '"allowed_uid": *[0-9]*' "$CONFIG_DIR/service.json" | grep -o '[0-9]*$' || true)"
+  [[ "$USER_ID" =~ ^[0-9]+$ ]] || fail "$CONFIG_DIR/service.json names no user: install the service again"
+else
+  # whoever asked, as pkexec or sudo tell
+  USER_ID="${PKEXEC_UID:-${SUDO_UID:-}}"
+  [[ "$USER_ID" =~ ^[0-9]+$ ]] || fail "run it through pkexec or sudo, as the user it is for"
+fi
 UID_MIN="$(awk '$1 == "UID_MIN" { print $2 }' /etc/login.defs 2> /dev/null || true)"
 [ "$USER_ID" -ge "${UID_MIN:-1000}" ] || fail "user $USER_ID is not a person's account"
 
@@ -59,6 +76,17 @@ printf '{"allowed_uid": %s, "clients": [%s], "tools": %s}\n' "$USER_ID" "$client
 chmod 644 "$config"
 mv -f "$config" "$CONFIG_DIR/service.json"
 
+if $REFRESH; then
+  # a package installed where systemd is not running (a chroot, a
+  # container): the service reads the file when it starts
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    # left stopped if someone stopped it; the tunnels stay up either way
+    systemctl try-restart "$UNIT"
+  fi
+  echo "TunnelDeck service refreshed for user $USER_ID"
+  exit 0
+fi
 systemctl daemon-reload
 systemctl enable "$UNIT"
 # the tunnels stay up: the service takes them back
