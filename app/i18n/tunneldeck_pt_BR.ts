@@ -2083,6 +2083,10 @@
             <translation>nenhum código chegou a tempo</translation>
         </message>
         <message>
+            <source>the gateway asks for a one-time code (%1), which this strongSwan cannot pass on: it needs a build with the code patch</source>
+            <translation>o gateway pede um código de uso único (%1), que este strongSwan não consegue repassar: é preciso uma versão com o patch do código</translation>
+        </message>
+        <message>
             <source>a code is already on its way</source>
             <translation>um código já está a caminho</translation>
         </message>

@@ -4,7 +4,9 @@
 //! A gateway named `down.*` never answers. The password "wrong" is refused;
 //! "code" makes the gateway ask for a one-time code, which must be "123456"
 //! and is read from a file, as the patched charon does; with "late" charon
-//! has given up on the login by the time the code comes.
+//! has given up on the login by the time the code comes; with
+//! "code-unpatched" the gateway asks for one that charon, without the patch,
+//! cannot pass on.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
@@ -264,6 +266,11 @@ impl Charon {
                 }
                 Some(_) => {}
             }
+        } else if password == "code-unpatched" {
+            // without the patch: the prompt is logged, the password sent again
+            let _ = self.log.send(b"Jan  1 00:00:00 07[CFG] XAuth message: Email Code:\n".to_vec()).await;
+            self.say(&format!("XAuth authentication of '{user}' (myself) failed")).await;
+            return self.gone(&conn);
         } else if password == "wrong" {
             self.say(&format!("XAuth authentication of '{user}' (myself) failed")).await;
             return self.gone(&conn);

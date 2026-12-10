@@ -179,9 +179,12 @@ at a time, and never the one the scripts start:
   would stay behind.
 - A one-time code, when the gateway asks for one, goes to `/etc/ipsec.otp`
   (root's directory, a new file of mode 0600), where the patched charon reads
-  it and deletes it; one left over is deleted when the session ends (on
-  Linux, the distribution's AppArmor profile does not let charon read it:
-  the patched build there is for later). The
+  it and deletes it; one left over is deleted when the session ends. Only
+  macOS has a patched build for now: on Linux the distribution's charon
+  answers the code's prompt with the password again, so the service, seeing
+  the gateway's prompt in what charon logs, ends the login as refused and
+  says why, without trying again (each try would bring another code). Debian's
+  AppArmor profile would not let charon read `/etc/ipsec.otp` either. The
   patch alone is not enough for a code sent by email: charon gives an IKEv1
   login 30 s after the first round (`HALF_OPEN_IKE_SA_TIMEOUT`, not an
   option), so its build must raise that too (120 s covers the 90 s the

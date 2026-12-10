@@ -76,6 +76,9 @@ struct Ipsec {
     last_error: Option<String>,
     /// `last_error` is the gateway refusing the credentials.
     refused: bool,
+    /// The gateway asked for a code that charon never said it waits for:
+    /// one without the patch, which cannot pass a code on.
+    code_prompt: Option<String>,
     misses: u32,
     /// When charon last logged something: busy, then.
     last_output: Option<Instant>,
@@ -168,6 +171,7 @@ impl Session {
                 st.misses = 0;
                 st.last_error = None;
                 st.refused = false;
+                st.code_prompt = None;
                 self.set_state(SessionState::Connecting { step: "WAIT".into() });
                 true
             }
@@ -273,7 +277,9 @@ impl Session {
     /// `false` to stop.
     async fn on_ipsec_line(&mut self, line: &str, vici: &mut Client, st: &mut Ipsec) -> bool {
         match ipsec_out::parse(line) {
+            IpsecLine::CodePrompt(prompt) if st.code_until.is_none() => st.code_prompt = Some(prompt),
             IpsecLine::CodeAsked => {
+                st.code_prompt = None;
                 let until = tunneldeck_core::session::now() + CODE_WAIT.as_secs();
                 st.code_until = Some(until);
                 self.set_state(SessionState::NeedsCode { until });
@@ -391,6 +397,13 @@ impl Session {
             (true, false) => st.misses + 1,
         };
         if st.misses >= MISSES {
+            // trying again would only have the gateway send another code
+            if let Some(prompt) = st.code_prompt.take() {
+                self.refuse(format!(
+                    "the gateway asks for a one-time code ({prompt}), which this strongSwan cannot pass on: it needs a build with the code patch"
+                ));
+                return false;
+            }
             // a login the gateway ends without a word is most likely refused
             match st.last_error.take() {
                 Some(why) if !st.refused => self.fail(why),
@@ -653,6 +666,19 @@ mod tests {
         assert!(failure(&s).contains("pre-shared key"), "{s:?}");
         assert!(s.refused);
         assert_eq!(f.net.state().done.len(), done);
+        assert!(f.mgr.journal.load_all().is_empty());
+    }
+
+    #[tokio::test]
+    async fn explains_a_code_this_charon_cannot_pass_on() {
+        let f = fixture();
+        let req = ipsec_request("vpn.example.com", None, "code-unpatched");
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), req).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
+        assert!(failure(&s).contains("one-time code (Email Code)"), "{s:?}");
+        assert!(failure(&s).contains("code patch"), "{s:?}");
+        // not tried again: each attempt would bring another code
+        assert!(s.refused);
         assert!(f.mgr.journal.load_all().is_empty());
     }
 

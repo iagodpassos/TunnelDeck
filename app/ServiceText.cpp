@@ -33,6 +33,7 @@ const char *const Texts[] = {
     QT_TRANSLATE_NOOP("ServiceText", "the gateway refused the login: %1"),
     QT_TRANSLATE_NOOP("ServiceText", "the code came too late: charon gave up on the login"),
     QT_TRANSLATE_NOOP("ServiceText", "no code came in time"),
+    QT_TRANSLATE_NOOP("ServiceText", "the gateway asks for a one-time code (%1), which this strongSwan cannot pass on: it needs a build with the code patch"),
     QT_TRANSLATE_NOOP("ServiceText", "a code is already on its way"),
     QT_TRANSLATE_NOOP("ServiceText", "the tunnel went down and did not come back"),
     QT_TRANSLATE_NOOP("ServiceText", "the tunnel went down"),

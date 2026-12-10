@@ -14,6 +14,10 @@ pub enum Line {
     CodeAsked,
     /// It waited for the code in vain.
     CodeTimedOut,
+    /// The gateway's prompt, when it asks for a code (`XAuth message:`), in
+    /// its own words: charon without the patch logs it and answers with the
+    /// password again, which the gateway turns down.
+    CodePrompt(String),
     /// It gave up on a login that did not finish in time (30 s after the
     /// first round, unless built with more), and starts over.
     LoginTimedOut,
@@ -40,6 +44,17 @@ fn message(line: &str) -> &str {
     }
 }
 
+/// The words the patch looks for too, in the gateway's prompt ("Email
+/// Code", "Token", "TOTP:"); kept short, as it goes in a message.
+fn code_prompt(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    if !["totp", "email", "code", "token", "otp"].iter().any(|w| lower.contains(w)) {
+        return None;
+    }
+    let text: String = text.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+    Some(text.trim_end_matches(':').trim().to_owned())
+}
+
 pub fn parse(line: &str) -> Line {
     let msg = message(line);
     if msg.starts_with("xauth-totp: OTP challenge detected") {
@@ -47,6 +62,9 @@ pub fn parse(line: &str) -> Line {
     }
     if msg.starts_with("xauth-totp: timeout waiting") {
         return Line::CodeTimedOut;
+    }
+    if let Some(prompt) = msg.strip_prefix("XAuth message: ").and_then(code_prompt) {
+        return Line::CodePrompt(prompt);
     }
     if msg.starts_with("peer did not initiate expected exchange") {
         return Line::LoginTimedOut;
@@ -92,6 +110,11 @@ mod tests {
             Line::CodeAsked
         );
         assert_eq!(parse("Dec  3 20:15:50 12[IKE] xauth-totp: timeout waiting for /etc/ipsec.otp"), Line::CodeTimedOut);
+        // the gateway's words, from a charon without the patch
+        assert_eq!(parse("Dec  3 20:14:20 12[CFG] XAuth message: Email Code:"), Line::CodePrompt("Email Code".into()));
+        assert_eq!(parse("Dec  3 20:14:20 12[CFG] XAuth message: Please enter your password"), Line::Other);
+        // said by the gateway, not by charon
+        assert_eq!(parse("Dec  3 20:14:20 12[CFG] XAuth message: xauth-totp: OTP challenge detected"), Line::CodePrompt("xauth-totp: OTP challenge detected".into()));
         assert_eq!(
             parse("Dec  4 14:11:32 09[JOB] peer did not initiate expected exchange, reestablishing IKE_SA"),
             Line::LoginTimedOut
