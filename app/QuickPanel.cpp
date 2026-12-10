@@ -552,6 +552,13 @@ void QuickPanel::paintEvent(QPaintEvent *)
     p.drawPath(shape);
 }
 
+QuickPanel::~QuickPanel()
+{
+    // gone while shown: QWidget hides it on the way out without this
+    // class's hideEvent(), and a click in another app would reach it
+    Platform::stopWatching(std::exchange(m_watch, nullptr));
+}
+
 void QuickPanel::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);

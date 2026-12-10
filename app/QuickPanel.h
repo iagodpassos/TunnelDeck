@@ -72,6 +72,7 @@ class QuickPanel : public QWidget
 
 public:
     explicit QuickPanel(QWidget *parent = nullptr);
+    ~QuickPanel() override;
 
     // Shows it by `anchor`, the tray icon, in global coordinates; a null
     // rectangle puts it by the pointer.
