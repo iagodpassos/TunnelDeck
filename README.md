@@ -146,6 +146,13 @@ To work on the service without installing it, run `tunneldeckd --dev` and
 point the tools at its socket: `tunneldeckctl status --socket PATH`, or
 `TUNNELDECK_SOCKET=PATH` for a debug build of the app.
 
+### The license check
+
+Official builds open new connections during a 60-day evaluation, then with a
+license; a license never takes a connection down. `-DTUNNELDECK_LICENSING=OFF`
+(`LICENSING=OFF` for `make_app.sh`) builds without the check. How it works,
+and how licenses are issued: [docs/licensing.md](docs/licensing.md).
+
 ## Command line
 
 ```sh
@@ -162,6 +169,8 @@ tunneldeckctl audit                  # leftovers of dead sessions
 tunneldeckctl clean                  # remove those that are TunnelDeck's own
 tunneldeckctl snapshot save before   # then connect and disconnect something...
 tunneldeckctl snapshot diff before   # ...and see whether anything was left behind
+tunneldeckctl license status         # evaluation or license, and until when
+tunneldeckctl license install FILE   # add a license (- reads it from the standard input)
 ```
 
 ## License

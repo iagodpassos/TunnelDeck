@@ -172,6 +172,15 @@ a complete example: it is checked by the tests of both sides, and
   false when Homebrew has another one now).
 - `problems`: what could not be read. The rest is valid, but a list that is
   empty may only be so because of them.
+- `license`: where this copy stands with its license (see
+  [licensing.md](licensing.md)). `state` is `self_built`, `trial`,
+  `licensed`, `grace` or `required`; `until` is the last day of the
+  evaluation or of the 30 days, with `days_left`; `reason`, for `required`,
+  is `trial_over` or `not_covered`. `license`, when there is one: `id`,
+  `kind`, `name`, `email`, `org`, `seats`, `updates_until`,
+  `updates_ended`, `covers` (this version) and `system` (installed for the
+  whole computer). `problem` is a license file that could not be used, for
+  people; `line_released` and `buy_url` come with it.
 
 `td_connect(id)` reads the profile's credentials (one call to 1Password,
 which may ask for approval, or the keychain) and, for OpenVPN, the `.ovpn` it
@@ -181,6 +190,12 @@ failed one; `td_answer(id, code)` gives a connection in `needs_code` its
 one-time code. All block, `td_connect` for minutes if 1Password waits for the
 user, and answer `{"ok": true}` or `{"ok": false, "error": "..."}`. How the
 connection goes then shows in `td_state_json()`.
+
+A connection the license does not allow fails before anything is read,
+the reason for people in `error`. `td_license_install(text)` checks a
+license and saves it as this user's; `td_license_remove()` takes this
+user's away. Both answer the new `license` object with `"ok": true` in it,
+or `{"ok": false, "error": "..."}`.
 
 `td_watch(since)` is `watch`: it blocks until the service's connections
 change from `since` (0 the first time), or for about half a minute, and
