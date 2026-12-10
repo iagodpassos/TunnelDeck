@@ -7,6 +7,22 @@
     "uptime_secs": 60,
     "dev": true
   },
+  "license": {
+    "state": "licensed",
+    "license": {
+      "id": "TD-TEST-0001",
+      "kind": "individual",
+      "name": "Ana Example",
+      "email": "ana@example.com",
+      "seats": 1,
+      "updates_until": "2028-01-10",
+      "updates_ended": false,
+      "covers": true,
+      "system": false
+    },
+    "line_released": "2027-06-01",
+    "buy_url": "https://github.com/iagodpassos/TunnelDeck#license"
+  },
   "profiles": [
     {
       "id": "head-office",

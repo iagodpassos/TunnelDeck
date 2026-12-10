@@ -10,12 +10,19 @@ repository.workspace = true
 # the static library is what the Qt app links, through include/tunneldeck.h
 crate-type = ["rlib", "staticlib"]
 
+[features]
+# the license check of official builds (src/license); a person who compiles
+# TunnelDeck for themselves may leave it out (LICENSE, docs/licensing.md)
+default = ["licensing"]
+licensing = ["dep:ring"]
+
 [dependencies]
 argon2 = "0.6.0"
 base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"
 getrandom = "0.4.4"
 libc = "0.2.191"
+ring = { version = "0.17.14", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"

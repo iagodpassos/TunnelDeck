@@ -26,10 +26,21 @@ if(NOT Corrosion_FOUND)
   FetchContent_MakeAvailable(Corrosion)
 endif()
 
+# The license check of official builds. A person who compiles TunnelDeck
+# for themselves may turn it off, as may an organization with a seat for
+# everyone who uses it (LICENSE, docs/licensing.md).
+option(TUNNELDECK_LICENSING "Check the license before connecting, as official builds do" ON)
+set(rust_features)
+if(NOT TUNNELDECK_LICENSING)
+  set(rust_features NO_DEFAULT_FEATURES)
+endif()
+message(STATUS "License check (TUNNELDECK_LICENSING): ${TUNNELDECK_LICENSING}")
+
 corrosion_import_crate(
   MANIFEST_PATH Cargo.toml
   CRATES tunneldeck-client tunneldeckd tunneldeckctl
-  LOCKED)
+  LOCKED
+  ${rust_features})
 
 include(CTest)
 include(GNUInstallDirs)

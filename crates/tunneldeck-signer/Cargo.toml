@@ -1,0 +1,17 @@
+[package]
+name = "tunneldeck-signer"
+description = "Makes the key pair and signs the licenses of TunnelDeck's official builds; never shipped"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+clap = { version = "4.6.10", features = ["derive"] }
+ring = "0.17.14"
+serde_json = "1.0.154"
+tunneldeck-client = { version = "0.1.0", path = "../tunneldeck-client" }

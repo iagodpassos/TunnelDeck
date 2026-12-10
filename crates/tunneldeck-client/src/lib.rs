@@ -9,6 +9,7 @@ pub mod connect;
 pub mod credential;
 pub mod doctor;
 pub mod ffi;
+pub mod license;
 pub mod onepassword;
 pub mod paths;
 pub mod run;

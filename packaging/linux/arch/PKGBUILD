@@ -31,11 +31,14 @@ prepare() {
 
 build() {
   export RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true
+  # The license check stays on. A person building for themselves may run
+  # TUNNELDECK_LICENSING=OFF makepkg to leave it out (LICENSE, section 3).
   cmake -S "TunnelDeck-$pkgver" -B build -G Ninja \
     -DCMAKE_BUILD_TYPE=None \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_INSTALL_LIBEXECDIR=lib \
-    -DBUILD_TESTING=OFF
+    -DBUILD_TESTING=OFF \
+    -DTUNNELDECK_LICENSING="${TUNNELDECK_LICENSING:-ON}"
   cmake --build build
 }
 

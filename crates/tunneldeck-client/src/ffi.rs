@@ -20,12 +20,13 @@ use zeroize::Zeroize;
 use crate::saml::Login;
 use crate::service::{self, Endpoint, Status};
 use crate::vault::VaultError;
-use crate::{clean, collect, connect, credential, doctor, paths, settings, store, vault};
+use crate::{clean, collect, connect, credential, doctor, license, paths, settings, store, vault};
 
 #[derive(Serialize)]
 struct State {
     version: &'static str,
     service: Status,
+    license: license::Status,
     #[serde(flatten)]
     overview: Overview,
     /// What could not be read; the rest is still valid.
@@ -50,7 +51,13 @@ fn state() -> State {
     let own: Vec<u32> = sessions.iter().filter_map(|s| s.pid).collect();
     let (report, failed) = collect::audit(&set.settings, &own);
     problems.extend(failed);
-    State { version: env!("CARGO_PKG_VERSION"), service, overview: overview::build(&set, report, &sessions), problems }
+    State {
+        version: env!("CARGO_PKG_VERSION"),
+        service,
+        license: license::status(),
+        overview: overview::build(&set, report, &sessions),
+        problems,
+    }
 }
 
 fn done(result: Result<(), String>) -> *mut c_char {
@@ -182,6 +189,33 @@ fn edit_failure(e: &settings::EditError) -> String {
 
 fn guarded(f: impl FnOnce() -> String) -> *mut c_char {
     into_c(catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| failure("internal error")))
+}
+
+/// Installs a license for this user, as pasted or as its file holds it,
+/// once it checks out. Returns the license's status (as `"license"` in
+/// [`td_state_json`]) with `"ok": true`, or `{"ok": false, "error": "..."}`.
+///
+/// # Safety
+///
+/// `text` must be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_license_install(text: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let Some(text) = (unsafe { borrow(text) }) else { return into_c(failure("no license given")) };
+    guarded(|| match license::install(text) {
+        Ok(status) => success(&status),
+        Err(e) => failure(e),
+    })
+}
+
+/// Removes this user's license; one installed for the whole computer stays.
+/// Returns as [`td_license_install`] does.
+#[unsafe(no_mangle)]
+pub extern "C" fn td_license_remove() -> *mut c_char {
+    guarded(|| match license::remove() {
+        Ok(status) => success(&status),
+        Err(e) => failure(e),
+    })
 }
 
 /// What the settings window starts from: the profiles, in the order of the
@@ -437,6 +471,8 @@ fn saml_begin(profile_id: &str) -> Result<(String, TdSamlLogin), String> {
     let StackParams::Cisco { server, usergroup, idp_hosts, web_user_agent, .. } = &profile.params else {
         return Err(format!("{} does not log in with SAML", profile.name));
     };
+    // before the login: it would be for nothing
+    connect::licensed().map_err(|e| e.to_string())?;
     // before 1Password asks for anything: the service may not be able to
     // connect, and the login would be for nothing
     service::ready(&Endpoint::from_environment()).map_err(|e| e.to_string())?;
@@ -673,6 +709,27 @@ mod tests {
         let state = State {
             version: "1.2.3",
             service: Status::Running { version: "1.2.3".into(), pid: 42, uptime_secs: 60, dev: true },
+            license: license::Status {
+                state: license::State::Licensed,
+                until: None,
+                days_left: None,
+                reason: None,
+                license: Some(license::Summary {
+                    id: "TD-TEST-0001".into(),
+                    kind: license::Kind::Individual,
+                    name: "Ana Example".into(),
+                    email: "ana@example.com".into(),
+                    org: None,
+                    seats: 1,
+                    updates_until: "2028-01-10".into(),
+                    updates_ended: false,
+                    covers: true,
+                    system: false,
+                }),
+                problem: None,
+                line_released: "2027-06-01",
+                buy_url: license::BUY_URL,
+            },
             overview: overview::build(&set, report, &sessions()),
             problems: vec!["something could not be read".into()],
         };

@@ -46,6 +46,9 @@ pub enum ConnectError {
     Invalid(#[from] validate::Invalid),
     #[error(transparent)]
     Service(#[from] ServiceError),
+    /// No new connection opens without a license (`license`).
+    #[error("{0}")]
+    License(String),
 }
 
 /// Reads the credential (one call to 1Password, which may ask for approval,
@@ -56,10 +59,17 @@ pub fn connect(endpoint: &Endpoint, set: &ProfileSet, id: &str) -> Result<(), Co
     if let StackParams::Cisco { .. } = profile.params {
         return Err(ConnectError::SignIn(profile.name.clone()));
     }
+    licensed()?;
     // before 1Password asks for anything: the service may not be able to
     let client = service::ready(endpoint)?;
     let item = credential::fetch(set, profile)?;
     send(client, request(set, profile, &item).map_err(|e| in_its_words(profile, e))?)
+}
+
+/// Whether a new connection may open: before anything is asked of the
+/// user. Disconnecting never asks.
+pub fn licensed() -> Result<(), ConnectError> {
+    crate::license::check_new_connection().map_err(ConnectError::License)
 }
 
 /// What is missing from a profile kept here is not in any item.
@@ -72,6 +82,7 @@ pub fn in_its_words(profile: &Profile, e: ConnectError) -> ConnectError {
 
 /// Hands a connection to the service.
 pub fn send(mut client: service::Client, request: Request) -> Result<(), ConnectError> {
+    licensed()?;
     match client.request(request)? {
         Response::Accepted {} => Ok(()),
         _ => Err(ServiceError::Unexpected.into()),

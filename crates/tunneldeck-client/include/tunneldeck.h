@@ -24,6 +24,16 @@ char *td_connect(const char *profile_id);
  * td_connect does. */
 char *td_disconnect(const char *profile_id);
 
+/* Installs a license for this user, as pasted or as its file holds it,
+ * once it checks out. Returns the license's status, as "license" in
+ * td_state_json, with "ok": true, or {"ok": false, "error": "..."};
+ * release it with td_string_free. */
+char *td_license_install(const char *text);
+
+/* Removes this user's license; one installed for the whole computer stays.
+ * Returns as td_license_install does. */
+char *td_license_remove(void);
+
 /* Gives a connection the one-time code it waits for (state needs_code).
  * Returns as td_connect does. */
 char *td_answer(const char *profile_id, const char *code);

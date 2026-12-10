@@ -4,12 +4,15 @@
 #   QT_PREFIX=~/Qt/6.12.0/macos packaging/macos/make_app.sh
 # Built over the copy in use, it would be refused by the service until
 # reopened; APP=dist/next/TunnelDeck.app leaves that one alone.
+# LICENSING=OFF leaves the license check out: for a person's own copy, or an
+# organization with a seat for everyone who uses it (docs/licensing.md).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 : "${QT_PREFIX:?set it to a Qt installation, like ~/Qt/6.12.0/macos}"
 ARCHS=${ARCHS:-arm64 x86_64}
 APP=${APP:-dist/TunnelDeck.app}
+LICENSING=${LICENSING:-ON}
 CONTENTS="$APP/Contents"
 PACKAGING=packaging/macos
 EXECUTABLES="TunnelDeck tunneldeckd tunneldeckctl"
@@ -25,7 +28,8 @@ for arch in $ARCHS; do
   esac
   build="build-release-$arch"
   cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-    -DCMAKE_PREFIX_PATH="$QT_PREFIX" -DCMAKE_OSX_ARCHITECTURES="$arch" -DRust_CARGO_TARGET="$target"
+    -DCMAKE_PREFIX_PATH="$QT_PREFIX" -DCMAKE_OSX_ARCHITECTURES="$arch" -DRust_CARGO_TARGET="$target" \
+    -DTUNNELDECK_LICENSING="$LICENSING"
   cmake --build "$build"
   builds+=("$build")
 done

@@ -1,7 +1,7 @@
 //! Command line companion of TunnelDeck.
 
 use std::collections::BTreeMap;
-use std::io::{IsTerminal, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{fmt, fs, io};
@@ -13,6 +13,7 @@ use tunneldeck_client::connect::ConnectError;
 use tunneldeck_client::credential::{self, CredentialError};
 use tunneldeck_client::settings::{self, EditError};
 use tunneldeck_client::vault::{self, VaultError};
+use tunneldeck_client::license::{self, Reason};
 use tunneldeck_client::{app_link, collect, connect, doctor, paths, saml, store};
 use tunneldeck_core::cisco;
 use tunneldeck_core::overview::{self, State};
@@ -123,6 +124,21 @@ enum Cmd {
     },
     /// Check the programs TunnelDeck depends on
     Doctor,
+    /// Show the license, or install or remove this user's
+    #[command(subcommand)]
+    License(LicenseCmd),
+}
+
+#[derive(Subcommand)]
+enum LicenseCmd {
+    /// Where this copy stands: its evaluation, its license (fails when no
+    /// new connection opens)
+    Status,
+    /// Install a license for this user, from its file or, with "-", from the
+    /// standard input
+    Install { file: PathBuf },
+    /// Remove this user's license (one installed for the whole computer stays)
+    Remove,
 }
 
 #[derive(Subcommand)]
@@ -150,6 +166,9 @@ fn main() -> ExitCode {
         Cmd::Disconnect { profile, socket } => disconnect_profile(&profile, &endpoint(socket)),
         Cmd::Sessions { json, socket } => sessions(json, &endpoint(socket)),
         Cmd::Doctor => doctor(),
+        Cmd::License(LicenseCmd::Status) => license_status(),
+        Cmd::License(LicenseCmd::Install { file }) => license_install(&file),
+        Cmd::License(LicenseCmd::Remove) => license_remove(),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -212,6 +231,7 @@ fn status(socket: Option<PathBuf>) -> anyhow::Result<bool> {
         }
         Status::Failed { reason } => outln!("Service: {reason}"),
     }
+    outln!("License: {}", license_line(&license::status()));
 
     let own: Vec<u32> = sessions.iter().filter_map(|s| s.pid).collect();
     let (report, problems) = collect::audit(&set.settings, &own);
@@ -727,4 +747,65 @@ fn doctor() -> anyhow::Result<bool> {
         }
     }
     Ok(ok)
+}
+
+/// Where this copy stands, in a line.
+fn license_line(s: &license::Status) -> String {
+    let left = |days: Option<i64>| days.map_or_else(String::new, |d| format!(", {d} day(s) left"));
+    let until = s.until.as_deref().unwrap_or("?");
+    let covered = s.license.as_ref().map_or("?", |l| l.updates_until.as_str());
+    match s.state {
+        license::State::SelfBuilt => "none needed (compiled with licensing turned off)".to_owned(),
+        license::State::Trial => format!("evaluation, until {until}{}", left(s.days_left)),
+        license::State::Licensed => "licensed".to_owned(),
+        license::State::Grace => format!(
+            "this version came out after the license's updates ended ({covered}): new connections open until \
+             {until}{}",
+            left(s.days_left)
+        ),
+        license::State::Required if s.reason == Some(Reason::NotCovered) => {
+            format!("this version came out after the license's updates ended ({covered}): no new connections")
+        }
+        license::State::Required => "the evaluation is over: no new connections".to_owned(),
+    }
+}
+
+fn license_status() -> anyhow::Result<bool> {
+    let s = license::status();
+    outln!("{}", license_line(&s));
+    if let Some(l) = &s.license {
+        let who = match &l.org {
+            Some(org) => format!("{org}, {} seat(s)", l.seats),
+            None => format!("{} <{}>", l.name, l.email),
+        };
+        let place = if l.system { ", installed for the whole computer" } else { "" };
+        outln!("License {}: {who}{place}", l.id);
+        let ended = if l.updates_ended { "ended" } else { "included until" };
+        let covers = if l.covers { "covers this version" } else { "does not cover this version" };
+        outln!("Updates {ended} {}: {covers}", l.updates_until);
+    }
+    if s.state != license::State::SelfBuilt && s.state != license::State::Licensed {
+        outln!("Buy one: {}", s.buy_url);
+    }
+    if let Some(problem) = &s.problem {
+        eprintln!("warning: {problem}");
+    }
+    Ok(s.allows_new_connections())
+}
+
+fn license_install(file: &Path) -> anyhow::Result<bool> {
+    let text = if file == Path::new("-") {
+        io::read_to_string(io::stdin().take(16 * 1024))?
+    } else {
+        fs::read_to_string(file).with_context(|| file.display().to_string())?
+    };
+    let s = license::install(&text)?;
+    outln!("Installed. {}", license_line(&s));
+    Ok(s.allows_new_connections())
+}
+
+fn license_remove() -> anyhow::Result<bool> {
+    let s = license::remove()?;
+    outln!("Removed. {}", license_line(&s));
+    Ok(true)
 }

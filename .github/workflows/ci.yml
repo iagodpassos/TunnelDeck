@@ -40,6 +40,11 @@ jobs:
       - run: brew install ninja
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      # as built with -DTUNNELDECK_LICENSING=OFF
+      - name: Without the license check
+        run: |
+          cargo clippy --locked -p tunneldeck-client -p tunneldeckctl --no-default-features --all-targets -- -D warnings
+          cargo test --locked -p tunneldeck-client -p tunneldeckctl --no-default-features
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
       - run: cmake --build build
@@ -66,6 +71,11 @@ jobs:
             qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools libgl1-mesa-dev libxkbcommon-dev
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      # as built with -DTUNNELDECK_LICENSING=OFF
+      - name: Without the license check
+        run: |
+          cargo clippy --locked -p tunneldeck-client -p tunneldeckctl --no-default-features --all-targets -- -D warnings
+          cargo test --locked -p tunneldeck-client -p tunneldeckctl --no-default-features
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
