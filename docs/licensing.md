@@ -112,6 +112,12 @@ told otherwise (`--id`, `--issued`, `--updates-until`; `--kind organization
 the key's public half and, when `kid` is one of `KEYS`, against the built-in
 one.
 
+Sales are issued by a separate program of the author's, with a key of its
+own, `k2`. It runs `tunneldeck-signer sign --kid k2`, so the format has a
+single implementation, and its private key is kept only where it runs and in
+1Password. A key of its own keeps a breach of that machine to the licenses
+it signed: a later build can drop `k2` and leave every other key alone.
+
 ## On each release
 
 A new line (x.y.0) updates `LINE` and `LINE_RELEASED` to its version and the

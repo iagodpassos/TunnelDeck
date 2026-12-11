@@ -22,7 +22,16 @@ const MAX_TEXT: usize = 8 * 1024;
 /// The public keys whose signatures this build accepts, by id. A new key is
 /// added beside the old ones; an old one leaves only once no license signed
 /// with it is still in use.
-pub const KEYS: &[(&str, [u8; 32])] = &[];
+pub const KEYS: &[(&str, [u8; 32])] = &[
+    // signs the sales, in the author's issuer (docs/licensing.md)
+    (
+        "k2",
+        [
+            0x07, 0xcf, 0x53, 0xe5, 0xcb, 0xc1, 0xef, 0x9e, 0xdd, 0xc6, 0x88, 0xbc, 0xa4, 0x26, 0xfc, 0x73,
+            0x45, 0x32, 0x87, 0xe7, 0xaa, 0x84, 0x0c, 0xff, 0x61, 0xa4, 0x4f, 0xc6, 0x14, 0xdc, 0xa3, 0xa6,
+        ],
+    ),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyError {
