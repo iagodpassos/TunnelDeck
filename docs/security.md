@@ -38,15 +38,18 @@ service requires the connecting process to be one of the registered
 programs:
 
 - On macOS, its code signature must be valid and match the code directory
-  hashes recorded by the installer. Without an Apple developer account there
-  is no team to check instead, so every update of the app has to register its
+  hashes recorded by the installer, so every update of the app registers its
   hashes again, by reinstalling the service. This does not stop a determined
   program of the same user, at least because:
-  - The app loads Qt from its own bundle. The hardened runtime would refuse
-    libraries without a team, so the app has to turn library validation off,
-    and whoever can write to the bundle can replace those libraries without
-    changing the hash of the app. `tunneldeckctl` is self-contained and does
-    not have this problem.
+  - The app loads Qt from its own bundle. Official builds are signed with a
+    Developer ID and notarized: library validation stays on, so the app loads
+    only libraries signed by the same team, and macOS keeps other programs
+    from changing an app in /Applications unless the user allows them (App
+    Management). A copy signed ad hoc, as one built from source is, has no
+    team: the hardened runtime would refuse its libraries, so it turns library
+    validation off, and whoever can write to its bundle can replace those
+    libraries without changing the hash of the app. `tunneldeckctl` is
+    self-contained and does not have this problem.
   - A Unix socket identifies the process on the other end when asked, not the
     one that sent each message. A connection inherited by another process
     would pass for the one that opened it.
@@ -286,9 +289,10 @@ the pre-shared key are kept apart, where each system keeps passwords:
 - **macOS**: the user's login keychain, as generic passwords of the service
   `io.github.iagodpassos.tunneldeck`, named `<profile>/<field>`. The keychain
   gives them without asking only to the program that saved them; any other,
-  `tunneldeckctl` included, makes macOS ask the user. Signed ad hoc, the app
-  is known to the keychain by the hash of its build, so after each update
-  macOS asks once again ("Always Allow").
+  `tunneldeckctl` included, makes macOS ask the user. The keychain knows an
+  official build by its Developer ID, which updates keep; a copy signed ad hoc
+  only by the hash of its build, so after each update of such a copy macOS
+  asks once again ("Always Allow").
 - **Linux**: the Secret Service (GNOME Keyring, KWallet), as items with the
   attributes `application`, `profile` and `field`. Once the keyring is
   unlocked, any program of the session can read them over D-Bus: that is

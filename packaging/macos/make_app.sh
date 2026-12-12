@@ -2,6 +2,8 @@
 # Builds dist/TunnelDeck.app, or $APP: self-contained, signed ad hoc, for
 # Apple silicon and Intel Macs alike (ARCHS="arm64" for this Mac's only).
 #   QT_PREFIX=~/Qt/6.12.0/macos packaging/macos/make_app.sh
+# SIGN_IDENTITY="Developer ID Application: ..." signs with that identity
+# instead, as the official builds are (make_dmg.sh).
 # Built over the copy in use, it would be refused by the service until
 # reopened; APP=dist/next/TunnelDeck.app leaves that one alone.
 # LICENSING=OFF leaves the license check out: for a person's own copy, or an
@@ -13,6 +15,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 ARCHS=${ARCHS:-arm64 x86_64}
 APP=${APP:-dist/TunnelDeck.app}
 LICENSING=${LICENSING:-ON}
+SIGN_IDENTITY=${SIGN_IDENTITY:-}
 CONTENTS="$APP/Contents"
 PACKAGING=packaging/macos
 EXECUTABLES="TunnelDeck tunneldeckd tunneldeckctl"
@@ -75,18 +78,38 @@ for tool in tunneldeckd tunneldeckctl; do
   fi
 done
 
-# From the inside out: each signature seals what it contains.
+# From the inside out: each signature seals what it contains. A Developer ID
+# signs with a secure timestamp, which notarization requires, and gives every
+# library in the bundle the app's team: library validation stays on. Signed
+# ad hoc there is no team, and the app has to turn it off (docs/security.md).
+if [ -n "$SIGN_IDENTITY" ]; then
+  SIGN=(--force --sign "$SIGN_IDENTITY" --timestamp)
+  APP_ENTITLEMENTS=()
+else
+  SIGN=(--force --sign - --timestamp=none)
+  APP_ENTITLEMENTS=(--entitlements "$PACKAGING/app.entitlements")
+fi
 find "$CONTENTS/Frameworks" "$CONTENTS/PlugIns" -type f -name '*.dylib' -print0 |
-  xargs -0 codesign --force --sign - --timestamp=none
+  xargs -0 codesign "${SIGN[@]}"
 find "$CONTENTS/Frameworks" -type d -name '*.framework' -prune -print0 |
-  xargs -0 codesign --force --sign - --timestamp=none
+  xargs -0 codesign "${SIGN[@]}"
 for tool in tunneldeckd tunneldeckctl; do
-  codesign --force --sign - --timestamp=none --options runtime \
+  codesign "${SIGN[@]}" --options runtime \
     --identifier "io.github.iagodpassos.tunneldeck.$tool" "$CONTENTS/MacOS/$tool"
 done
-codesign --force --sign - --timestamp=none --options runtime \
-  --entitlements "$PACKAGING/app.entitlements" "$APP"
+# (bash 3.2 takes an empty array for an unset variable)
+codesign "${SIGN[@]}" --options runtime ${APP_ENTITLEMENTS[@]+"${APP_ENTITLEMENTS[@]}"} "$APP"
 codesign --verify --deep --strict "$APP"
+if [ -n "$SIGN_IDENTITY" ]; then
+  # one team for everything the app loads, or it would not start
+  team() { codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'; }
+  expected="$(team "$APP")"
+  [ -n "$expected" ] && [ "$expected" != "not set" ] || { echo "the app has no team" >&2; exit 1; }
+  while IFS= read -r -d '' code; do
+    [ "$(team "$code")" = "$expected" ] || { echo "$code is not signed by team $expected" >&2; exit 1; }
+  done < <(find "$CONTENTS/MacOS" "$CONTENTS/PlugIns" -type f -print0; \
+           find "$CONTENTS/Frameworks" -type d -name '*.framework' -prune -print0)
+fi
 for exe in $EXECUTABLES; do
   echo "$exe: $(lipo -archs "$CONTENTS/MacOS/$exe")"
 done

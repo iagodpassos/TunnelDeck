@@ -77,9 +77,11 @@ model, with what it does not protect against, is in
   They are not printed in logs or error messages.
 - **What it cannot stop**: a malicious program running as the same user can
   ask the service for what the app can (connect and disconnect VPNs), but
-  not run anything as root. The app is signed ad hoc, without an Apple
-  developer account: whoever can write to its bundle can change it, and its
-  installer, which asks for an administrator's password, runs from it.
+  not run anything as root. Official builds for macOS are signed with a
+  Developer ID and notarized by Apple, and macOS keeps other programs from
+  changing them in /Applications. A copy built from source is signed ad hoc:
+  whoever can write to its bundle can change it, and its installer, which
+  asks for an administrator's password, runs from it.
 
 Please report vulnerabilities privately, through GitHub's private
 vulnerability reporting on the repository.
@@ -101,7 +103,10 @@ On macOS, `QT_PREFIX=/path/to/Qt packaging/macos/make_app.sh` builds a
 self-contained, universal `dist/TunnelDeck.app` (`ARCHS=arm64` for Apple
 silicon only; Intel needs `rustup target add x86_64-apple-darwin`). The app
 offers to install the service; `Contents/Resources/uninstall-helper.sh`, run
-with `sudo`, removes it.
+with `sudo`, removes it. The release, `packaging/macos/make_dmg.sh`, signs the
+app with the Developer ID in the keychain and builds the dmg; with
+`TUNNELDECK_NOTARY_ITEM` naming a 1Password item with the Apple ID and an
+app-specific password, Apple notarizes both.
 
 On Linux, `sudo cmake --install build` puts the app (`tunneldeck`),
 `tunneldeckctl`, the service with its installer (in `libexec/tunneldeck`), the
