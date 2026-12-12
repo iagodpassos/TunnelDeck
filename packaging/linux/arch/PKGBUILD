@@ -16,7 +16,8 @@ optdepends=('openvpn: OpenVPN and WatchGuard connections'
             'openfortivpn: FortiGate SSL VPN connections'
             'strongswan: IPsec connections, rebuilt with --enable-xauth-generic (XAuth)'
             'openconnect: Cisco Secure Access connections'
-            '1password-cli: credentials kept in 1Password')
+            '1password-cli: credentials kept in 1Password'
+            "qt6-translations: Qt's own words, as on its dialogs' buttons, in Portuguese")
 install=tunneldeck.install
 # ring's C parts, built as LTO bytecode, would not link into the Rust programs
 options=('!lto')

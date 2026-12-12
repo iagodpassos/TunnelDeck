@@ -59,7 +59,8 @@ set(CPACK_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
 # the libraries, Qt's among them, by dpkg-shlibdeps
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "pkexec, polkitd, systemd")
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "openvpn, openfortivpn, openconnect")
+# qt6-translations-l10n: Qt's own words, as on its dialogs' buttons, in Portuguese
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "openvpn, openfortivpn, openconnect, qt6-translations-l10n")
 # strongswan-charon brings strongswan-starter, whose own charon would keep
 # TunnelDeck's from running: chosen by hand, with the starter stopped. And
 # installing systemd-resolved while the system runs can leave it without DNS
