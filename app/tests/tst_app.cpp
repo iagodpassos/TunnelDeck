@@ -223,6 +223,37 @@ private:
         shot(widget->grab(), name);
     }
 
+    static QPalette darkPalette(QPalette dark)
+    {
+        dark.setColor(QPalette::Window, QColor(0x1f1f22));
+        dark.setColor(QPalette::WindowText, QColor(0xf5f5f7));
+        dark.setColor(QPalette::Base, QColor(0x2a2a2e));
+        dark.setColor(QPalette::Text, QColor(0xf5f5f7));
+        dark.setColor(QPalette::Button, QColor(0x2a2a2e));
+        dark.setColor(QPalette::ButtonText, QColor(0xf5f5f7));
+        return dark;
+    }
+
+    // times in the showcase are seconds from now
+    static QJsonValue fromNow(const QJsonValue &value, const QString &key = {})
+    {
+        if (value.isObject()) {
+            QJsonObject o = value.toObject();
+            for (auto it = o.begin(); it != o.end(); ++it)
+                *it = fromNow(*it, it.key());
+            return o;
+        }
+        if (value.isArray()) {
+            QJsonArray a = value.toArray();
+            for (auto it = a.begin(); it != a.end(); ++it)
+                *it = fromNow(*it);
+            return a;
+        }
+        if ((key == "since"_L1 || key == "until"_L1) && value.isDouble())
+            return QDateTime::currentSecsSinceEpoch() + value.toInteger();
+        return value;
+    }
+
     // the next question asked gets `which` for an answer
     void answer(QMessageBox::StandardButton which)
     {
@@ -2210,14 +2241,7 @@ private slots:
         // what the eye checks: TD_SHOTS
         const QPalette light = QApplication::palette();
         const auto restore = qScopeGuard([&light] { QApplication::setPalette(light); });
-        QPalette dark = light;
-        dark.setColor(QPalette::Window, QColor(0x1f1f22));
-        dark.setColor(QPalette::WindowText, QColor(0xf5f5f7));
-        dark.setColor(QPalette::Base, QColor(0x2a2a2e));
-        dark.setColor(QPalette::Text, QColor(0xf5f5f7));
-        dark.setColor(QPalette::Button, QColor(0x2a2a2e));
-        dark.setColor(QPalette::ButtonText, QColor(0xf5f5f7));
-        QApplication::setPalette(dark);
+        QApplication::setPalette(darkPalette(light));
 
         FakeStore store;
         store.data = FakeStore::fixture(u"editable"_s);
@@ -2249,6 +2273,66 @@ private slots:
         shot(&window, u"dark-window-configuration"_s);
         window.showSettings();
         shot(&window, u"dark-window-settings"_s);
+    }
+
+    // The pictures in the README: TD_SHOTS=folder ctest -R tst_app, then
+    // readme-*.png from the folder to docs/images.
+    void readmeShots()
+    {
+        if (qEnvironmentVariable("TD_SHOTS").isEmpty())
+            QSKIP("only with TD_SHOTS");
+        QFile file(QStringLiteral(SHOWCASE));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonValue showcase = fromNow(QJsonDocument::fromJson(file.readAll()).object());
+        const auto state = AppState::fromJson(QJsonDocument(showcase.toObject()).toJson());
+        QVERIFY(state);
+        // the same look whatever this Mac's appearance and accent color
+        const QPalette system = QApplication::palette();
+        const auto restore = qScopeGuard([&system] { QApplication::setPalette(system); });
+        const auto use = [](bool dark) {
+            QPalette p = Theme::palette(dark);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+            p.setColor(QPalette::Accent, p.color(QPalette::Highlight));
+#endif
+            QApplication::setPalette(p);
+        };
+        use(false);
+
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
+        window.resize(1100, 640);
+        window.setState(*state);
+        window.show();
+        window.showConnection(u"head-office"_s);
+        // twice the pixels, sharp on any screen, whatever this one is
+        const auto sharp = [](QWidget *widget, const QRect &area) {
+            for (int i = 0; i < 3; ++i) {
+                QCoreApplication::sendPostedEvents();
+                QCoreApplication::processEvents();
+            }
+            QPixmap pixmap(area.size() * 2);
+            pixmap.setDevicePixelRatio(2);
+            pixmap.fill(Qt::transparent);
+            widget->render(&pixmap, QPoint(), QRegion(area));
+            return pixmap;
+        };
+        // the menu bar is the system's on macOS, not part of the window
+        const auto withoutMenu = [&window, &sharp] {
+            QMenuBar *bar = window.menuBar();
+            const int top = bar->isNativeMenuBar() || !bar->isVisible() ? 0 : bar->height();
+            return sharp(&window, QRect(0, top, window.width(), window.height() - top));
+        };
+        shot(withoutMenu(), u"readme-window"_s);
+
+        QuickPanel panel;
+        panel.setState(*state);
+        panel.show();
+        shot(sharp(&panel, panel.rect()), u"readme-panel"_s);
+
+        use(true);
+        window.showConnection(u"yard"_s);
+        shot(withoutMenu(), u"readme-window-code-dark"_s);
     }
 
     void licenseCard()

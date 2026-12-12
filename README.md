@@ -5,6 +5,12 @@ connects, disconnects and shows the state of each one, driving the command
 line clients you already have installed (`openvpn`, `openfortivpn`,
 `openconnect` and strongSwan) instead of implementing any VPN protocol.
 
+![The window: the connections on the left, the routes and DNS of the one
+chosen on the right](docs/images/readme-window.png)
+
+<img align="right" width="300" src="docs/images/readme-panel.png"
+alt="The quick panel, opened from the icon in the menu bar">
+
 It is meant for people who need several VPNs, often at the same time:
 
 - **Split tunneling**: each connection only gets its own networks, and is
@@ -25,7 +31,13 @@ It is meant for people who need several VPNs, often at the same time:
   change and undone on disconnection, also after a crash; leftovers of dead
   sessions are reported, and those that are TunnelDeck's own are cleaned.
 
-The app speaks English and Brazilian Portuguese, by the system's language.
+The app speaks English and Brazilian Portuguese, by the system's language,
+and follows its light or dark appearance.
+
+<br clear="right">
+
+![A one-time code asked for in the window, in dark
+mode](docs/images/readme-window-code-dark.png)
 
 ## Status
 
@@ -39,7 +51,8 @@ On Linux the app runs on GNOME and Plasma, and the service, installed as a
 systemd unit, connects the same four, tried with real gateways on Debian 13:
 routes and interfaces over netlink, split DNS through systemd-resolved, an
 XFRM interface of its own for IPsec, and the Cisco sign-in page on Qt
-WebEngine. The packages are still to be done.
+WebEngine. It is packaged for Arch Linux and, as a `.deb`, for Debian 13 and
+Ubuntu 24.04 ([Packages for Linux](#packages-for-linux)).
 
 ## How it works
 

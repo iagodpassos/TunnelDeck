@@ -7,7 +7,8 @@ if(NOT APPLE)
   target_link_libraries(tst_app PRIVATE Qt6::DBus)
 endif()
 target_compile_definitions(tst_app PRIVATE FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/state.json"
-  SETTINGS_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/settings.json")
+  SETTINGS_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/settings.json"
+  SHOWCASE="${CMAKE_CURRENT_SOURCE_DIR}/showcase.json")
 # the tests' texts are not the app's (Qt 6.7 and later look everywhere)
 set_target_properties(tst_app PROPERTIES QT_EXCLUDE_FROM_TRANSLATION ON)
 add_test(NAME tst_app COMMAND tst_app)

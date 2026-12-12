@@ -1,0 +1,210 @@
+{
+  "version": "1.2.3",
+  "service": {
+    "state": "running",
+    "version": "0.1.0",
+    "pid": 42,
+    "uptime_secs": 86400,
+    "dev": false
+  },
+  "license": {
+    "state": "licensed",
+    "license": {
+      "id": "TD-TEST-0001",
+      "kind": "individual",
+      "name": "Ana Example",
+      "email": "ana@example.com",
+      "seats": 1,
+      "updates_until": "2028-01-10",
+      "updates_ended": false,
+      "covers": true,
+      "system": false
+    },
+    "line_released": "2027-06-01",
+    "buy_url": "https://buymeacoffee.com/iagodpassos/e/609620"
+  },
+  "profiles": [
+    {
+      "id": "head-office",
+      "name": "Head Office",
+      "stack": "cisco",
+      "stack_label": "Cisco Secure Access",
+      "primary": true,
+      "state": "managed",
+      "iface": "utun4",
+      "warnings": [],
+      "session": {
+        "id": "head-office",
+        "name": "Head Office",
+        "stack": "cisco",
+        "state": "connected",
+        "since": -11520,
+        "iface": "utun4",
+        "pid": 4111,
+        "routes": [
+          "10.20.0.0/16",
+          "10.30.0.0/16",
+          "172.16.0.0/16"
+        ],
+        "dns_domains": [
+          "corp.example"
+        ],
+        "discovery": false,
+        "pushed": {
+          "routes": [
+            "10.20.0.0/16",
+            "10.30.0.0/16",
+            "172.16.0.0/16"
+          ],
+          "dns": [
+            "10.20.0.53",
+            "10.20.0.54"
+          ],
+          "domains": [
+            "corp.example"
+          ],
+          "redirect_gateway": false
+        },
+        "warnings": [],
+        "dropped": []
+      }
+    },
+    {
+      "id": "branch",
+      "name": "Branch & Co",
+      "stack": "openvpn",
+      "stack_label": "OpenVPN",
+      "primary": false,
+      "state": "managed",
+      "iface": "utun6",
+      "warnings": [],
+      "session": {
+        "id": "branch",
+        "name": "Branch & Co",
+        "stack": "openvpn",
+        "state": "connected",
+        "since": -2820,
+        "iface": "utun6",
+        "pid": 4106,
+        "routes": [
+          "192.168.50.0/24"
+        ],
+        "dns_domains": [
+          "branch.example"
+        ],
+        "discovery": false,
+        "pushed": {
+          "routes": [
+            "192.168.50.0/24"
+          ],
+          "dns": [
+            "192.168.50.1"
+          ],
+          "domains": [
+            "branch.example"
+          ],
+          "redirect_gateway": false
+        },
+        "warnings": [],
+        "dropped": []
+      }
+    },
+    {
+      "id": "depot",
+      "name": "Depot",
+      "stack": "openvpn",
+      "stack_label": "OpenVPN",
+      "primary": false,
+      "state": "managed",
+      "iface": "utun9",
+      "session": {
+        "id": "depot",
+        "name": "Depot",
+        "stack": "openvpn",
+        "state": "connected",
+        "since": -3900,
+        "iface": "utun9",
+        "pid": 4242,
+        "routes": [
+          "10.50.0.0/16",
+          "10.60.0.53/32"
+        ],
+        "dns_domains": [
+          "corp.example"
+        ],
+        "discovery": false,
+        "pushed": {
+          "routes": [
+            "10.50.0.0/16",
+            "10.70.0.0/16"
+          ],
+          "dns": [
+            "10.50.0.53"
+          ],
+          "domains": [
+            "corp.example"
+          ],
+          "redirect_gateway": false
+        },
+        "warnings": [],
+        "dropped": []
+      },
+      "warnings": []
+    },
+    {
+      "id": "lab",
+      "name": "Lab",
+      "stack": "ipsec",
+      "stack_label": "IPsec",
+      "primary": false,
+      "state": "disconnected",
+      "iface": null
+    },
+    {
+      "id": "store",
+      "name": "Store",
+      "stack": "openvpn",
+      "stack_label": "OpenVPN",
+      "primary": false,
+      "state": "disconnected",
+      "iface": null,
+      "warnings": []
+    },
+    {
+      "id": "yard",
+      "name": "Yard",
+      "stack": "forti",
+      "stack_label": "FortiGate SSL",
+      "primary": false,
+      "state": "managed",
+      "iface": null,
+      "session": {
+        "id": "yard",
+        "name": "Yard",
+        "stack": "forti",
+        "state": "needs_code",
+        "until": 75,
+        "since": -15,
+        "iface": null,
+        "pid": null,
+        "routes": [],
+        "dns_domains": [],
+        "discovery": false,
+        "pushed": null,
+        "warnings": [],
+        "dropped": []
+      }
+    }
+  ],
+  "unmatched": [
+    {
+      "stack_label": "FortiGate SSL",
+      "stack": "forti",
+      "conn": null,
+      "iface": null,
+      "pid": null
+    }
+  ],
+  "dirt": [],
+  "problems": []
+}
