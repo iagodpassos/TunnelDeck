@@ -40,7 +40,7 @@ configure_file(debian/triggers ${CMAKE_CURRENT_BINARY_DIR}/debian/triggers COPYO
 set(CPACK_GENERATOR DEB)
 set(CPACK_PACKAGE_NAME tunneldeck)
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
-set(CPACK_PACKAGE_CONTACT "Iago Passos")
+set(CPACK_PACKAGE_CONTACT "Iago Passos <autritsolucoes@gmail.com>")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Connect and disconnect your VPNs from the tray")
 # after the summary, which CPack puts first
 set(CPACK_DEBIAN_PACKAGE_DESCRIPTION "TunnelDeck connects the VPNs of several clients side by side, each with
