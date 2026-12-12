@@ -1,10 +1,7 @@
-TunnelDeck License 1.0 (DRAFT)
+TunnelDeck License 1.0
 
 Copyright (c) 2026 Iago Passos. All rights not expressly granted below are
 reserved.
-
-[This is a draft under legal review. Text in square brackets marks points
-still open.]
 
 Summary (not part of the license)
 
@@ -18,7 +15,7 @@ Summary (not part of the license)
 
 1. Definitions
 
-1.1. "Licensor" means Iago Passos [or a company that later holds the rights].
+1.1. "Licensor" means Iago Passos.
 
 1.2. "Software" means TunnelDeck, in source code and object code, as made
      available by the Licensor, including its documentation.
@@ -41,8 +38,8 @@ Summary (not part of the license)
 1.7. "Use on behalf of an Organization" means any use of the Software (a) by
      an employee, officer or intern of an Organization in the course of their
      work for it, or (b) on a device owned, leased or managed by an
-     Organization. [An Individual who serves clients on their own device is
-     not using the Software on behalf of those clients.]
+     Organization. An Individual who serves clients on their own device is
+     not using the Software on behalf of those clients.
 
 1.8. "License Key" means a license file or key issued by the Licensor that
      names the licensee, the type of license, the number of Seats and the
@@ -173,23 +170,17 @@ Origin 1.1 that you may do so, by signing off each commit ("Signed-off-by").
       violation, your rights are restored. This applies once per licensee.
 
 11.3. An Organization found using the Software without enough Seats must buy
-      the missing Seats, counted from the start of that use. [confirm with
-      counsel]
+      the missing Seats, counted from the start of that use.
 
 12. No warranty and limitation of liability
 
 The Software is provided "as is", without warranty of any kind. To the extent
 the law allows, the Licensor is not liable for any damage arising from the use
 of the Software, including loss of connectivity, data or business, or security
-incidents. [Adapt to consumer law.]
+incidents.
 
 13. New versions of this license
 
 The Licensor may publish new versions of this license for future versions of
 the Software. Each version of the Software remains under the license it was
 published with.
-
-14. Governing law
-
-[To be defined with counsel: governing law and venue, for buyers in Brazil and
-abroad.]
