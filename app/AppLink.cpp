@@ -8,7 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSocketNotifier>
-#include <QtLogging>
+#include <QtGlobal>
 
 #include <algorithm>
 #include <cerrno>

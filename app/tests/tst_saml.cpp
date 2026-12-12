@@ -96,6 +96,17 @@ SamlRequest request(const QString &extra = {})
     return r;
 }
 
+// why there was no token: the failure, or else where the browser stopped
+QString noToken(const QSignalSpy &failed, const QSignalSpy &stages)
+{
+    if (!failed.isEmpty())
+        return failed.first()[0].toString();
+    if (stages.isEmpty())
+        return u"no answer"_s;
+    const QList<QVariant> &last = stages.last();
+    return u"no answer, last stage %1 (%2)"_s.arg(int(last[0].value<SamlBrowser::Stage>())).arg(last[1].toString());
+}
+
 } // namespace
 
 class TestSaml : public QObject
@@ -256,15 +267,23 @@ private slots:
 
     void startsOverWhenEntraLosesTheAccount()
     {
-        // the first time only: the page is loaded again from the start
+        // the first time only: the page is loaded again from the start; the
+        // page counts its loads in sessionStorage, which the next load sees
+        // at once (a cookie written just before may not be there yet)
         std::unique_ptr<SamlBrowser> browser(SamlBrowser::create());
         QSignalSpy ok(browser.get(), &SamlBrowser::succeeded);
         QSignalSpy failed(browser.get(), &SamlBrowser::failed);
-        browser->start(request(u"if (!document.cookie.includes('tries=1')) { document.cookie = 'tries=1; path=/';"
+        QSignalSpy stages(browser.get(), &SamlBrowser::stageChanged);
+        browser->start(request(u"if (!sessionStorage.getItem('tries')) { sessionStorage.setItem('tries', '1');"
                                " document.body.insertAdjacentHTML('afterbegin',"
                                " '<p>AADSTS90100: login parameter is empty or not valid.</p>'); }"_s));
-        QVERIFY2(ok.wait(40'000), qPrintable(failed.isEmpty() ? u"no answer"_s : failed[0][0].toString()));
+        QVERIFY2(ok.wait(40'000), qPrintable(noToken(failed, stages)));
         QCOMPARE(ok[0][0].toByteArray(), "kmsi1-remember1-other0-signins1-prefill0");
+        // loaded twice: the error was seen, and the second page went through
+        const auto loads = std::count_if(stages.begin(), stages.end(), [](const QList<QVariant> &s) {
+            return s[0].value<SamlBrowser::Stage>() == SamlBrowser::Stage::Loading;
+        });
+        QCOMPARE(loads, 2);
     }
 
     void neverSendsAWrongPasswordTwice()

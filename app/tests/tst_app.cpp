@@ -1541,11 +1541,15 @@ private slots:
         write();
         Reopen::remember(file);
         QVERIFY(!Reopen::needed());
-        // an update puts a new copy in its place
+        // an update puts a new copy in its place, while the running one is
+        // still in use (Linux would give a freed inode to the new copy)
+        QFile running(file);
+        QVERIFY(running.open(QIODevice::ReadOnly));
         QFile::remove(file);
         QVERIFY(Reopen::needed());
         write();
         QVERIFY(Reopen::needed());
+        running.close();
         Reopen::remember();
         QVERIFY(!Reopen::needed());
 
