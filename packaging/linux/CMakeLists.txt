@@ -21,7 +21,8 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/tunneldeckd.service DESTINATION ${TD_S
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.iagodpassos.tunneldeck.policy
   DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/actions)
 install(FILES io.github.iagodpassos.tunneldeck.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES ${PROJECT_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/tunneldeck)
+install(FILES ${PROJECT_SOURCE_DIR}/LICENSE ${PROJECT_SOURCE_DIR}/THIRD-PARTY-NOTICES.txt
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/tunneldeck)
 install(FILES ${PROJECT_SOURCE_DIR}/packaging/icon/tunneldeck.svg
   DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
   RENAME io.github.iagodpassos.tunneldeck.svg)

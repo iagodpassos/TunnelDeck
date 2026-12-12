@@ -63,7 +63,7 @@ done
 
 mkdir -p "$CONTENTS/Resources"
 install -m 755 "$PACKAGING/install-helper.sh" "$PACKAGING/uninstall-helper.sh" "$CONTENTS/Resources/"
-install -m 644 "$PACKAGING"/*.daemon.plist LICENSE "$CONTENTS/Resources/"
+install -m 644 "$PACKAGING"/*.daemon.plist LICENSE THIRD-PARTY-NOTICES.txt "$CONTENTS/Resources/"
 
 # The service runs as root from its own copy: it may only load what comes
 # with the system, never anything from this bundle.

@@ -182,4 +182,5 @@ license after a 60-day evaluation. A license for a person is
 [bought on Buy Me a Coffee](https://buymeacoffee.com/iagodpassos/e/609620) and
 arrives by e-mail. Contributions come in under 0BSD, each commit signed off
 ([CONTRIBUTING.md](CONTRIBUTING.md)). The VPN clients are separate programs
-under their own licenses.
+under their own licenses. The third-party code in the builds, with its licenses,
+is listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

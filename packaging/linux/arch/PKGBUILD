@@ -45,7 +45,7 @@ build() {
 package() {
   DESTDIR="$pkgdir" cmake --install build
   cd "TunnelDeck-$pkgver"
-  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+  install -Dm644 LICENSE THIRD-PARTY-NOTICES.txt -t "$pkgdir/usr/share/licenses/$pkgname"
   # the service hears of VPN clients installed, updated or removed later
   install -Dm644 packaging/linux/arch/tunneldeck-tools.hook -t "$pkgdir/usr/share/libalpm/hooks"
 }

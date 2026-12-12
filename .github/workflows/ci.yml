@@ -76,6 +76,11 @@ jobs:
         run: |
           cargo clippy --locked -p tunneldeck-client -p tunneldeckctl --no-default-features --all-targets -- -D warnings
           cargo test --locked -p tunneldeck-client -p tunneldeckctl --no-default-features
+      # the crates of every platform, for their license files
+      - name: Third-party notices up to date
+        run: |
+          cargo fetch --locked
+          packaging/notices/generate.py --check
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
