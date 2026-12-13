@@ -147,9 +147,16 @@ jobs:
           mkdir /build
           git archive --prefix="TunnelDeck-$pkgver/" -o "/build/tunneldeck-$pkgver.tar.gz" HEAD
           cp packaging/linux/arch/PKGBUILD packaging/linux/arch/tunneldeck.install /build/
-          sed -i 's|^source=.*|source=("$pkgname-$pkgver.tar.gz")|' /build/PKGBUILD
+          sed -i -e 's|^source=.*|source=("$pkgname-$pkgver.tar.gz")|' -e "s|^sha256sums=.*|sha256sums=('SKIP')|" \
+            /build/PKGBUILD
           chown -R builder /build
           su builder -c 'cd /build && makepkg --noconfirm --nodeps'
+      - name: Check .SRCINFO against the PKGBUILD
+        run: |
+          mkdir /srcinfo
+          cp packaging/linux/arch/PKGBUILD packaging/linux/arch/tunneldeck.install /srcinfo/
+          chown -R builder /srcinfo
+          su builder -c 'cd /srcinfo && makepkg --printsrcinfo' | diff -u packaging/linux/arch/.SRCINFO -
       - run: namcap /build/PKGBUILD /build/tunneldeck-[0-9]*.pkg.tar.zst
       - run: pacman -U --noconfirm /build/tunneldeck-[0-9]*.pkg.tar.zst && tunneldeckctl --version
 
