@@ -146,7 +146,7 @@ protected:
     void checkStateSet() override;
 
 private:
-    void slide();
+    void slideTo(bool on);
 
     bool m_busy = false;
     qreal m_position = 0; // 0 off, 1 on

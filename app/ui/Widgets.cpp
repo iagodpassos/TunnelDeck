@@ -312,32 +312,37 @@ void Ui::Switch::setBusy(bool busy)
 
 void Ui::Switch::setCheckedQuietly(bool on)
 {
-    if (on == isChecked())
+    const qreal end = on ? 1 : 0;
+    // a click on its way there
+    if (on == isChecked() && m_motion.state() == QAbstractAnimation::Running && m_motion.endValue().toReal() == end)
         return;
     {
         const QSignalBlocker blocker(this);
         setChecked(on);
     }
     m_motion.stop();
-    m_position = on ? 1 : 0;
+    m_position = end;
     update();
 }
 
 void Ui::Switch::nextCheckState()
 {
+    // A click, for which checkStateSet is not called. The knob sets off first, so that a slot of toggled that
+    // reads the state back from outside finds it on its way.
+    slideTo(!isChecked());
     QAbstractButton::nextCheckState();
 }
 
 void Ui::Switch::checkStateSet()
 {
-    slide();
+    slideTo(isChecked());
 }
 
-void Ui::Switch::slide()
+void Ui::Switch::slideTo(bool on)
 {
     m_motion.stop();
     m_motion.setStartValue(m_position);
-    m_motion.setEndValue(isChecked() ? 1.0 : 0.0);
+    m_motion.setEndValue(on ? 1.0 : 0.0);
     m_motion.start();
 }
 

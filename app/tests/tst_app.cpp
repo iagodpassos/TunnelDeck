@@ -2432,7 +2432,60 @@ private slots:
         shot(&window, u"dark-window-settings"_s);
     }
 
-    // The pictures in the README: TD_SHOTS=folder ctest -R tst_app, then readme-*.png from the folder to
+    // The knob is drawn where the switch is: after a click, and after a click the outside then agrees with or
+    // turns back (the login item, which macOS may refuse).
+    void switchMovesWithClicks()
+    {
+        Ui::Switch on;
+        on.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&on));
+        const auto knobAt = [&on](bool right) {
+            const QImage image = on.grab().toImage();
+            const qreal dpr = image.devicePixelRatio();
+            const QPoint center = right ? QPoint(25, 11) : QPoint(11, 11);
+            return image.pixelColor(center * dpr) == Qt::white;
+        };
+        QVERIFY(knobAt(false));
+
+        QTest::mouseClick(&on, Qt::LeftButton);
+        QVERIFY(on.isChecked());
+        QTRY_VERIFY(knobAt(true));
+
+        // the outside agrees: it stays on
+        on.setCheckedQuietly(true);
+        QTest::qWait(250);
+        QVERIFY(knobAt(true));
+
+        // turned off, the outside turns it back on
+        QTest::mouseClick(&on, Qt::LeftButton);
+        QVERIFY(!on.isChecked());
+        on.setCheckedQuietly(true);
+        QTest::qWait(250);
+        QVERIFY(knobAt(true));
+
+        // read back from a slot of toggled, as the login item does
+        bool agrees = true;
+        connect(&on, &QAbstractButton::toggled, &on, [&on, &agrees](bool checked) {
+            on.setCheckedQuietly(agrees ? checked : !checked);
+        });
+        QTest::mouseClick(&on, Qt::LeftButton);
+        QVERIFY(!on.isChecked());
+        QTRY_VERIFY(knobAt(false));
+        agrees = false;
+        QTest::mouseClick(&on, Qt::LeftButton);
+        QVERIFY(!on.isChecked());
+        QTest::qWait(250);
+        QVERIFY(knobAt(false));
+        agrees = true;
+        QTest::mouseClick(&on, Qt::LeftButton);
+        QVERIFY(on.isChecked());
+        QTRY_VERIFY(knobAt(true));
+
+        on.setChecked(false);
+        QTRY_VERIFY(knobAt(false));
+    }
+
+    // The pictures in the README:TD_SHOTS=folder ctest -R tst_app, then readme-*.png from the folder to
     // docs/images. Also social-preview.png, for the repository's settings on GitHub.
     void readmeShots()
     {
