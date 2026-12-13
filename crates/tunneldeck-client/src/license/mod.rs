@@ -25,7 +25,7 @@ pub const GRACE_DAYS: i64 = 30;
 /// change when the minor version does (x.y.0), never for a fix (x.y.z):
 /// fixes stay covered with their line.
 pub const LINE: &str = "0.1";
-pub const LINE_RELEASED: &str = "2026-12-10";
+pub const LINE_RELEASED: &str = "2026-12-13";
 /// Where a license is bought: an Extra on Buy Me a Coffee, issued by the
 /// sales issuer (key `k2`).
 pub const BUY_URL: &str = "https://buymeacoffee.com/iagodpassos/e/609620";
