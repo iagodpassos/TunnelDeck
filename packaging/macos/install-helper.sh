@@ -36,11 +36,15 @@ cdhashes() {
   done
 }
 
-# Puts a file in place in one step, so that it is never half written.
+# Puts a file in place in one step, so that it is never half written, and
+# without the extended attributes `install` copies: the files of an app
+# dragged from a downloaded dmg carry the quarantine mark, and launchd
+# refuses a plist that has it.
 place() { # source destination mode
   local temp="$2.new"
   rm -f "$temp"
   install -o root -g wheel -m "$3" "$1" "$temp"
+  xattr -c "$temp"
   mv -f "$temp" "$2"
 }
 
