@@ -1,83 +1,208 @@
-# TunnelDeck
+<p align="center">
+  <img src="packaging/icon/tunneldeck.svg" width="128" alt="TunnelDeck's icon">
+</p>
 
-A tray app that brings VPN connections of different kinds together: it
-connects, disconnects and shows the state of each one, driving the command
-line clients you already have installed (`openvpn`, `openfortivpn`,
-`openconnect` and strongSwan) instead of implementing any VPN protocol.
+<h1 align="center">TunnelDeck</h1>
 
-![The window: the connections on the left, the routes and DNS of the one
-chosen on the right](docs/images/readme-window.png)
+<p align="center">
+  <b>Your VPNs, side by side.</b><br>
+  A menu bar and tray app for macOS and Linux that connects OpenVPN,
+  FortiGate SSL VPN, IPsec and Cisco Secure Access at the same time,
+  each with only its own networks and domains.
+</p>
 
-<img align="right" width="300" src="docs/images/readme-panel.png"
-alt="The quick panel, opened from the icon in the menu bar">
+<p align="center">
+  <a href="https://github.com/iagodpassos/TunnelDeck/actions/workflows/ci.yml"><img
+    alt="CI" src="https://github.com/iagodpassos/TunnelDeck/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/iagodpassos/TunnelDeck/releases/latest"><img
+    alt="Latest release" src="https://img.shields.io/github/v/release/iagodpassos/TunnelDeck"></a>
+  <img alt="macOS 14.4 or later, and Linux"
+    src="https://img.shields.io/badge/platform-macOS%2014.4%2B%20%7C%20Linux-lightgrey">
+  <a href="LICENSE"><img alt="License: source available"
+    src="https://img.shields.io/badge/license-source%20available-blue"></a>
+</p>
 
-It is meant for people who need several VPNs, often at the same time:
+<p align="center">
+  <a href="https://github.com/iagodpassos/TunnelDeck/releases/latest"><img
+    alt="Download for macOS"
+    src="https://img.shields.io/badge/Download-macOS-1f1f22?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="#linux"><img alt="Get it for Linux"
+    src="https://img.shields.io/badge/Get%20it-Linux-1f1f22?style=for-the-badge&logo=linux&logoColor=white"></a>
+</p>
 
-- **Split tunneling**: each connection only gets its own networks, and is
+![TunnelDeck's window, with a Cisco Secure Access connection chosen, and its
+quick panel opened from the menu bar](docs/images/readme-hero.png)
+
+## What it does
+
+<img align="right" width="300" src="docs/images/readme-connect.png"
+alt="The quick panel: a connection is switched on, connects and shows how
+long it has been up">
+
+It is for people who need several VPNs, often at the same time: one for
+each client, office or lab.
+
+- **Several at once**: each connection gets only its own networks, and is
   refused if they collide with another one's. Addresses that must stay on
   the local network (the DNS server at home, a printer) stay there.
 - **Split DNS**: each connection's name servers only answer for its own
   domains, and never become the system's.
-- **Credentials stay out of the profiles**: each connection reads them from
-  a 1Password item, once per connection, or keeps them on the computer, with
-  the passwords in the macOS keychain (on Linux, GNOME Keyring, KWallet or a
-  file encrypted with a master password).
-- **Sign-ins that need you**: one-time codes are typed in the window, and
-  Cisco Secure Access signs in through its identity provider's page, filled
-  in by the app.
-- **Kept connected**: in the hours you choose, a connection that drops is
-  connected again.
+- **One click, or none**: from the menu bar, the window or the command line;
+  in the hours you choose, a connection that drops is connected again.
+- **Sign-ins that need you**: one-time codes are typed in the window, with
+  the time left; Cisco Secure Access signs in through your identity
+  provider's page, filled in for you, and shows the number to approve on
+  your phone.
+- **Credentials out of the profiles**: read from a 1Password item, once per
+  connection, or kept on the computer, in the macOS keychain or, on Linux,
+  in GNOME Keyring, KWallet or a file locked with a master password.
 - **Nothing left behind**: routes and DNS settings are recorded before each
-  change and undone on disconnection, also after a crash; leftovers of dead
-  sessions are reported, and those that are TunnelDeck's own are cleaned.
+  change and undone on disconnection, also after a crash; leftovers are
+  reported, and those that are TunnelDeck's own are cleaned.
+- **Tunnels outlive the app**: a service runs them, so quitting or updating
+  the app leaves them up.
 
-The app speaks English and Brazilian Portuguese, by the system's language,
-and follows its light or dark appearance.
+In English and Brazilian Portuguese, by the system's language, and in its
+light or dark appearance.
 
 <br clear="right">
 
-![A one-time code asked for in the window, in dark
-mode](docs/images/readme-window-code-dark.png)
+## Supported VPNs
 
-## Status
+| VPN | Runs | Signs in with |
+| --- | --- | --- |
+| OpenVPN (WatchGuard's too) | `openvpn` | username and password |
+| FortiGate SSL VPN | `openfortivpn` | username and password, realm, one-time code; the gateway's certificate can be pinned |
+| IPsec: IKEv1 aggressive mode, pre-shared key and XAuth | strongSwan | username and password; a one-time code on macOS, with a patched strongSwan |
+| Cisco Secure Access (SAML) | `openconnect` | the identity provider's page (tried with Microsoft Entra ID), filled in from the credentials, with push approval |
 
-On macOS (14.4 or later; built for Apple silicon and Intel) it connects OpenVPN
-(WatchGuard included), FortiGate SSL VPN, IPsec (IKEv1 with a pre-shared key
-and XAuth) and Cisco Secure Access (SAML) through its service, and is used
-every day with real gateways of all four kinds. It also shows the VPNs
-started by other means.
+TunnelDeck implements no VPN protocol: it drives these open source clients,
+installed from Homebrew or your distribution, the way you would by hand, and
+takes care of what they would otherwise change on their own (routes, DNS,
+scripts). It also shows the VPNs started by other means.
 
-On Linux the app runs on GNOME and Plasma, and the service, installed as a
-systemd unit, connects the same four, tried with real gateways on Debian 13:
-routes and interfaces over netlink, split DNS through systemd-resolved, an
-XFRM interface of its own for IPsec, and the Cisco sign-in page on Qt
-WebEngine. It is packaged for Arch Linux and, as a `.deb`, for Debian 13 and
-Ubuntu 24.04 ([Packages for Linux](#packages-for-linux)).
+It is used every day on macOS with real gateways of all four kinds, and was
+tried with real gateways on Debian 13, on GNOME and Plasma.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/readme-routes.png"
+      alt="The Routes tab of an OpenVPN connection"><br>
+      <sub>Only the networks the profile lists go through the tunnel; what
+      else the server offered is shown, and left out.</sub></td>
+    <td width="50%"><img src="docs/images/readme-code-dark.png"
+      alt="A FortiGate connection asking for a one-time code, in dark mode"><br>
+      <sub>A one-time code, typed in the window, with the time left.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/readme-new.png"
+      alt="A new connection: its kind, name and 1Password item"><br>
+      <sub>A new connection: its kind, and where its credentials come
+      from.</sub></td>
+    <td><img src="docs/images/readme-settings.png"
+      alt="Settings: 1Password, the passwords on this computer, the menu bar icon"><br>
+      <sub>Settings: 1Password, or the passwords kept on this computer.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/readme-keep-up.png"
+      alt="A connection that dropped, being connected again"><br>
+      <sub>Kept connected: in its hours, a connection that drops comes back
+      on its own.</sub></td>
+    <td><img src="docs/images/readme-diagnostics-pt-dark.png"
+      alt="Diagnostics in Brazilian Portuguese, in dark mode"><br>
+      <sub>Diagnostics: the service, the VPN clients and what was left
+      behind (here in Brazilian Portuguese).</sub></td>
+  </tr>
+</table>
+
+## Install
+
+### macOS
+
+macOS 14.4 or later, on Apple silicon or Intel.
+
+1. Download the dmg from the
+   [latest release](https://github.com/iagodpassos/TunnelDeck/releases/latest),
+   or use Homebrew: `brew install --cask iagodpassos/tap/tunneldeck`.
+2. Install the VPN clients your connections use, for instance with
+   `brew install openvpn openfortivpn openconnect strongswan`, and the
+   [1Password CLI](https://developer.1password.com/docs/cli/) if your
+   credentials are there.
+3. Open TunnelDeck and choose **Install…**: its service asks for an
+   administrator's password, and again, with **Update…**, after each update.
+
+### Linux
+
+- **Debian 13 and Ubuntu 24.04**: download the `.deb` for your architecture
+  from the
+  [latest release](https://github.com/iagodpassos/TunnelDeck/releases/latest),
+  then `sudo apt install ./tunneldeck_*.deb`.
+- **Arch Linux**: from the AUR, `yay -S tunneldeck`.
+
+Then open TunnelDeck from the applications menu and choose **Install…**; the
+password is asked through polkit. Split DNS needs systemd-resolved. On GNOME
+the icon needs the AppIndicator extension (Ubuntu has it); without it,
+TunnelDeck opens its window instead. The packages for the IPsec connections
+are in [docs/building.md](docs/building.md#vpn-clients-on-linux).
+
+### From source
+
+See [docs/building.md](docs/building.md). A person may build TunnelDeck and
+use it for free ([License](#license)).
+
+## Why TunnelDeck
+
+VPN vendors' clients each speak one protocol, and many expect to be the only
+VPN on the computer: they may take over the system's DNS, route more than
+their networks, or leave settings behind when they quit. If your work takes
+a VPN for each client or site, that becomes a drawer of apps and shell
+scripts, and a careful order to start them in.
+
+TunnelDeck puts them in one place, keeps each connection to its own networks
+and domains, and checks that nothing is left behind.
 
 ## How it works
 
-| Part | Language | Runs as | What it does |
-| --- | --- | --- | --- |
-| `app/` | C++/Qt 6 | user | the window, the tray icon and its quick panel, the sign-in page |
-| `crates/tunneldeck-client` | Rust | user | profiles, credentials, connection to the service; linked into the app |
-| `crates/tunneldeckctl` | Rust | user | command line companion |
-| `crates/tunneldeckd` | Rust | root | the service: runs the VPN clients and manages routes and DNS |
-| `crates/tunneldeck-sys` | Rust | both | what depends on the operating system |
-| `crates/tunneldeck-core` | Rust | both | models, validation, parsers and decisions, without side effects |
+```mermaid
+flowchart LR
+    app["TunnelDeck<br/>menu bar and window"]
+    ctl["tunneldeckctl"]
+    svc["tunneldeckd<br/>the service, as root"]
+    clients["openvpn · openfortivpn<br/>strongSwan · openconnect"]
+    net["routes and split DNS"]
+    app -- "typed requests" --> svc
+    ctl -- "typed requests" --> svc
+    svc --> clients
+    svc --> net
+```
 
-The app and the service talk over a Unix socket ([docs/ipc.md](docs/ipc.md)).
+Changing routes and DNS takes root, so a small service does it, and runs the
+VPN clients; the app and `tunneldeckctl` ask it over a Unix socket that only
+the user it was installed for can use. Passwords are read by the app, as
+you, and reach the clients without being written to disk.
+
+## Privacy
+
+- No account, no telemetry and no update checks: TunnelDeck never calls
+  home.
+- Its only network traffic is the VPN clients talking to your gateways and,
+  for Cisco Secure Access, the sign-in page of your identity provider. The
+  1Password CLI, if you use it, talks to 1Password.
+- Licenses are checked offline, on the computer.
+- Profiles hold no passwords, and logs never show them.
 
 ## Security, in short
 
-Changing routes and DNS takes root, so the service runs as root. The full
-model, with what it does not protect against, is in
+The full model, with what it does not protect against, is in
 [docs/security.md](docs/security.md). In short:
 
 - **Only the user it was installed for**, through the app or
   `tunneldeckctl` (on macOS, checked by the hash of their code signature; on
-  Linux, by their paths, which only root can change),
-  can talk to the service, and it takes only typed requests, every field
-  checked again: never configuration text, command lines or paths.
+  Linux, by their paths, which only root can change), can talk to the
+  service, and it takes only typed requests, every field checked again:
+  never configuration text, command lines or paths.
 - **The service is not a way to root.** It writes each VPN client's
   configuration itself, from an allowlist (no `up` scripts, plugins or
   files named by the client), runs root-owned copies of the clients and of
@@ -99,88 +224,74 @@ model, with what it does not protect against, is in
 Please report vulnerabilities privately, through GitHub's private
 vulnerability reporting on the repository.
 
-## Building
+## FAQ
 
-You need Rust 1.88+, CMake 3.22+, Ninja and Qt 6.4+ with Qt SVG (on macOS,
-Qt 6.12 and macOS 14.4+).
+<details>
+<summary><b>Is it free?</b></summary>
 
-```sh
-cargo test --workspace
+Built from source, by a person, yes, also for their work. Official builds
+open connections for 60 days, then with a license: US$ 10 for a person,
+[on Buy Me a Coffee](https://buymeacoffee.com/iagodpassos/e/609620), with a
+year of new versions, and the versions that came out in that year licensed
+for good. Organizations pay a seat for each person who uses it. A license
+never takes a tunnel down.
+</details>
 
-cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=/path/to/Qt
-cmake --build build
-ctest --test-dir build --output-on-failure
-```
+<details>
+<summary><b>How many connections can be up at once?</b></summary>
 
-On macOS, `QT_PREFIX=/path/to/Qt packaging/macos/make_app.sh` builds a
-self-contained, universal `dist/TunnelDeck.app` (`ARCHS=arm64` for Apple
-silicon only; Intel needs `rustup target add x86_64-apple-darwin`). The app
-offers to install the service; `Contents/Resources/uninstall-helper.sh`, run
-with `sudo`, removes it. The release, `packaging/macos/make_dmg.sh`, signs the
-app with the Developer ID in the keychain and builds the dmg; with
-`TUNNELDECK_NOTARY_ITEM` naming a 1Password item with the Apple ID and an
-app-specific password, Apple notarizes both.
+Up to 16, of any kinds, but only one IPsec connection at a time: strongSwan
+needs the system's IKE ports to itself.
+</details>
 
-On Linux, `sudo cmake --install build` puts the app (`tunneldeck`),
-`tunneldeckctl`, the service with its installer (in `libexec/tunneldeck`), the
-systemd unit, the desktop file and the icon in place, under `/usr/local` by
-default. The installed app offers to install the service, asking for the
-password through polkit; `libexec/tunneldeck/uninstall-service`, run with
-`sudo`, removes it. Split DNS needs systemd-resolved: without it the routes
-still go in, and the app warns that the client's names do not resolve.
+<details>
+<summary><b>What happens to the tunnels when I quit or update the app?</b></summary>
 
-The VPN clients come from the distribution. On Debian and Ubuntu: `openvpn`,
-`openfortivpn`, `openconnect` and, for IPsec, `strongswan-charon` with
-`strongswan-swanctl` (its VICI plugin), `libcharon-extauth-plugins` (XAuth)
-and `libcharon-extra-plugins` (Unity). The service runs a charon of its own
-and refuses IPsec while another runs: `strongswan-starter` and
-`strongswan.service` are not needed and should stay stopped
-(`sudo systemctl mask strongswan-starter`). The Cisco
-sign-in page needs Qt WebEngine (`qt6-webengine-dev` to build); without it
-the app builds without Cisco. A gateway that asks for a one-time code over
-IPsec needs a patched strongSwan, for now on macOS only: on Linux such a
-connection fails, saying so. Arch's and Fedora's strongSwan come without
-the XAuth plugin the IPsec connections need (`xauth-generic`): there it has
-to be rebuilt with `--enable-xauth-generic`.
+They stay up: the service runs them, and the app shows them again when it
+opens. An update of the service takes over the running tunnels without
+dropping them.
+</details>
 
-### Packages for Linux
+<details>
+<summary><b>Will my <code>.ovpn</code> file work?</b></summary>
 
-- **Debian and Ubuntu**: a `.deb` made by CPack, on the system it is for:
-  `cmake -S . -B build-deb -G Ninja -DCMAKE_BUILD_TYPE=Release
-  -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF`, `cmake --build build-deb`,
-  then `cpack -G DEB` in `build-deb`. It recommends openvpn, openfortivpn,
-  openconnect and Qt's translations, and only suggests the IPsec packages
-  (which bring `strongswan-starter`) and systemd-resolved (installing it while
-  the system runs may leave it without DNS until a restart).
-- **Arch**: `packaging/linux/arch/PKGBUILD`, for the AUR.
+Most will. It is checked against the directives TunnelDeck knows and written
+again before `openvpn` sees it: what TunnelDeck does itself (routes, DNS,
+credentials, logging) is left out and shown, and a directive it does not
+know, or one that would run a program, is refused, with its line.
+Certificates and keys go inline in the file (`<ca>`…`</ca>`), since no other
+file is read; encrypted private keys are not supported yet.
+</details>
 
-Once the app has installed the service, the packages keep it current: an
-update of TunnelDeck, or a VPN client installed, updated or removed later,
-has the service find the clients again and restart, for the same user and
-with the tunnels up (`install-service --refresh`). Removing the package
-stops the service and its connections.
+<details>
+<summary><b>Where are my passwords kept?</b></summary>
 
-To work on the service without installing it, run `tunneldeckd --dev` and
-point the tools at its socket: `tunneldeckctl status --socket PATH`, or
-`TUNNELDECK_SOCKET=PATH` for a debug build of the app.
+In 1Password, read when a connection starts, or on the computer: in the
+macOS keychain, the session's keyring on Linux (GNOME Keyring, KWallet), or
+a file encrypted with a master password. Never in the profiles.
+</details>
 
-### The license check
+<details>
+<summary><b>Does it work with VPNs I start some other way?</b></summary>
 
-Official builds open new connections during a 60-day evaluation, then with a
-license; a license never takes a connection down. `-DTUNNELDECK_LICENSING=OFF`
-(`LICENSING=OFF` for `make_app.sh`) builds without the check. How it works,
-and how licenses are issued: [docs/licensing.md](docs/licensing.md).
+It shows them, under Outside TunnelDeck, and leaves them alone. It will not
+start strongSwan or openconnect while a copy started elsewhere runs.
+</details>
+
+<details>
+<summary><b>Windows?</b></summary>
+
+Not for now: TunnelDeck runs on macOS and Linux.
+</details>
 
 ## Command line
 
 ```sh
-tunneldeckctl doctor                 # are the VPN clients installed?
-tunneldeckctl import ~/bin/vpn       # profiles from shell wrappers (add --write to save)
 tunneldeckctl status                 # service, profiles and what is connected
 tunneldeckctl connect acme           # connect, typing a one-time code if asked
                                      # (Cisco: through the app, opened if needed)
-tunneldeckctl sessions               # the service's connections in detail
 tunneldeckctl disconnect acme
+tunneldeckctl doctor                 # are the VPN clients installed?
 tunneldeckctl fetch acme             # which credential fields are filled (never their values)
 tunneldeckctl secret acme            # save the password of a profile kept on this computer
 tunneldeckctl audit                  # leftovers of dead sessions
@@ -188,8 +299,9 @@ tunneldeckctl clean                  # remove those that are TunnelDeck's own
 tunneldeckctl snapshot save before   # then connect and disconnect something...
 tunneldeckctl snapshot diff before   # ...and see whether anything was left behind
 tunneldeckctl license status         # evaluation or license, and until when
-tunneldeckctl license install FILE   # add a license (- reads it from the standard input)
 ```
+
+`tunneldeckctl --help` lists the rest.
 
 ## License
 

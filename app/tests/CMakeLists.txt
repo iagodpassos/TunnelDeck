@@ -1,14 +1,15 @@
 find_package(Qt6 REQUIRED COMPONENTS Test)
 
 qt_add_executable(tst_app tst_app.cpp)
-target_link_libraries(tst_app PRIVATE app_core Qt6::Test)
+target_link_libraries(tst_app PRIVATE app_core Qt6::Svg Qt6::Test)
 if(NOT APPLE)
   # whether the desktop shows the notifications itself
   target_link_libraries(tst_app PRIVATE Qt6::DBus)
 endif()
 target_compile_definitions(tst_app PRIVATE FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/state.json"
   SETTINGS_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/settings.json"
-  SHOWCASE="${CMAKE_CURRENT_SOURCE_DIR}/showcase.json")
+  SHOWCASE="${CMAKE_CURRENT_SOURCE_DIR}/showcase.json"
+  ICON="${PROJECT_SOURCE_DIR}/packaging/icon/tunneldeck.svg")
 # the tests' texts are not the app's (Qt 6.7 and later look everywhere)
 set_target_properties(tst_app PROPERTIES QT_EXCLUDE_FROM_TRANSLATION ON)
 add_test(NAME tst_app COMMAND tst_app)

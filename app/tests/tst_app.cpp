@@ -26,6 +26,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
 #include <QClipboard>
 #include <QDateTime>
 #include <QDeadlineTimer>
@@ -42,13 +43,16 @@
 #include <QMessageBox>
 #include <QRegularExpression>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QSvgRenderer>
 #include <QTemporaryDir>
+#include <QtEndian>
 
 #include <cstring>
 #include <fcntl.h>
@@ -64,6 +68,7 @@
 #include <QDBusConnectionInterface>
 #endif
 
+#include <array>
 #include <memory>
 #include <optional>
 
@@ -221,6 +226,154 @@ private:
             QCoreApplication::processEvents();
         }
         shot(widget->grab(), name);
+    }
+
+    static void shot(const QImage &image, const QString &name) { shot(QPixmap::fromImage(image), name); }
+
+    // A window as macOS draws it: rounded, with a title bar in the colors of its first row and the three buttons.
+    // Pixels at twice the points.
+    static QImage asWindow(const QImage &content, bool dark)
+    {
+        const int bar = 56;
+        QImage out(content.width(), content.height() + bar, QImage::Format_ARGB32_Premultiplied);
+        out.fill(Qt::transparent);
+        QPainter p(&out);
+        p.setRenderHint(QPainter::Antialiasing);
+        QPainterPath shape;
+        shape.addRoundedRect(QRectF(out.rect()).adjusted(1, 1, -1, -1), 24, 24);
+        p.setClipPath(shape);
+        p.drawImage(QRect(0, 0, content.width(), bar), content, QRect(0, 0, content.width(), 1));
+        p.drawImage(0, bar, content);
+        p.setPen(Qt::NoPen);
+        const QColor lights[] = {QColor(0xff5f57), QColor(0xfebc2e), QColor(0x28c840)};
+        for (int i = 0; i < 3; ++i) {
+            p.setBrush(lights[i]);
+            p.drawEllipse(QPointF(42 + i * 40, bar / 2.0 + 4), 12, 12);
+        }
+        p.setClipping(false);
+        p.setPen(QPen(dark ? QColor(255, 255, 255, 45) : QColor(0, 0, 0, 40), 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(shape);
+        return out;
+    }
+
+    // part of a window, rounded and outlined
+    static QImage asCard(const QImage &content, bool dark)
+    {
+        QImage out(content.size(), QImage::Format_ARGB32_Premultiplied);
+        out.fill(Qt::transparent);
+        QPainter p(&out);
+        p.setRenderHint(QPainter::Antialiasing);
+        QPainterPath shape;
+        shape.addRoundedRect(QRectF(out.rect()).adjusted(1, 1, -1, -1), 24, 24);
+        p.setClipPath(shape);
+        p.drawImage(0, 0, content);
+        p.setClipping(false);
+        p.setPen(QPen(dark ? QColor(255, 255, 255, 45) : QColor(0, 0, 0, 40), 2));
+        p.drawPath(shape);
+        return out;
+    }
+
+    // a soft shadow under a rounded shape
+    static void dropShadow(QPainter &p, const QRectF &shape, qreal radius, qreal spread)
+    {
+        p.save();
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 5));
+        for (qreal grow = spread; grow > 0; grow -= spread / 24)
+            p.drawRoundedRect(shape.adjusted(-grow, -grow / 2, grow, grow * 1.2), radius + grow, radius + grow);
+        p.restore();
+    }
+
+    // An animated PNG: each frame for its milliseconds, the later ones only where they changed
+    static QByteArray animatedPng(const QList<std::pair<QImage, int>> &frames)
+    {
+        static const std::array<quint32, 256> table = [] {
+            std::array<quint32, 256> t{};
+            for (quint32 n = 0; n < 256; ++n) {
+                quint32 c = n;
+                for (int k = 0; k < 8; ++k)
+                    c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
+                t[n] = c;
+            }
+            return t;
+        }();
+        const auto crc = [](const QByteArray &bytes) {
+            quint32 c = 0xffffffffu;
+            for (const char b : bytes)
+                c = table[(c ^ quint8(b)) & 0xff] ^ (c >> 8);
+            return c ^ 0xffffffffu;
+        };
+        const auto be32 = [](quint32 v) {
+            QByteArray b(4, '\0');
+            qToBigEndian(v, b.data());
+            return b;
+        };
+        const auto be16 = [](quint16 v) {
+            QByteArray b(2, '\0');
+            qToBigEndian(v, b.data());
+            return b;
+        };
+        QByteArray out("\x89PNG\r\n\x1a\n", 8);
+        const auto chunk = [&](const char *type, const QByteArray &data) {
+            const QByteArray body = QByteArray(type, 4) + data;
+            out += be32(quint32(data.size())) + body + be32(crc(body));
+        };
+        // the chunks of an image saved as a PNG of its own
+        const auto chunks = [](const QImage &image) {
+            QByteArray png;
+            QBuffer buffer(&png);
+            buffer.open(QIODevice::WriteOnly);
+            image.save(&buffer, "PNG");
+            QList<std::pair<QByteArray, QByteArray>> list;
+            for (qsizetype at = 8; at + 12 <= png.size();) {
+                const quint32 size = qFromBigEndian<quint32>(png.constData() + at);
+                list.append({png.mid(at + 4, 4), png.mid(at + 8, size)});
+                at += 12 + size;
+            }
+            return list;
+        };
+        quint32 sequence = 0;
+        QImage previous;
+        for (qsizetype i = 0; i < frames.size(); ++i) {
+            const QImage image = frames[i].first.convertToFormat(QImage::Format_ARGB32);
+            QRect changed = image.rect();
+            if (!previous.isNull()) {
+                changed = {};
+                for (int y = 0; y < image.height(); ++y) {
+                    const auto *a = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+                    const auto *b = reinterpret_cast<const QRgb *>(previous.constScanLine(y));
+                    for (int x = 0; x < image.width(); ++x)
+                        if (a[x] != b[x])
+                            changed |= QRect(x, y, 1, 1);
+                }
+                if (changed.isEmpty())
+                    changed = QRect(0, 0, 1, 1);
+            }
+            const QByteArray control = be32(quint32(changed.width())) + be32(quint32(changed.height()))
+                + be32(quint32(changed.x())) + be32(quint32(changed.y())) + be16(quint16(frames[i].second))
+                + be16(1000) + QByteArray(2, '\0');
+            bool first = true;
+            for (const auto &[type, data] : chunks(image.copy(changed))) {
+                if (i == 0 && type == "IHDR") {
+                    chunk("IHDR", data);
+                    chunk("acTL", be32(quint32(frames.size())) + be32(0));
+                } else if (type == "IDAT") {
+                    if (first)
+                        chunk("fcTL", be32(sequence++) + control);
+                    first = false;
+                    if (i == 0)
+                        chunk("IDAT", data);
+                    else
+                        chunk("fdAT", be32(sequence++) + data);
+                } else if (i == 0 && type != "IEND") {
+                    chunk(type.constData(), data);
+                }
+            }
+            previous = image;
+        }
+        chunk("IEND", {});
+        return out;
     }
 
     static QPalette darkPalette(QPalette dark)
@@ -2279,20 +2432,31 @@ private slots:
         shot(&window, u"dark-window-settings"_s);
     }
 
-    // The pictures in the README: TD_SHOTS=folder ctest -R tst_app, then
-    // readme-*.png from the folder to docs/images.
+    // The pictures in the README: TD_SHOTS=folder ctest -R tst_app, then readme-*.png from the folder to
+    // docs/images. Also social-preview.png, for the repository's settings on GitHub.
     void readmeShots()
     {
         if (qEnvironmentVariable("TD_SHOTS").isEmpty())
             QSKIP("only with TD_SHOTS");
         QFile file(QStringLiteral(SHOWCASE));
         QVERIFY(file.open(QIODevice::ReadOnly));
-        const QJsonValue showcase = fromNow(QJsonDocument::fromJson(file.readAll()).object());
-        const auto state = AppState::fromJson(QJsonDocument(showcase.toObject()).toJson());
-        QVERIFY(state);
-        // the same look whatever this Mac's appearance and accent color
+        const QJsonObject showcase = fromNow(QJsonDocument::fromJson(file.readAll()).object()).toObject();
+        const auto parse = [](const QJsonObject &o) {
+            const auto state = AppState::fromJson(QJsonDocument(o).toJson());
+            return state ? *state : AppState();
+        };
+        const AppState state = parse(showcase);
+        QCOMPARE(state.profiles.size(), 6);
+        // the same look whatever this Mac's appearance, accent color and language
         const QPalette system = QApplication::palette();
-        const auto restore = qScopeGuard([&system] { QApplication::setPalette(system); });
+        const QLocale locale;
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        QVERIFY(Translations::install(QLocale(QLocale::English, QLocale::UnitedStates)));
+        const auto restore = qScopeGuard([&system, &locale] {
+            QApplication::setPalette(system);
+            QLocale::setDefault(locale);
+            Translations::uninstall();
+        });
         const auto use = [](bool dark) {
             QPalette p = Theme::palette(dark);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
@@ -2306,7 +2470,7 @@ private slots:
         store.data = FakeStore::fixture(u"editable"_s);
         MainWindow window(&store);
         window.resize(1100, 640);
-        window.setState(*state);
+        window.setState(state);
         window.show();
         window.showConnection(u"head-office"_s);
         // twice the pixels, sharp on any screen, whatever this one is
@@ -2315,28 +2479,201 @@ private slots:
                 QCoreApplication::sendPostedEvents();
                 QCoreApplication::processEvents();
             }
-            QPixmap pixmap(area.size() * 2);
-            pixmap.setDevicePixelRatio(2);
-            pixmap.fill(Qt::transparent);
-            widget->render(&pixmap, QPoint(), QRegion(area));
-            return pixmap;
+            QImage image(area.size() * 2, QImage::Format_ARGB32_Premultiplied);
+            image.setDevicePixelRatio(2);
+            image.fill(Qt::transparent);
+            widget->render(&image, QPoint(), QRegion(area));
+            image.setDevicePixelRatio(1);
+            return image;
         };
         // the menu bar is the system's on macOS, not part of the window
-        const auto withoutMenu = [&window, &sharp] {
+        bool dark = false;
+        const auto framed = [&window, &sharp, &dark] {
             QMenuBar *bar = window.menuBar();
             const int top = bar->isNativeMenuBar() || !bar->isVisible() ? 0 : bar->height();
-            return sharp(&window, QRect(0, top, window.width(), window.height() - top));
+            return asWindow(sharp(&window, QRect(0, top, window.width(), window.height() - top)), dark);
         };
-        shot(withoutMenu(), u"readme-window"_s);
+        // the gallery shows what is beside the list, larger
+        const auto pane = [&sharp, &dark](MainWindow &w) {
+            const QWidget *stack = w.page()->parentWidget();
+            return asCard(sharp(&w, QRect(stack->mapTo(&w, QPoint()), stack->size())), dark);
+        };
+        const QImage main = framed();
 
         QuickPanel panel;
-        panel.setState(*state);
+        panel.setState(state);
         panel.show();
-        shot(sharp(&panel, panel.rect()), u"readme-panel"_s);
+        const QImage quick = sharp(&panel, panel.rect());
 
+        // at the top: the window, and the quick panel over its corner, on the icon's colors
+        {
+            const int margin = 120;
+            const QRect windowAt(margin, margin, main.width(), main.height());
+            const QRect panelAt(windowAt.right() - 440, margin + 150, quick.width(), quick.height());
+            const QRect canvas = (windowAt | panelAt).adjusted(-margin, -margin, margin, margin);
+            QImage hero(canvas.size(), QImage::Format_ARGB32_Premultiplied);
+            hero.fill(Qt::transparent);
+            QPainter p(&hero);
+            p.setRenderHint(QPainter::Antialiasing);
+            QLinearGradient sky(0, 0, hero.width(), hero.height());
+            sky.setColorAt(0, QColor(0x5aa9ff));
+            sky.setColorAt(0.55, QColor(0x4a6bf2));
+            sky.setColorAt(1, QColor(0x3b2fc4));
+            p.setPen(Qt::NoPen);
+            p.setBrush(sky);
+            p.drawRoundedRect(hero.rect(), 48, 48);
+            dropShadow(p, windowAt, 24, 48);
+            p.drawImage(windowAt.topLeft(), main);
+            dropShadow(p, panelAt, 24, 48);
+            p.drawImage(panelAt.topLeft(), quick);
+            p.end();
+            shot(hero, u"readme-hero"_s);
+        }
+
+        // the gallery
+        window.showConnection(u"depot"_s, ConnectionPage::Routes);
+        shot(pane(window), u"readme-routes"_s);
+        window.showNew();
+        ProfileForm *add = window.newConnection();
+        QTest::keyClicks(add->field(u"name"_s)->edit(), u"Warehouse"_s);
+        QTest::keyClicks(add->field(u"vault"_s)->edit(), u"Work"_s);
+        QTest::keyClicks(add->field(u"item"_s)->edit(), u"VPN Warehouse"_s);
+        shot(pane(window), u"readme-new"_s);
+        add->discard();
+        window.showSettings();
+        shot(pane(window), u"readme-settings"_s);
+        {
+            // the one that dropped, on its way back
+            AppState kept = state;
+            const qint64 now = QDateTime::currentSecsSinceEpoch();
+            KeepUpInfo &keep = kept.profiles[4].keepUp;
+            keep.has = true;
+            keep.from = u"08:00"_s;
+            keep.to = u"18:00"_s;
+            keep.days = u"Mon, Tue, Wed, Thu, Fri"_s;
+            keep.phase = KeepUpInfo::Phase::Waiting;
+            keep.attempt = 1;
+            keep.attempts = 3;
+            keep.next = now + 45;
+            keep.droppedAt = now - 70;
+            keep.why = u"openvpn stopped"_s;
+            window.setState(kept);
+            window.showConnection(u"store"_s, ConnectionPage::Overview);
+            QCOMPARE(window.page()->row().id, u"store"_s);
+            shot(pane(window), u"readme-keep-up"_s);
+            window.setState(state);
+        }
+
+        dark = true;
         use(true);
         window.showConnection(u"yard"_s);
-        shot(withoutMenu(), u"readme-window-code-dark"_s);
+        shot(pane(window), u"readme-code-dark"_s);
+        {
+            // in Portuguese: the service's words are translated as the state is read
+            QVERIFY(Translations::install(QLocale(QLocale::Portuguese, QLocale::Brazil)));
+            QLocale::setDefault(QLocale(QLocale::Portuguese, QLocale::Brazil));
+            QJsonObject left = showcase;
+            left[u"dirt"_s] = QJsonArray{QJsonObject{{u"text"_s, u"a resolver is bound to utun5, which is gone"_s},
+                                                     {u"blocking"_s, false},
+                                                     {u"remedy"_s, u"service"_s}}};
+            FakeStore pt;
+            pt.data = FakeStore::fixture(u"editable"_s);
+            MainWindow other(&pt);
+            other.resize(1100, 640);
+            other.setState(parse(left));
+            other.show();
+            other.showHealth();
+            emit pt.toolsRead(FakeStore::fixture(u"tools"_s));
+            shot(pane(other), u"readme-diagnostics-pt-dark"_s);
+            QVERIFY(Translations::install(QLocale(QLocale::English, QLocale::UnitedStates)));
+            QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        }
+        dark = false;
+        use(false);
+
+        // a connection coming up in the quick panel, as an animated PNG
+        {
+            const qint64 now = QDateTime::currentSecsSinceEpoch();
+            const auto with = [&showcase, &parse](const QJsonObject &lab) {
+                QJsonArray profiles = showcase[u"profiles"_s].toArray();
+                for (qsizetype i = 0; i < profiles.size(); ++i) {
+                    QJsonObject o = profiles[i].toObject();
+                    // nothing else asks for attention
+                    if (o.value(u"id"_s).toString() == "yard"_L1) {
+                        o[u"state"_s] = u"disconnected"_s;
+                        o.remove(u"session"_s);
+                    }
+                    if (o.value(u"id"_s).toString() == "lab"_L1 && !lab.isEmpty()) {
+                        o[u"state"_s] = u"managed"_s;
+                        o[u"iface"_s] = lab[u"iface"_s];
+                        o[u"session"_s] = lab;
+                    }
+                    profiles[i] = o;
+                }
+                QJsonObject s = showcase;
+                s[u"profiles"_s] = profiles;
+                return parse(s);
+            };
+            const QJsonObject connecting{{u"id"_s, u"lab"_s},         {u"name"_s, u"Lab"_s},
+                                         {u"stack"_s, u"ipsec"_s},    {u"state"_s, u"connecting"_s},
+                                         {u"step"_s, u"CONNECTING"_s}, {u"since"_s, now},
+                                         {u"iface"_s, QJsonValue()},  {u"routes"_s, QJsonArray()}};
+            const QJsonObject up{{u"id"_s, u"lab"_s},
+                                 {u"name"_s, u"Lab"_s},
+                                 {u"stack"_s, u"ipsec"_s},
+                                 {u"state"_s, u"connected"_s},
+                                 {u"since"_s, now - 20},
+                                 {u"iface"_s, u"utun7"_s},
+                                 {u"routes"_s, QJsonArray{u"10.80.0.0/16"_s, u"10.81.4.0/24"_s}},
+                                 {u"dns_domains"_s, QJsonArray{u"lab.example"_s}}};
+            const QList<std::pair<AppState, int>> steps{
+                {with({}), 1600}, {with(connecting), 1800}, {with(up), 3200}};
+            QuickPanel connect;
+            connect.setState(steps[0].first);
+            connect.show();
+            connect.setFixedSize(connect.size());
+            QList<std::pair<QImage, int>> frames;
+            for (const auto &[at, ms] : steps) {
+                connect.setState(at);
+                frames.append({sharp(&connect, connect.rect()), ms});
+            }
+            QFile animation(QDir(qEnvironmentVariable("TD_SHOTS")).filePath(u"readme-connect.png"_s));
+            QVERIFY(animation.open(QIODevice::WriteOnly));
+            animation.write(animatedPng(frames));
+        }
+
+        // GitHub's social preview: 1280 × 640, uploaded by hand in the repository's settings
+        {
+            QImage card(1280, 640, QImage::Format_ARGB32_Premultiplied);
+            QPainter p(&card);
+            p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform | QPainter::TextAntialiasing);
+            QLinearGradient sky(0, 0, card.width(), card.height());
+            sky.setColorAt(0, QColor(0x5aa9ff));
+            sky.setColorAt(0.55, QColor(0x4a6bf2));
+            sky.setColorAt(1, QColor(0x3b2fc4));
+            p.fillRect(card.rect(), sky);
+            const QImage small = main.scaledToWidth(820, Qt::SmoothTransformation);
+            const QRect windowAt(600, 110, small.width(), small.height());
+            dropShadow(p, windowAt, 12, 28);
+            p.drawImage(windowAt.topLeft(), small);
+            QSvgRenderer(QStringLiteral(ICON)).render(&p, QRectF(64, 70, 120, 120));
+            QFont font = QApplication::font();
+            const auto text = [&p, &font](const QRect &at, int px, QFont::Weight weight, int alpha, const QString &s) {
+                font.setPixelSize(px);
+                font.setWeight(weight);
+                p.setFont(font);
+                p.setPen(QColor(255, 255, 255, alpha));
+                p.drawText(at, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, s);
+            };
+            text(QRect(72, 214, 520, 90), 72, QFont::Bold, 255, u"TunnelDeck"_s);
+            text(QRect(72, 312, 500, 50), 34, QFont::DemiBold, 255, u"Your VPNs, side by side."_s);
+            text(QRect(72, 372, 480, 140), 24, QFont::Normal, 225,
+                 u"OpenVPN, FortiGate SSL VPN, IPsec and Cisco Secure Access, each with only its own networks "
+                 "and domains."_s);
+            text(QRect(72, 540, 480, 40), 22, QFont::DemiBold, 225, u"macOS  ·  Linux"_s);
+            p.end();
+            shot(card, u"social-preview"_s);
+        }
     }
 
     void licenseCard()
