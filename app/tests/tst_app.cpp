@@ -1017,10 +1017,15 @@ private slots:
         tile(u"lab"_s)->toggle()->click();
         QCOMPARE(connects.size(), 1);
         QCOMPARE(connects[0][0].toString(), u"lab"_s);
-        // failed: tried again
+        QVERIFY(tile(u"depot"_s)->dismiss()->isHidden() && tile(u"lab"_s)->dismiss()->isHidden());
+        // failed: tried again, or let go of
         QVERIFY(tile(u"store"_s)->toggle()->isHidden() && !tile(u"store"_s)->retry()->isHidden());
+        QVERIFY(!tile(u"store"_s)->dismiss()->isHidden());
         tile(u"store"_s)->retry()->click();
         QCOMPARE(connects.size(), 2);
+        tile(u"store"_s)->dismiss()->click();
+        QCOMPARE(disconnects.size(), 2);
+        QCOMPARE(disconnects[1][0].toString(), u"store"_s);
         // waiting for a code: its window
         QCOMPARE(tile(u"yard"_s)->action()->text(), u"Enter Code"_s);
         tile(u"yard"_s)->action()->click();

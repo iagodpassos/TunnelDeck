@@ -26,6 +26,7 @@ qt_add_library(app_core STATIC
   ServiceText.cpp ServiceText.h
   SettingsStore.cpp SettingsStore.h
   SettingsPage.cpp SettingsPage.h
+  StaleFailures.cpp StaleFailures.h
   TrayController.cpp TrayController.h
   Translations.cpp Translations.h
   TrayIcon.cpp TrayIcon.h

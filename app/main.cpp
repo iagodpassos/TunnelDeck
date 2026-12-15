@@ -9,6 +9,7 @@
 #include "SamlLogin.h"
 #include "ServiceText.h"
 #include "SettingsStore.h"
+#include "StaleFailures.h"
 #include "Translations.h"
 #include "TrayController.h"
 #include "ui/Theme.h"
@@ -185,6 +186,15 @@ int main(int argc, char **argv)
     QObject::connect(&store, &SettingsStore::changed, &keepUp, loadHours);
     QObject::connect(&keepUp, &KeepUp::connectRequested, &backend, &Backend::connectQuietly);
     QObject::connect(&backend, &Backend::connectFailed, &keepUp, &KeepUp::attemptFailed);
+    // a failure nobody came back to goes on its own, hours later
+    StaleFailures stale;
+    QObject::connect(&keepUp, &KeepUp::stateChanged, &stale, &StaleFailures::setState);
+    // later: the state it came with goes to everyone first; and, like the
+    // Dismiss button, left alone until its hours end
+    QObject::connect(&stale, &StaleFailures::dismissRequested, &keepUp, &KeepUp::userDisconnected,
+                     Qt::QueuedConnection);
+    QObject::connect(&stale, &StaleFailures::dismissRequested, &backend, &Backend::disconnectProfile,
+                     Qt::QueuedConnection);
     // later: the failure is told to everyone before the sheet waits for the user
     QObject::connect(&backend, &Backend::vaultNeeded, &panel, &MainWindow::unlockToConnect, Qt::QueuedConnection);
     Platform::watchNetwork([&keepUp](bool online) { keepUp.setOnline(online); });

@@ -426,6 +426,10 @@
             <translation>Tentar de novo</translation>
         </message>
         <message>
+            <source>Dismiss</source>
+            <translation>Descartar</translation>
+        </message>
+        <message>
             <source>%1 · primary</source>
             <comment>type · primary</comment>
             <translation>%1 · principal</translation>
@@ -436,6 +440,10 @@
                 <numerusform>%n rota</numerusform>
                 <numerusform>%n rotas</numerusform>
             </translation>
+        </message>
+        <message>
+            <source>Dismiss the failure of %1</source>
+            <translation>Descartar a falha de %1</translation>
         </message>
         <message>
             <source>Connect %1</source>

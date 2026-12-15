@@ -27,6 +27,7 @@ public:
 
     Ui::Switch *toggle() const { return m_switch; }
     Ui::Button *retry() const { return m_retry; }
+    Ui::IconButton *dismiss() const { return m_dismiss; }
     Ui::Button *action() const { return m_action; }
 
 signals:
@@ -58,6 +59,7 @@ private:
     Ui::Button *m_action;
     Ui::Switch *m_switch;
     Ui::Button *m_retry;
+    Ui::IconButton *m_dismiss;
     Ui::Dot *m_dot;
 };
 

@@ -124,7 +124,8 @@ holds it up. The count starts at 0 with the service.
   `reason`), `needs_code` (with `until`, in seconds since the epoch),
   `disconnecting`, `failed` or `expired` (both with `reason`). A failed or
   expired session stays listed until `disconnect` dismisses it or a new
-  `connect` replaces it.
+  `connect` replaces it. The app dismisses one 12 hours after it failed,
+  unless it keeps trying it in its hours.
 - `refused` (only when true) marks a failure that is the gateway refusing
   the username, password or code: trying again as it is would only be
   refused again, and some gateways lock the account or the address after a

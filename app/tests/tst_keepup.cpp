@@ -3,6 +3,7 @@
 #include "KeepUp.h"
 #include "Notices.h"
 #include "Preferences.h"
+#include "StaleFailures.h"
 
 #include <QDir>
 #include <QFile>
@@ -487,6 +488,95 @@ private slots:
         QCOMPARE(c.posted[0].title, u"Acme stays disconnected"_s);
         QVERIFY(c.posted[0].body.contains(u"refused"_s));
         QVERIFY(m_keep->state()->needsAttention());
+    }
+
+    // ---- StaleFailures: a failure nobody came back to goes on its own
+
+    void aFailureGoesHoursLater()
+    {
+        StaleFailures stale;
+        stale.setClock([this] { return m_now; });
+        QSignalSpy dismissed(&stale, &StaleFailures::dismissRequested);
+        AppState s = state(u"failed"_s);
+        s.profiles[0].since = m_now.toSecsSinceEpoch();
+        stale.setState(s);
+        at(m_now.addSecs(StaleFailures::KeepSeconds - 60));
+        stale.tick();
+        QCOMPARE(dismissed.size(), 0);
+        at(m_now.addSecs(60));
+        stale.tick();
+        QCOMPARE(dismissed.size(), 1);
+        QCOMPARE(dismissed[0][0].toString(), u"acme"_s);
+        // asked once, while its dismissal is on its way
+        AppState going = s;
+        going.profiles[0].pending = true;
+        stale.setState(going);
+        stale.tick();
+        stale.setState(s);
+        QCOMPARE(dismissed.size(), 1);
+        // a new failure counts from when it happened
+        AppState again = s;
+        again.profiles[0].since = m_now.toSecsSinceEpoch();
+        stale.setState(again);
+        QCOMPARE(dismissed.size(), 1);
+        at(m_now.addSecs(StaleFailures::KeepSeconds));
+        stale.tick();
+        QCOMPARE(dismissed.size(), 2);
+    }
+
+    void anOldFailureGoesWhenTheAppOpens()
+    {
+        StaleFailures stale;
+        stale.setClock([this] { return m_now; });
+        QSignalSpy dismissed(&stale, &StaleFailures::dismissRequested);
+        AppState s = state(u"failed"_s);
+        s.profiles[0].since = m_now.addDays(-2).toSecsSinceEpoch();
+        stale.setState(s);
+        QCOMPARE(dismissed.size(), 1);
+    }
+
+    void aFailureInItsHoursWaitsForTheAttempts()
+    {
+        StaleFailures stale;
+        stale.setClock([this] { return m_now; });
+        QSignalSpy dismissed(&stale, &StaleFailures::dismissRequested);
+        AppState s = state(u"failed"_s);
+        s.profiles[0].since = m_now.addDays(-1).toSecsSinceEpoch();
+        for (const Phase phase : {Phase::Waiting, Phase::Trying}) {
+            s.profiles[0].keepUp.has = true;
+            s.profiles[0].keepUp.phase = phase;
+            stale.setState(s);
+        }
+        QCOMPARE(dismissed.size(), 0);
+        // given up: like any other
+        s.profiles[0].keepUp.phase = Phase::GaveUp;
+        stale.setState(s);
+        QCOMPARE(dismissed.size(), 1);
+    }
+
+    void onlyFailuresGo()
+    {
+        StaleFailures stale;
+        stale.setClock([this] { return m_now; });
+        QSignalSpy dismissed(&stale, &StaleFailures::dismissRequested);
+        const qint64 old = m_now.addDays(-1).toSecsSinceEpoch();
+        const auto with = [&](AppState s) {
+            s.profiles[0].since = old;
+            stale.setState(s);
+        };
+        with(state(u"connected"_s));
+        with(state(u"reconnecting"_s));
+        with(state(u"failed"_s, true));
+        // a service that does not answer says nothing of them
+        with(state(u"failed"_s, false, false, ServiceState::Kind::NotRunning));
+        AppState outside = state(u"connected"_s);
+        outside.profiles[0].managed = false;
+        outside.profiles[0].external = true;
+        with(outside);
+        QCOMPARE(dismissed.size(), 0);
+        // a Cisco session the gateway no longer takes is over too
+        with(state(u"expired"_s));
+        QCOMPARE(dismissed.size(), 1);
     }
 };
 

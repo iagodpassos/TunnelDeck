@@ -76,6 +76,8 @@ ConnectionTile::ConnectionTile(bool primary, QWidget *parent)
     m_switch = new Ui::Switch;
     m_retry = new Ui::Button(tr("Try Again"), Ui::Button::Kind::Tinted);
     m_retry->setGlyph(Icons::Name::Refresh);
+    // a failure the user is done with: back to its switch
+    m_dismiss = new Ui::IconButton(Icons::Name::Close, tr("Dismiss"));
     m_dot = new Ui::Dot;
     m_bar = new Ui::ActivityBar;
     connect(m_switch, &QAbstractButton::clicked, this, [this](bool on) {
@@ -85,6 +87,7 @@ ConnectionTile::ConnectionTile(bool primary, QWidget *parent)
             emit disconnectRequested(m_row.id);
     });
     connect(m_retry, &QPushButton::clicked, this, [this] { emit connectRequested(m_row.id); });
+    connect(m_dismiss, &QAbstractButton::clicked, this, [this] { emit disconnectRequested(m_row.id); });
     connect(this, &Ui::Card::clicked, this, [this] { emit opened(Describe::key(m_row)); });
 
     // what it waits for
@@ -121,6 +124,7 @@ ConnectionTile::ConnectionTile(bool primary, QWidget *parent)
     top->addLayout(words, 1);
     top->addWidget(m_switch);
     top->addWidget(m_retry);
+    top->addWidget(m_dismiss);
     top->addWidget(m_dot);
 
     auto *layout = new QVBoxLayout(this);
@@ -189,6 +193,8 @@ void ConnectionTile::set(const ConnectionRow &row, const AppState &state, qint64
     m_dot->setVisible(external);
     m_dot->set(Tone::Up);
     m_retry->setVisible(over && !external);
+    m_dismiss->setVisible(over && !external);
+    m_dismiss->setAccessibleName(tr("Dismiss the failure of %1").arg(Describe::name(row)));
     m_switch->setVisible(!external && !over);
     m_switch->setCheckedQuietly((row.managed && !row.failed()) || row.pending);
     m_switch->setBusy(row.busy() || row.pending);
