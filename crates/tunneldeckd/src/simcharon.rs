@@ -25,6 +25,8 @@ use crate::vici::{read_packet, write_packet};
 struct Conn {
     host: String,
     subnets: Vec<String>,
+    /// IKEv2, with EAP.
+    v2: bool,
 }
 
 #[derive(Default)]
@@ -146,7 +148,7 @@ impl Charon {
         };
         match command.as_str() {
             "load-shared" => {
-                if message.text("type") == Some("XAUTH") {
+                if matches!(message.text("type"), Some("XAUTH" | "EAP")) {
                     let mut st = self.lock();
                     st.password = message.text("data").map(str::to_owned);
                     st.username = message.texts("owners").first().map(|s| (*s).to_owned());
@@ -163,7 +165,8 @@ impl Charon {
                         .and_then(|c| c.section_of(name))
                         .map(|c| c.texts("remote_ts").into_iter().map(str::to_owned).collect())
                         .unwrap_or_default();
-                    st.conns.insert(name.to_owned(), Conn { host, subnets });
+                    let v2 = conn.text("version") == Some("2");
+                    st.conns.insert(name.to_owned(), Conn { host, subnets, v2 });
                 }
                 vec![Self::ok()]
             }
@@ -224,8 +227,9 @@ impl Charon {
     }
 
     async fn negotiate(self: Arc<Self>, conn: String) {
-        let host = self.lock().conns.get(&conn).map(|c| c.host.clone()).unwrap_or_default();
-        self.say(&format!("initiating Aggressive Mode IKE_SA {conn}[1] to {host}")).await;
+        let (host, v2) = self.lock().conns.get(&conn).map(|c| (c.host.clone(), c.v2)).unwrap_or_default();
+        let mode = if v2 { "" } else { "Aggressive Mode " };
+        self.say(&format!("initiating {mode}IKE_SA {conn}[1] to {host}")).await;
         tokio::time::sleep(Duration::from_millis(30)).await;
         if host.starts_with("down.") {
             self.say("giving up after 5 retransmits").await;
@@ -236,7 +240,33 @@ impl Charon {
             let st = self.lock();
             (st.username.clone().unwrap_or_default(), st.password.clone().unwrap_or_default())
         };
-        if password == "code" || password == "late" {
+        if v2 {
+            if password == "mute" {
+                self.say(&format!("server requested EAP_IDENTITY (id 0x01), sending '{user}'")).await;
+                self.say("giving up after 3 retransmits").await;
+                self.say("establishing IKE_SA failed, peer not responding").await;
+                return self.gone(&conn);
+            }
+            let failed: &[&str] = match password.as_str() {
+                "wrong" => &["received EAP_FAILURE, EAP authentication failed"],
+                "wrong-psk" => &["tried 1 shared key for 'BRANCH_ID' - '198.51.100.1', but MAC mismatched"],
+                "no-child" => &[
+                    "received TS_UNACCEPTABLE notify, no CHILD_SA built",
+                    "failed to establish CHILD_SA, keeping IKE_SA",
+                ],
+                _ => &["EAP method EAP_MSCHAPV2 succeeded, MSK established"],
+            };
+            for line in failed {
+                self.say(line).await;
+            }
+            if password.starts_with("wrong") {
+                return self.gone(&conn);
+            }
+            if password == "no-child" {
+                // the IKE_SA stays, empty
+                return;
+            }
+        } else if password == "code" || password == "late" {
             self.say(&format!(
                 "xauth-totp: OTP challenge detected (prompt: Email Code), waiting for {} (up to 90s)",
                 self.otp.display()
@@ -275,7 +305,9 @@ impl Charon {
             self.say(&format!("XAuth authentication of '{user}' (myself) failed")).await;
             return self.gone(&conn);
         }
-        self.say(&format!("XAuth authentication of '{user}' (myself) successful")).await;
+        if !v2 {
+            self.say(&format!("XAuth authentication of '{user}' (myself) successful")).await;
+        }
         if !self.lock().sas.contains_key(&conn) {
             // terminated meanwhile
             return;

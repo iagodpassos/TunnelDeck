@@ -1974,12 +1974,16 @@ private slots:
         QTest::keyClicks(form.field(u"ike"_s)->edit(), u"aes256-sha256-modp2048"_s);
         QTest::keyClicks(form.field(u"esp"_s)->edit(), u"aes256-sha256"_s);
         QTest::keyClicks(form.field(u"alias:psk"_s)->edit(), u"shared"_s);
+        QCOMPARE(form.ikeVersion()->current(), 0);
+        form.ikeVersion()->setCurrent(1);
+        shot(&form, u"form-ipsec"_s);
         QVERIFY(form.save());
         const auto [sent, replacing] = store.puts.last();
         QVERIFY(replacing.isEmpty());
         QCOMPARE(sent[u"id"_s].toString(), u""_s);
         QCOMPARE(sent[u"stack"_s].toString(), u"ipsec"_s);
         QCOMPARE(sent[u"ike"_s].toString(), u"aes256-sha256-modp2048"_s);
+        QCOMPARE(sent[u"ike_version"_s].toInt(), 2);
         QCOMPARE(sent[u"aliases"_s].toObject()[u"psk"_s].toString(), u"shared"_s);
         QVERIFY(!sent.contains(u"server"_s));
         QVERIFY(!form.isDrafting());

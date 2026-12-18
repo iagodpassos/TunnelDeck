@@ -57,7 +57,8 @@ impl Plan {
             .into_iter()
             .map(|(name, host)| gateway.conn(&name, &host, user, platform()).map(|m| (name, m)))
             .collect::<Result<_, _>>()?;
-        Ok(Self { conns, shared: vec![ipsec_config::psk(id, psk), ipsec_config::xauth(id, user, password)] })
+        let login = ipsec_config::login(id, gateway.ike_version, user, password);
+        Ok(Self { conns, shared: vec![ipsec_config::psk(id, psk), login] })
     }
 }
 
@@ -76,6 +77,8 @@ struct Ipsec {
     last_error: Option<String>,
     /// `last_error` is the gateway refusing the credentials.
     refused: bool,
+    /// A gateway asked for the username in this attempt at connecting.
+    user_asked: bool,
     /// The gateway asked for a code that charon never said it waits for:
     /// one without the patch, which cannot pass a code on.
     code_prompt: Option<String>,
@@ -312,12 +315,32 @@ impl Session {
                     eprintln!("{}: the gateway did not answer, trying the backup", self.entry.id);
                     return self.initiate(vici, st).await;
                 }
-                self.fail(if st.names.len() > 1 { "neither gateway answered" } else { "the gateway did not answer" });
+                // one that answered, took the key and then the username is no
+                // gateway out of reach: more likely an account it does not know
+                self.fail(if st.user_asked {
+                    "the gateway stopped answering after the username: is the account allowed on this VPN?"
+                } else if st.names.len() > 1 {
+                    "neither gateway answered"
+                } else {
+                    "the gateway did not answer"
+                });
                 return false;
             }
+            IpsecLine::UserAsked => st.user_asked = true,
             IpsecLine::Refused => {
-                st.last_error = Some("the gateway refused the username, password or code".into());
+                // said last: what came before it tells more
+                st.last_error.get_or_insert_with(|| "the gateway refused the username, password or code".into());
                 st.refused = true;
+            }
+            IpsecLine::WrongKey => {
+                st.last_error = Some("the pre-shared key is not the gateway's".into());
+                st.refused = true;
+            }
+            // charon would keep the login, with nothing to put in it
+            IpsecLine::NoTunnel if !self.connected && st.down_since.is_none() => {
+                let why = st.last_error.take().unwrap_or_else(|| "no reason given".into());
+                self.fail(format!("logged in, but the gateway gave no tunnel: {why}"));
+                return false;
             }
             IpsecLine::Failed(text) => {
                 eprintln!("{}: charon: {text}", self.entry.id);
@@ -527,11 +550,14 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tunneldeck_core::ipsec::config::IkeVersion;
+
     use crate::session::tests::{fixture, routing, state, until};
 
     pub fn ipsec_request(host: &str, backup: Option<&str>, password: &str) -> StackRequest {
         StackRequest::Ipsec {
             gateway: Gateway {
+                ike_version: IkeVersion::V1,
                 host: host.into(),
                 host_backup: backup.map(str::to_owned),
                 local_id: None,
@@ -543,6 +569,20 @@ mod tests {
             password: Secret::new(password),
             psk: Secret::new("k3y"),
         }
+    }
+
+    pub fn ikev2_request(password: &str) -> StackRequest {
+        let StackRequest::Ipsec { gateway, username, psk, .. } = ipsec_request("vpn.example.com", None, "") else {
+            unreachable!()
+        };
+        let gateway = Gateway {
+            ike_version: IkeVersion::V2,
+            local_id: Some("BRANCH_ID".into()),
+            ike: "aes128gcm16-prfsha256-ecp384!".into(),
+            esp: "aes128gcm16-ecp384!".into(),
+            ..gateway
+        };
+        StackRequest::Ipsec { gateway, username, password: Secret::new(password), psk }
     }
 
     fn with_dns() -> Routing {
@@ -594,6 +634,31 @@ mod tests {
         assert!(!f.mgr.layout.session_dir("acme").exists());
         let charon = f.mgr.layout.charon("acme");
         assert!(![charon.conf, charon.vici, charon.output].iter().any(|p| p.exists()));
+    }
+
+    #[tokio::test]
+    async fn connects_over_ikev2_and_says_what_failed() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ikev2_request("pw")).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert_eq!(s.routes, ["10.50.0.0/16".parse().unwrap()]);
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+
+        for (password, why, refused) in [
+            ("wrong", "refused the username, password", true),
+            ("wrong-psk", "pre-shared key is not the gateway's", true),
+            ("no-child", "gave no tunnel: received TS_UNACCEPTABLE", false),
+            ("mute", "stopped answering after the username", false),
+        ] {
+            f.mgr.connect("acme".into(), "Acme".into(), routing(), ikev2_request(password)).unwrap();
+            let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
+            assert!(failure(&s).contains(why), "{s:?}");
+            assert_eq!(s.refused, refused, "{password}");
+            assert!(f.mgr.journal.load_all().is_empty());
+            f.mgr.disconnect("acme").unwrap();
+            until(&f.mgr, "acme", |s| s.is_none()).await;
+        }
     }
 
     #[tokio::test]

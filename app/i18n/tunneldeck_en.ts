@@ -1526,7 +1526,11 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>IKEv1 with a pre-shared key and XAuth, as strongSwan writes the proposals.</source>
+            <source>A pre-shared key and a user name: XAuth in IKEv1, EAP-MSCHAPv2 in IKEv2. The proposals are written as strongSwan does.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>IKE version</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -2082,6 +2086,14 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>the pre-shared key is not the gateway&apos;s</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>logged in, but the gateway gave no tunnel: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>the gateway did not finish the login in time</source>
             <translation type="unfinished" />
         </message>
@@ -2091,6 +2103,10 @@
         </message>
         <message>
             <source>neither gateway answered</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the gateway stopped answering after the username: is the account allowed on this VPN?</source>
             <translation type="unfinished" />
         </message>
         <message>

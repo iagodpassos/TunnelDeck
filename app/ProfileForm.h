@@ -69,6 +69,7 @@ public:
     QString source() const { return m_local ? QStringLiteral("local") : QStringLiteral("1password"); }
     // null when there is nothing to choose
     Ui::Segmented *sourceChoice() const { return m_sourceChoice; }
+    Ui::Segmented *ikeVersion() const { return m_ikeVersion; }
     // what Save gives the keychain: a field's new value, or null to forget it
     QJsonObject pendingSecrets() const;
     // shown beside a secret that is kept
@@ -147,6 +148,7 @@ private:
     QSet<QString> m_forget;
     QHash<QString, Ui::Button *> m_forgetButtons;
     Ui::Segmented *m_sourceChoice = nullptr;
+    Ui::Segmented *m_ikeVersion = nullptr;
 
     QScrollArea *m_scroll;
     QWidget *m_form = nullptr;

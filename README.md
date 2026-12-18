@@ -73,7 +73,7 @@ light or dark appearance.
 | --- | --- | --- |
 | OpenVPN (WatchGuard's too) | `openvpn` | username and password |
 | FortiGate SSL VPN | `openfortivpn` | username and password, realm, one-time code; the gateway's certificate can be pinned |
-| IPsec: IKEv1 aggressive mode, pre-shared key and XAuth | strongSwan | username and password; a one-time code on macOS, with a patched strongSwan |
+| IPsec with a pre-shared key: IKEv1 aggressive mode with XAuth, or IKEv2 with EAP-MSCHAPv2 | strongSwan | username and password; a one-time code (IKEv1) on macOS, with a patched strongSwan |
 | Cisco Secure Access (SAML) | `openconnect` | the identity provider's page (tried with Microsoft Entra ID), filled in from the credentials, with push approval |
 
 TunnelDeck implements no VPN protocol: it drives these open source clients,

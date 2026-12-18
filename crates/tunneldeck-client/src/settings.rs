@@ -329,7 +329,7 @@ fn tidy(profile: &mut Profile) {
             *ovpn_file = ovpn_file.take().map(|f| f.trim().to_owned()).filter(|f| !f.is_empty());
         }
         StackParams::Forti {} => {}
-        StackParams::Ipsec { ike, esp } => {
+        StackParams::Ipsec { ike, esp, .. } => {
             *ike = ike.trim().to_owned();
             *esp = esp.trim().to_owned();
         }
@@ -368,7 +368,7 @@ fn check_fields(profile: &Profile) -> Result<(), Invalid> {
                 return Err(Invalid { what: "ovpn_file", reason: "not an absolute path".into() });
             }
         }
-        StackParams::Ipsec { ike, esp } => {
+        StackParams::Ipsec { ike, esp, .. } => {
             validate::proposals(ike).map_err(named("ike"))?;
             validate::proposals(esp).map_err(named("esp"))?;
         }

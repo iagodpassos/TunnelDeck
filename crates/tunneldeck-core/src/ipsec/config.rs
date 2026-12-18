@@ -15,7 +15,45 @@ use crate::vici::Message;
 /// `ipsec.secrets` and runs `_updown`), no `updown`, no `osx-attr` or
 /// `resolve` (they would make the gateway's DNS the system's), no `curl`.
 const COMMON: &[&str] = &["nonce", "x509", "revocation", "constraints", "pubkey", "pkcs1", "pem", "openssl", "pkcs8"];
-const THEN: &[&str] = &["socket-default", "vici", "xauth-generic", "unity"];
+const THEN: &[&str] = &["socket-default", "vici", "xauth-generic", "unity", "eap-identity", "eap-mschapv2"];
+
+/// Which IKE the gateway speaks, written as its number. With it goes how
+/// the user logs in: XAuth in 1 (aggressive mode), EAP-MSCHAPv2 in 2. The
+/// pre-shared key is there in both; in 2 it only proves the gateway.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub enum IkeVersion {
+    #[default]
+    V1,
+    V2,
+}
+
+impl IkeVersion {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl From<IkeVersion> for u8 {
+    fn from(v: IkeVersion) -> u8 {
+        match v {
+            IkeVersion::V1 => 1,
+            IkeVersion::V2 => 2,
+        }
+    }
+}
+
+impl TryFrom<u8> for IkeVersion {
+    type Error = String;
+
+    fn try_from(n: u8) -> Result<Self, String> {
+        match n {
+            1 => Ok(IkeVersion::V1),
+            2 => Ok(IkeVersion::V2),
+            _ => Err(format!("there is no IKE version {n}")),
+        }
+    }
+}
 
 /// Where charon runs: how it reaches the kernel differs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +97,8 @@ impl Platform<'_> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Gateway {
+    #[serde(default, skip_serializing_if = "IkeVersion::is_default")]
+    pub ike_version: IkeVersion,
     pub host: String,
     /// Tried when `host` does not answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -152,9 +192,20 @@ impl Gateway {
             .with("life_time", "43200s")
             .with("dpd_action", "clear")
             .with("start_action", "none");
-        let conn = Message::new()
-            .with("version", "1")
-            .with("aggressive", "yes")
+        let local = Message::new().with("id", id);
+        let conn = match self.ike_version {
+            IkeVersion::V1 => Message::new()
+                .with("version", "1")
+                .with("aggressive", "yes")
+                .section("local-1", local.with("auth", "psk"))
+                .section("local-2", Message::new().with("auth", "xauth").with("xauth_id", username)),
+            // FortiGate has no MOBIKE
+            IkeVersion::V2 => Message::new()
+                .with("version", "2")
+                .with("mobike", "no")
+                .section("local-1", local.with("auth", "eap-mschapv2").with("eap_id", username)),
+        };
+        let conn = conn
             .list("remote_addrs", [host])
             .list("vips", ["0.0.0.0"])
             .list("proposals", proposals(&self.ike))
@@ -162,8 +213,6 @@ impl Gateway {
             .with("over_time", "540s")
             .with("dpd_delay", "30s")
             .with("dpd_timeout", "120s")
-            .section("local-1", Message::new().with("auth", "psk").with("id", id))
-            .section("local-2", Message::new().with("auth", "xauth").with("xauth_id", username))
             .section("remote-1", Message::new().with("auth", "psk"))
             .section("children", Message::new().section(name, child));
         Ok(Message::new().section(name, conn))
@@ -175,11 +224,15 @@ pub fn psk(id: &str, psk: &Secret) -> Message {
     Message::new().with("id", format!("{id}-psk")).with("type", "IKE").with("data", psk.expose())
 }
 
-/// `load-shared` for the XAuth password.
-pub fn xauth(id: &str, username: &str, password: &Secret) -> Message {
+/// `load-shared` for the user's password.
+pub fn login(id: &str, version: IkeVersion, username: &str, password: &Secret) -> Message {
+    let (name, kind) = match version {
+        IkeVersion::V1 => ("xauth", "XAUTH"),
+        IkeVersion::V2 => ("eap", "EAP"),
+    };
     Message::new()
-        .with("id", format!("{id}-xauth"))
-        .with("type", "XAUTH")
+        .with("id", format!("{id}-{name}"))
+        .with("type", kind)
         .with("data", password.expose())
         .list("owners", [username])
 }
@@ -237,6 +290,7 @@ mod tests {
 
     pub fn gateway() -> Gateway {
         Gateway {
+            ike_version: IkeVersion::V1,
             host: "vpn.example.com".into(),
             host_backup: Some("192.0.2.10".into()),
             local_id: Some("BRANCH_ID".into()),
@@ -282,6 +336,46 @@ mod tests {
     }
 
     #[test]
+    fn builds_an_ikev2_connection() {
+        let g = Gateway {
+            ike_version: IkeVersion::V2,
+            subnets: vec!["0.0.0.0/0".parse().unwrap()],
+            ike: "aes128gcm16-prfsha256-ecp384!".into(),
+            esp: "aes128gcm16-ecp384!".into(),
+            ..gateway()
+        };
+        let m = g.conn("acme", "vpn.example.com", "ana.souza", Platform::MacOs).unwrap();
+        let c = m.section_of("acme").unwrap();
+        assert_eq!((c.text("version"), c.text("aggressive")), (Some("2"), None));
+        assert_eq!(c.texts("proposals"), ["aes128gcm16-prfsha256-ecp384"]);
+        assert_eq!(c.texts("vips"), ["0.0.0.0"]);
+        // the gateway proves itself with the key, the user with EAP alone
+        let local = c.section_of("local-1").unwrap();
+        assert_eq!((local.text("auth"), local.text("id")), (Some("eap-mschapv2"), Some("BRANCH_ID")));
+        assert_eq!(local.text("eap_id"), Some("ana.souza"));
+        assert!(c.section_of("local-2").is_none());
+        assert_eq!(c.section_of("remote-1").unwrap().text("auth"), Some("psk"));
+        let child = c.section_of("children").unwrap().section_of("acme").unwrap();
+        assert_eq!(child.texts("esp_proposals"), ["aes128gcm16-ecp384"]);
+    }
+
+    #[test]
+    fn reads_the_ike_version_as_a_number() {
+        let text = r#"{"host":"h","subnets":["0.0.0.0/0"],"ike":"a","esp":"b"}"#;
+        let g: Gateway = serde_json::from_str(text).unwrap();
+        assert_eq!(g.ike_version, IkeVersion::V1);
+        // left out, as before there was another
+        assert_eq!(serde_json::to_string(&g).unwrap(), text);
+        let g = Gateway { ike_version: IkeVersion::V2, ..g };
+        let text = serde_json::to_string(&g).unwrap();
+        assert!(text.contains(r#""ike_version":2"#), "{text}");
+        assert_eq!(serde_json::from_str::<Gateway>(&text).unwrap(), g);
+        for bad in ["0", "3", "\"2\""] {
+            assert!(serde_json::from_str::<IkeVersion>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn refuses_what_charon_would_read_otherwise() {
         let g = gateway();
         for user in ["", "%any", "CN=x, O=y", "ana souza", "a\nb", &"a".repeat(256)] {
@@ -307,8 +401,11 @@ mod tests {
         let s = psk("acme", &Secret::new("k3y"));
         assert_eq!((s.text("type"), s.text("data"), s.text("id")), (Some("IKE"), Some("k3y"), Some("acme-psk")));
         assert!(s.get("owners").is_none());
-        let x = xauth("acme", "ana", &Secret::new("pw"));
-        assert_eq!((x.text("type"), x.texts("owners")), (Some("XAUTH"), vec!["ana"]));
+        for (version, kind) in [(IkeVersion::V1, "XAUTH"), (IkeVersion::V2, "EAP")] {
+            let l = login("acme", version, "ana", &Secret::new("pw"));
+            assert_eq!((l.text("type"), l.texts("owners")), (Some(kind), vec!["ana"]));
+            assert_eq!(l.text("data"), Some("pw"));
+        }
 
         let vici = Path::new("/var/run/tunneldeck/s/acme.vici");
         let linux = Platform::Linux { xfrm: "tdipsec0", if_id: 7 };
@@ -321,7 +418,7 @@ mod tests {
             for absent in ["stroke", "updown", "osx-attr", "resolve", "curl"] {
                 assert!(!load.contains(&absent), "{absent}");
             }
-            for present in ["vici", "xauth-generic", "openssl", "socket-default"] {
+            for present in ["vici", "xauth-generic", "eap-mschapv2", "openssl", "socket-default"] {
                 assert!(load.contains(&present), "{present}");
             }
             assert_eq!(load, platform.plugins());

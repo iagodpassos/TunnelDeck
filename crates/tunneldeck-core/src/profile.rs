@@ -11,6 +11,7 @@ use std::net::Ipv4Addr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ipsec::config::IkeVersion;
 use crate::validate::{self, Invalid};
 
 pub const STORE_VERSION: u32 = 1;
@@ -92,6 +93,8 @@ pub enum StackParams {
     },
     Forti {},
     Ipsec {
+        #[serde(default, skip_serializing_if = "IkeVersion::is_default")]
+        ike_version: IkeVersion,
         ike: String,
         esp: String,
     },
@@ -226,7 +229,7 @@ impl Profile {
         }
         match &self.params {
             StackParams::OpenVpn { .. } | StackParams::Forti {} => Ok(()),
-            StackParams::Ipsec { ike, esp } => {
+            StackParams::Ipsec { ike, esp, .. } => {
                 validate::proposals(ike)?;
                 validate::proposals(esp)
             }
@@ -429,7 +432,10 @@ mod tests {
     fn rejects_bad_fields() {
         let bad = [
             profile("Bad Id", StackParams::Forti {}),
-            profile("x", StackParams::Ipsec { ike: "aes\nx".into(), esp: "aes256".into() }),
+            profile(
+                "x",
+                StackParams::Ipsec { ike_version: IkeVersion::V2, ike: "aes\nx".into(), esp: "aes256".into() },
+            ),
             profile("x", cisco_params("vpn.example.com/x", "G")),
             profile("x", cisco_params("vpn.example.com", "a/../b")),
             profile("x", cisco_with(|hosts, _| hosts.push("login example.com".into()))),

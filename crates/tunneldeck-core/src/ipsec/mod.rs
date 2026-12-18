@@ -1,4 +1,5 @@
-//! IKEv1 with a pre-shared key and XAuth (FortiGate's IPsec), through a
+//! A pre-shared key and a user's login, XAuth in IKEv1 and EAP in IKEv2
+//! (FortiGate's IPsec), through a
 //! charon of the service's own, driven over VICI.
 
 pub mod config;

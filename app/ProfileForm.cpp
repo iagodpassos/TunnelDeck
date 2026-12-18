@@ -366,6 +366,7 @@ void ProfileForm::clearForm()
     m_forget.clear();
     m_forgetButtons.clear();
     m_sourceChoice = nullptr;
+    m_ikeVersion = nullptr;
     m_fields.clear();
     m_notes.clear();
     m_markLabels.clear();
@@ -405,6 +406,7 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
     m_marks.clear();
     m_stackChoice = nullptr;
     m_sourceChoice = nullptr;
+    m_ikeVersion = nullptr;
     m_browserAgent = nullptr;
     m_keepUp = nullptr;
     m_check = nullptr;
@@ -569,8 +571,16 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
         g->getItemPosition(row, &r, &c, &rs, &cs);
         g->addWidget(choose, r, 2);
     } else if (m_stack == u"ipsec") {
-        QGridLayout *g = addSection(u"IPsec"_s, tr("IKEv1 with a pre-shared key and XAuth, as strongSwan writes "
-                                                  "the proposals."));
+        QGridLayout *g = addSection(u"IPsec"_s, tr("A pre-shared key and a user name: XAuth in IKEv1, EAP-MSCHAPv2 in "
+                                                  "IKEv2. The proposals are written as strongSwan does."));
+        m_ikeVersion = new Ui::Segmented({u"IKEv1"_s, u"IKEv2"_s});
+        m_ikeVersion->setAccessibleDescription(tr("IKE version"));
+        m_ikeVersion->setCurrent(profile[u"ike_version"_s].toInt(1) == 2 ? 1 : 0);
+        connect(m_ikeVersion, &Ui::Segmented::currentChanged, this, &ProfileForm::edited);
+        const int versionAt = g->rowCount();
+        g->addWidget(new Ui::Text(tr("IKE version"), 1.0, QFont::Normal, Ui::Text::Ink::Secondary), versionAt, 0,
+                     Qt::AlignRight | Qt::AlignVCenter);
+        g->addWidget(m_ikeVersion, versionAt, 1, Qt::AlignLeft);
         addField(g, u"ike"_s, tr("IKE proposals"), u"aes256-sha256-modp2048"_s, {}, true);
         addField(g, u"esp"_s, tr("ESP proposals"), u"aes256-sha256"_s, {}, true);
     } else if (m_stack == u"cisco") {
@@ -938,6 +948,11 @@ QJsonObject ProfileForm::draft() const
         else
             p[u"ovpn_file"_s] = text(u"ovpn_file"_s);
     } else if (m_stack == u"ipsec") {
+        // 1 is what is meant when it is not there
+        if (m_ikeVersion && m_ikeVersion->current() == 1)
+            p[u"ike_version"_s] = 2;
+        else
+            p.remove(u"ike_version"_s);
         p[u"ike"_s] = text(u"ike"_s);
         p[u"esp"_s] = text(u"esp"_s);
     } else if (m_stack == u"cisco") {

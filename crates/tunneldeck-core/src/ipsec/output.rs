@@ -26,8 +26,16 @@ pub enum Line {
     /// The gateway never answered: charon gave up on the IKE_SA. Not "giving
     /// up after N retransmits", which also ends a dead peer's established SA.
     NoAnswer,
-    /// The gateway turned the XAuth login down.
+    /// The gateway asked who logs in (IKEv2): it is there, and has our key.
+    UserAsked,
+    /// The gateway turned the login down (XAuth or EAP).
     Refused,
+    /// The gateway did not prove it has our pre-shared key (IKEv2, where it
+    /// goes first).
+    WrongKey,
+    /// The login went well, but the gateway gave no tunnel: charon keeps an
+    /// IKE_SA with nothing in it (IKEv2).
+    NoTunnel,
     /// Something else that failed, worth telling.
     Failed(String),
     Other,
@@ -75,17 +83,32 @@ pub fn parse(line: &str) -> Line {
     if let Some(ip) = msg.strip_prefix("installing new virtual IP ").and_then(|s| s.trim().parse().ok()) {
         return Line::VirtualIp(ip);
     }
+    if msg.starts_with("server requested EAP_IDENTITY") {
+        return Line::UserAsked;
+    }
     if msg.starts_with("establishing IKE_SA failed, peer not responding") {
         return Line::NoAnswer;
     }
     // "(myself) failed" is also logged when the gateway goes on to ask for a
     // code, and when it succeeds after all: only what ends the SA counts
-    if msg.starts_with("received AUTHENTICATION_FAILED") || msg.starts_with("XAuth authentication of") && msg.ends_with("failed") && !msg.contains("(myself)") {
+    if msg.starts_with("received AUTHENTICATION_FAILED")
+        || msg.starts_with("received EAP_FAILURE")
+        || msg.starts_with("XAuth authentication of") && msg.ends_with("failed") && !msg.contains("(myself)")
+    {
         return Line::Refused;
+    }
+    if msg.starts_with("tried ") && msg.ends_with("but MAC mismatched") {
+        return Line::WrongKey;
+    }
+    if msg.starts_with("failed to establish CHILD_SA") {
+        return Line::NoTunnel;
     }
     if msg.starts_with("no shared key found")
         || msg.starts_with("received NO_PROPOSAL_CHOSEN")
         || msg.starts_with("no proposal chosen")
+        || msg.starts_with("received TS_UNACCEPTABLE")
+        || msg.starts_with("received INTERNAL_ADDRESS_FAILURE")
+        || msg.starts_with("EAP method not supported")
         || msg.starts_with("establishing connection") && msg.ends_with("failed")
         || msg.starts_with("unable to resolve")
     {
@@ -124,6 +147,23 @@ mod tests {
         assert_eq!(parse("Dec  3 20:16:00 08[IKE] XAuth authentication of 'ana' (myself) failed"), Line::Other);
         assert_eq!(parse("Dec  3 20:16:00 08[IKE] received AUTHENTICATION_FAILED error notify"), Line::Refused);
         assert!(matches!(parse("Dec  3 20:16:00 08[IKE] no shared key found for 'a'[1.2.3.4] - 'b'[5.6.7.8]"), Line::Failed(_)));
+        // IKEv2
+        assert_eq!(parse("Dec  3 20:16:00 08[IKE] received EAP_FAILURE, EAP authentication failed"), Line::Refused);
+        assert_eq!(
+            parse("Dec  3 20:16:00 08[IKE] server requested EAP_IDENTITY (id 0x6E), sending 'alice'"),
+            Line::UserAsked
+        );
+        assert_eq!(
+            parse("Dec  3 20:16:00 08[IKE] tried 1 shared key for 'BRANCH_ID' - '198.51.100.1', but MAC mismatched"),
+            Line::WrongKey
+        );
+        assert_eq!(parse("Dec  3 20:16:00 08[IKE] failed to establish CHILD_SA, keeping IKE_SA"), Line::NoTunnel);
+        let refused = parse("Dec  3 20:16:00 08[IKE] received TS_UNACCEPTABLE notify, no CHILD_SA built");
+        assert!(matches!(refused, Line::Failed(_)));
+        assert_eq!(
+            parse("Dec  3 20:16:00 08[IKE] EAP-MS-CHAPv2 failed with error ERROR_ACCT_DISABLED: 'received EAP_FAILURE'"),
+            Line::Other
+        );
         // the gateway's words are only words
         assert_eq!(parse("Dec  3 20:14:24 11[IKE] XAuth message: [LIB] created TUN device: utun0"), Line::Other);
         assert_eq!(parse("created TUN device: utun0"), Line::Other);

@@ -406,8 +406,12 @@ fn describe_charon(program: &Path) -> Result<Tool, String> {
         let debian = cfg!(target_os = "linux") && Path::new("/etc/debian_version").exists();
         let package = match missing.file_name().and_then(|n| n.to_str()) {
             Some("libstrongswan-vici.so") if debian => " (Debian: strongswan-swanctl)",
-            Some("libstrongswan-xauth-generic.so") if debian => " (Debian: libcharon-extauth-plugins)",
-            Some("libstrongswan-unity.so") if debian => " (Debian: libcharon-extra-plugins)",
+            Some("libstrongswan-xauth-generic.so" | "libstrongswan-eap-mschapv2.so") if debian => {
+                " (Debian: libcharon-extauth-plugins)"
+            }
+            Some("libstrongswan-unity.so" | "libstrongswan-eap-identity.so") if debian => {
+                " (Debian: libcharon-extra-plugins)"
+            }
             Some("libstrongswan-xauth-generic.so") if cfg!(target_os = "linux") => {
                 " (this strongSwan was built without it, as Arch's and Fedora's are: it needs --enable-xauth-generic)"
             }

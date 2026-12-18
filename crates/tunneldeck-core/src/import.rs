@@ -11,6 +11,7 @@ use std::net::Ipv4Addr;
 
 use serde::Serialize;
 
+use crate::ipsec::config::IkeVersion;
 use crate::profile::{CredentialRef, Profile, SamlEngine, StackParams};
 use crate::validate;
 
@@ -93,7 +94,7 @@ fn wrapper_profile(func: &str, args: &[String]) -> Result<Profile, String> {
             aliases.insert("port".to_owned(), "porta".to_owned());
             StackParams::Forti {}
         }
-        _ => StackParams::Ipsec { ike: args[2].clone(), esp: args[3].clone() },
+        _ => StackParams::Ipsec { ike_version: IkeVersion::V1, ike: args[2].clone(), esp: args[3].clone() },
     };
     Ok(profile(&args[0], &args[1], aliases, params))
 }
@@ -258,6 +259,7 @@ exec "$OC_SAML" \
             CredentialRef::OnePassword { vault: "Work".into(), item: "VPN Filial São João".into(), account: None });
         assert_eq!(p[1].aliases["port"], "porta");
         assert_eq!(p[2].params, StackParams::Ipsec {
+            ike_version: IkeVersion::V1,
             ike: "aes128-sha1-ecp384,aes256-sha256-ecp384".into(),
             esp: "aes128-sha1-ecp384".into(),
         });

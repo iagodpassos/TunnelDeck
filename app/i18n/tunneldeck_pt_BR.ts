@@ -1534,8 +1534,12 @@
             <translation>Escolher…</translation>
         </message>
         <message>
-            <source>IKEv1 with a pre-shared key and XAuth, as strongSwan writes the proposals.</source>
-            <translation>IKEv1 com chave pré-compartilhada e XAuth, com as propostas escritas como no strongSwan.</translation>
+            <source>A pre-shared key and a user name: XAuth in IKEv1, EAP-MSCHAPv2 in IKEv2. The proposals are written as strongSwan does.</source>
+            <translation>Chave pré-compartilhada e usuário: XAuth no IKEv1, EAP-MSCHAPv2 no IKEv2. As propostas são escritas como no strongSwan.</translation>
+        </message>
+        <message>
+            <source>IKE version</source>
+            <translation>Versão do IKE</translation>
         </message>
         <message>
             <source>IKE proposals</source>
@@ -2090,6 +2094,14 @@
             <translation>o gateway encerrou o login: confira o usuário, a senha e a chave pré-compartilhada</translation>
         </message>
         <message>
+            <source>the pre-shared key is not the gateway&apos;s</source>
+            <translation>a chave pré-compartilhada não é a do gateway</translation>
+        </message>
+        <message>
+            <source>logged in, but the gateway gave no tunnel: %1</source>
+            <translation>o login foi aceito, mas o gateway não entregou o túnel: %1</translation>
+        </message>
+        <message>
             <source>the gateway did not finish the login in time</source>
             <translation>o gateway não concluiu o login a tempo</translation>
         </message>
@@ -2100,6 +2112,10 @@
         <message>
             <source>neither gateway answered</source>
             <translation>nenhum dos gateways respondeu</translation>
+        </message>
+        <message>
+            <source>the gateway stopped answering after the username: is the account allowed on this VPN?</source>
+            <translation>o gateway parou de responder depois do nome de usuário: a conta está liberada nesta VPN?</translation>
         </message>
         <message>
             <source>the gateway ended the session</source>

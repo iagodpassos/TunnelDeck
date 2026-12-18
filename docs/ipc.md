@@ -12,8 +12,8 @@ bytes of JSON. The client sends requests and the service answers each one, in
 order, with the same `id`. The types are in `tunneldeck-core/src/ipc.rs`.
 
 ```json
-{"id": 1, "request": {"op": "hello", "protocol": 7, "client": "tunneldeck-client 0.1.0"}}
-{"id": 1, "response": {"result": "hello", "protocol": 7, "version": "0.1.0", "authorized": true}}
+{"id": 1, "request": {"op": "hello", "protocol": 8, "client": "tunneldeck-client 0.1.0"}}
+{"id": 1, "response": {"result": "hello", "protocol": 8, "version": "0.1.0", "authorized": true}}
 
 {"id": 2, "request": {"op": "status"}}
 {"id": 2, "response": {"result": "status", "version": "0.1.0", "pid": 123, "uptime_secs": 60, "dev": false}}
@@ -111,6 +111,12 @@ holds it up. The count starts at 0 with the service.
 {"id": 11, "request": {"op": "watch", "since": 0}}
 {"id": 11, "response": {"result": "changed", "changes": 4}}
 ```
+
+Protocol 8 adds IKEv2 to IPsec: `"ike_version": 2` in its `gateway` (1 when
+it is not there). The gateway proves itself with the pre-shared key, before
+anything of the user's is sent, and the user logs in with EAP-MSCHAPv2
+instead of XAuth. The profile has the same `ike_version`, beside `ike` and
+`esp`.
 
 - `routes` empty is discovery: the tunnel comes up and nothing is applied,
   so that `pushed` shows what the server offers.
@@ -212,7 +218,7 @@ matched by label, then by id; a profile's `aliases` may name them otherwise):
 | --- | --- |
 | OpenVPN | `ovpn_file` (unless the profile names it), `username`, `password` |
 | FortiGate SSL | `host`, `port` (443 when empty), `username`, `password`, `trusted_cert` (SHA-256 digests of certificates to accept when the system does not trust the gateway's), `realm` |
-| IPsec | `host`, `host_backup` (tried when `host` does not answer), `username`, `password`, `psk`, `local_id` (the identity of the first round, when it is not the username), `subnet` (the networks behind the gateway); the proposals are the profile's `ike` and `esp` |
+| IPsec | `host`, `host_backup` (tried when `host` does not answer), `username`, `password`, `psk`, `local_id` (the identity to show first, when it is not the username), `subnet` (the networks behind the gateway); the proposals are the profile's `ike` and `esp`, and the IKE version its `ike_version` |
 | Cisco | `username`, `password` (to fill in the login page) |
 | All | `routes`, `routes_exclude`, `dns_servers`, `dns_domain`: lists, separated by spaces or commas; no `routes` is discovery; for Cisco, no `dns_domain` takes the gateway's domains |
 

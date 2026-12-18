@@ -60,8 +60,8 @@ app warns that the client's names do not resolve.
 
 They come from the distribution. On Debian and Ubuntu: `openvpn`,
 `openfortivpn`, `openconnect` and, for IPsec, `strongswan-charon` with
-`strongswan-swanctl` (its VICI plugin), `libcharon-extauth-plugins` (XAuth)
-and `libcharon-extra-plugins` (Unity). The service runs a charon of its own
+`strongswan-swanctl` (its VICI plugin), `libcharon-extauth-plugins` (XAuth and
+EAP-MSCHAPv2) and `libcharon-extra-plugins` (Unity and EAP identities). The service runs a charon of its own
 and refuses IPsec while another runs: `strongswan-starter` and
 `strongswan.service` are not needed and should stay stopped
 (`sudo systemctl mask strongswan-starter`).

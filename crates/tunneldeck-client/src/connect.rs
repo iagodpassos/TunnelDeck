@@ -130,12 +130,11 @@ pub fn answer(endpoint: &Endpoint, id: &str, code: &str) -> Result<(), ConnectEr
 /// - `trusted_cert`: SHA-256 digests of certificates to accept when the
 ///   system does not trust the gateway's, `realm` when the gateway has one.
 ///
-/// For IPsec (IKEv1 with a pre-shared key and XAuth), the proposals in the
-/// profile, and:
+/// For IPsec (a pre-shared key and XAuth, or EAP in IKEv2), the IKE version
+/// and the proposals in the profile, and:
 /// - `host`, `host_backup` (tried when `host` does not answer), `username`,
 ///   `password`, `psk`;
-/// - `local_id`: the identity of the first round, when it is not the
-///   username;
+/// - `local_id`: the identity to show first, when it is not the username;
 /// - `subnet`: the networks behind the gateway, as it was told (the traffic
 ///   selectors); `routes` still decide what goes in.
 ///
@@ -175,10 +174,11 @@ pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Reque
             forti::password(password.expose()).map_err(bad("password"))?;
             StackRequest::Forti { gateway, username: Secret::new(username), password }
         }
-        StackParams::Ipsec { ike, esp } => {
+        StackParams::Ipsec { ike_version, ike, esp } => {
             let bad = |field: &'static str| move |e: validate::Invalid| ConnectError::Field { field, reason: e.reason };
             let optional = |name: &'static str| field(name).filter(|v| !v.is_empty());
             let gateway = ipsec::Gateway {
+                ike_version: *ike_version,
                 host: field("host").ok_or(ConnectError::Missing("host"))?,
                 host_backup: optional("host_backup"),
                 local_id: optional("local_id"),

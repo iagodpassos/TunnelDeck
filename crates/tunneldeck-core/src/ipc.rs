@@ -20,7 +20,8 @@ use crate::session::SessionInfo;
 /// 5: Cisco Secure Access through openconnect, and the `expired` state.
 /// 6: `clean`, for what dead sessions left behind.
 /// 7: `watch`, to hear of changes as they happen.
-pub const PROTOCOL_VERSION: u32 = 7;
+/// 8: IPsec over IKEv2 too (`ike_version`), with EAP-MSCHAPv2.
+pub const PROTOCOL_VERSION: u32 = 8;
 pub const MAX_FRAME: usize = 1 << 20;
 
 /// The service's configuration, which the installer writes as root: who may
@@ -91,7 +92,7 @@ pub enum StackRequest {
         username: Secret,
         password: Secret,
     },
-    /// IKEv1 through the service's own charon, which gets the connection
+    /// IKEv1 or IKEv2 through the service's own charon, which gets the connection
     /// and the secrets over VICI.
     Ipsec {
         gateway: crate::ipsec::config::Gateway,
