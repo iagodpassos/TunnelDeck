@@ -362,6 +362,8 @@ fn command(tool: &Tool, dir: &Path) -> tokio::process::Command {
     // a copy's libraries, from beside it (see tools.rs)
     if let Some(libs) = &tool.libs {
         cmd.env("DYLD_LIBRARY_PATH", libs);
+        // OpenSSL's modules too, which it would open from Homebrew's folder
+        cmd.env("OPENSSL_MODULES", libs);
     }
     // Homebrew's OpenSSL and GnuTLS read their configuration from its etc
     // folder, which the user can write: OpenSSL's can load any library

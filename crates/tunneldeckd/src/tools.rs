@@ -7,8 +7,9 @@
 //! outside the system, into a folder only root can write (`--install-tools`),
 //! and the service runs the copies: dyld takes their libraries from that
 //! folder first (`DYLD_LIBRARY_PATH`, by file name), charon's plugins too,
-//! which it opens by their path in Homebrew. The SHA-256 of each file is
-//! recorded, and checked before each start.
+//! which it opens by their path in Homebrew, and OpenSSL's `legacy` module,
+//! which its openssl plugin loads (`OPENSSL_MODULES`). The SHA-256 of each
+//! file is recorded, and checked before each start.
 //!
 //! A program signed with the hardened runtime would ignore that variable:
 //! such a one is not copied, and runs where it is, checked by its hashes
@@ -381,6 +382,16 @@ fn charon_plugins(real: &Path) -> Result<PathBuf, String> {
     Ok(if !ipsec.is_dir() && fedora.is_dir() { fedora } else { ipsec })
 }
 
+/// OpenSSL's module with the old algorithms, beside the libcrypto that
+/// charon's openssl plugin loads. The plugin always opens it, and the
+/// MSCHAPv2 login of IKEv2 needs its MD4 and DES.
+fn openssl_legacy(plugin: &Path) -> Option<PathBuf> {
+    let image = macho::parse(&fs::read(plugin).ok()?).ok()?;
+    let crypto = image.dylibs.iter().find(|d| d.starts_with('/') && d.contains("/libcrypto."))?;
+    let module = Path::new(crypto).parent()?.join("ossl-modules/legacy.dylib");
+    module.exists().then_some(module)
+}
+
 /// charon's plugins: only those the service's configuration names, each of
 /// which must be there.
 fn describe_charon(program: &Path) -> Result<Tool, String> {
@@ -388,7 +399,7 @@ fn describe_charon(program: &Path) -> Result<Tool, String> {
     let dir = charon_plugins(&real)?;
     use tunneldeck_core::ipsec::{XFRM_IF_ID, XFRM_IFACE, config::Platform};
     let names = Platform::here(XFRM_IFACE, XFRM_IF_ID).plugins();
-    let plugins: Vec<PathBuf> = names.iter().map(|p| dir.join(format!("libstrongswan-{p}.so"))).collect();
+    let mut plugins: Vec<PathBuf> = names.iter().map(|p| dir.join(format!("libstrongswan-{p}.so"))).collect();
     if let Some(missing) = plugins.iter().find(|p| !p.exists()) {
         // Debian puts them in several packages; Arch and Fedora build
         // strongSwan without XAuth's client side
@@ -403,6 +414,12 @@ fn describe_charon(program: &Path) -> Result<Tool, String> {
             _ => "",
         };
         return Err(format!("{} is missing{package}", missing.display()));
+    }
+    if cfg!(target_os = "macos") {
+        match openssl_legacy(&dir.join("libstrongswan-openssl.so")) {
+            Some(module) => plugins.push(module),
+            None => eprintln!("charon: OpenSSL's legacy module was not found: IKEv2 logins will fail"),
+        }
     }
     Tool::describe_with(&real, &plugins)
 }
@@ -437,6 +454,11 @@ mod tests {
         assert!(!tool.files.keys().any(|f| f.ends_with("libstrongswan-stroke.so")));
         assert!(tool.version.is_some());
         tool.verify().unwrap();
+        // OpenSSL's legacy module goes with them, beside the rest
+        let dir = scratch("charon");
+        let copy = tool.copy(&dir.join("charon"), &dir.join("charon")).unwrap();
+        assert!(copy.files.contains_key(&dir.join("charon/legacy.dylib")), "{:?}", copy.files.keys());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(target_os = "macos")]

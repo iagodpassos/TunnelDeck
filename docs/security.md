@@ -166,9 +166,12 @@ at a time, and never the one the scripts start:
   reads `ipsec.conf` and `ipsec.secrets`), no `updown` (which runs a script
   as root), no `osx-attr` or `resolve` (which would hand the system's DNS to
   the gateway), no `curl`. charon opens plugins by itself, so the trust
-  records each of those, and what they load, along with charon.
-- The connection and its secrets (the pre-shared key and the XAuth
-  password) go in over its VICI socket, in a directory only root can enter,
+  records each of those, and what they load, along with charon. So does
+  OpenSSL's `legacy` module (MD4 and DES, which MSCHAPv2 needs): on macOS it
+  is copied with them and opened from there (`OPENSSL_MODULES`), not from
+  the Homebrew prefix, which the user can write.
+- The connection and its secrets (the pre-shared key and the
+  user's password) go in over its VICI socket, in a directory only root can enter,
   and live in charon's memory alone: nothing is written to a file. The
   connection is built from checked fields (hosts, identities, networks,
   proposals), never from text the client sends.
