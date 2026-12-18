@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 # the Rust code is built for the same version.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4" CACHE STRING "Oldest macOS supported")
 
-project(TunnelDeck VERSION 0.1.0 LANGUAGES C CXX)
+project(TunnelDeck VERSION 0.1.1 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJCXX)
 endif()
