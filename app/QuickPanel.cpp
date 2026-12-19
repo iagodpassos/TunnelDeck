@@ -240,6 +240,9 @@ QuickPanel::QuickPanel(QWidget *parent)
     : QWidget(parent, Platform::trayPanelFlags())
 {
     setAttribute(Qt::WA_TranslucentBackground);
+    // on a Mac a tool window goes with its app; this one decides for itself,
+    // to stay while another app asks to approve the reading of a credential
+    setAttribute(Qt::WA_MacAlwaysShowToolWindow);
     setFixedWidth(Width);
     setAccessibleName(u"TunnelDeck"_s);
 
@@ -370,7 +373,7 @@ QuickPanel::QuickPanel(QWidget *parent)
     // another app in front; on a Mac, Qt keeps the panel the active window
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state != Qt::ApplicationActive && windowType() != Qt::Popup && isVisible())
-            hide();
+            leave();
     });
     m_tick.setInterval(1s);
     connect(&m_tick, &QTimer::timeout, this, &QuickPanel::render);
@@ -534,6 +537,22 @@ void QuickPanel::popUp(const QRect &anchor)
     Platform::bringToFront(this);
 }
 
+bool QuickPanel::reading() const
+{
+    if (!m_state)
+        return false;
+    // no text yet: the credentials, which 1Password or the keychain may ask
+    // the user to approve in a window of theirs
+    return std::any_of(m_state->profiles.cbegin(), m_state->profiles.cend(),
+                       [](const ConnectionRow &r) { return r.pending && r.pendingText.isEmpty(); });
+}
+
+void QuickPanel::leave()
+{
+    if (!reading())
+        hide();
+}
+
 bool QuickPanel::justClosed() const
 {
     return m_closed.isValid() && m_closed.elapsed() < 300;
@@ -573,7 +592,7 @@ void QuickPanel::showEvent(QShowEvent *event)
     if (!m_watch)
         // queued: hiding removes the monitor, not to be done from its own call
         m_watch = Platform::watchClicksElsewhere(
-            [this] { QMetaObject::invokeMethod(this, &QWidget::hide, Qt::QueuedConnection); });
+            [this] { QMetaObject::invokeMethod(this, &QuickPanel::leave, Qt::QueuedConnection); });
 }
 
 void QuickPanel::hideEvent(QHideEvent *event)
@@ -595,7 +614,7 @@ void QuickPanel::changeEvent(QEvent *event)
         activateWindow();
     else if (!active && m_wasActive && isVisible())
         // another window, or another app, in front: a popup would be gone
-        hide();
+        leave();
     m_wasActive = active;
 }
 

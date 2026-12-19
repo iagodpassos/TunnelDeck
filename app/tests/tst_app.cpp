@@ -1052,6 +1052,19 @@ private slots:
         QVERIFY(number);
         shot(&panel, u"quick-panel-approve"_s);
 
+        // 1Password asking to approve takes the click and the focus: it stays
+        // while the credentials are read, and goes as before afterwards
+        AppState reading = m_state;
+        reading.markPending({{u"lab"_s, Pending{}}});
+        panel.setState(reading);
+        panel.leave();
+        QVERIFY(panel.isVisible());
+        panel.setState(approve);
+        QVERIFY(panel.isVisible());
+        panel.leave();
+        QVERIFY(panel.isHidden());
+        panel.show();
+
         panel.setFailed();
         QVERIFY(head->isHidden());
     }

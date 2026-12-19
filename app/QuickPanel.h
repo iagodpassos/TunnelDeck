@@ -67,7 +67,10 @@ private:
 // with its switch, and what needs the user on top.
 //
 // It goes away when the user clicks elsewhere, like a popup. What has to wait
-// for the user to come back, a one-time code, has a window of its own.
+// for the user to come back, a one-time code, has a window of its own. It
+// stays while the credentials of a connection are read, though: the window
+// where 1Password asks for approval takes the click and the focus, and the
+// user is back to watch the connection come up.
 class QuickPanel : public QWidget
 {
     Q_OBJECT
@@ -89,6 +92,9 @@ public:
 public slots:
     void setState(const AppState &state);
     void setFailed();
+    // A click elsewhere, or another app in front: gone, unless credentials
+    // are being read.
+    void leave();
 
 signals:
     void connectRequested(const QString &profileId);
@@ -111,6 +117,7 @@ protected:
 
 private:
     void render();
+    bool reading() const;
     void wire(ConnectionTile *tile);
     void fit();
 
