@@ -10,6 +10,7 @@
 #include "ServiceText.h"
 #include "SettingsStore.h"
 #include "StaleFailures.h"
+#include "StarPrompt.h"
 #include "Translations.h"
 #include "TrayController.h"
 #include "ui/Theme.h"
@@ -128,6 +129,9 @@ int main(int argc, char **argv)
     QObject::connect(&backend, &Backend::stateChanged, &keepUp, &KeepUp::setState);
     QObject::connect(&keepUp, &KeepUp::stateChanged, &tray, &TrayController::setState);
     QObject::connect(&keepUp, &KeepUp::stateChanged, &panel, &MainWindow::setState);
+    // the request for a star counts the use and waits for a quiet moment
+    QObject::connect(&keepUp, &KeepUp::stateChanged, StarPrompt::instance(), &StarPrompt::setState);
+    QObject::connect(&backend, &Backend::failed, StarPrompt::instance(), &StarPrompt::setFailed);
     QObject::connect(&backend, &Backend::failed, &tray, &TrayController::setFailed);
     QObject::connect(&backend, &Backend::failed, &panel, &MainWindow::setFailed);
     QObject::connect(&tray, &TrayController::refreshRequested, &backend, &Backend::refresh);

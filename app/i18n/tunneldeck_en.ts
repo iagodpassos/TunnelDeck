@@ -1329,6 +1329,10 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Star TunnelDeck on GitHub</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>About TunnelDeck</source>
             <translation type="unfinished" />
         </message>
@@ -1346,10 +1350,6 @@
         </message>
         <message>
             <source>The state could not be read</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;Every client's VPN in one place, each with its own routes and DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;%3&lt;/p&gt;</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -1406,6 +1406,10 @@
         </message>
         <message>
             <source>All clear</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;Every client's VPN in one place, each with its own routes and DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;%3&lt;/p&gt;&lt;p&gt;&lt;a href="%4"&gt;%5&lt;/a&gt;&lt;/p&gt;</source>
             <translation type="unfinished" />
         </message>
         <message numerus="yes">
@@ -3285,6 +3289,21 @@
         </message>
         <message>
             <source>A license file could not be used: %1</source>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
+        <name>StarStrip</name>
+        <message>
+            <source>Enjoying TunnelDeck? A star on GitHub helps other people find it.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Star on GitHub</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Do Not Ask Again</source>
             <translation type="unfinished" />
         </message>
     </context>

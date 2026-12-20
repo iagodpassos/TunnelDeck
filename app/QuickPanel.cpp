@@ -4,6 +4,7 @@
 #include "HealthPage.h"
 #include "Platform.h"
 #include "ServiceInstaller.h"
+#include "StarPrompt.h"
 
 #include <QCursor>
 #include <QDateTime>
@@ -328,6 +329,11 @@ QuickPanel::QuickPanel(QWidget *parent)
     leftovers->addLayout(leftWords, 1);
     leftovers->addWidget(review);
 
+    // ---- the one request, once all is quiet
+    m_star = new StarStrip(true);
+    connect(m_star, &StarStrip::shownChanged, this, &QuickPanel::fit);
+    connect(m_star->button(), &QPushButton::clicked, this, &QWidget::hide);
+
     // ---- the bottom
     m_footer = new QWidget;
     auto *openWindow = new Ui::Button(tr("Open TunnelDeck"), Ui::Button::Kind::Link);
@@ -365,6 +371,7 @@ QuickPanel::QuickPanel(QWidget *parent)
     layout->addWidget(m_sectionHeader);
     layout->addWidget(m_scroll);
     layout->addWidget(m_leftovers);
+    layout->addWidget(m_star);
     layout->addSpacing(2);
     layout->addWidget(m_footer);
     // the footer runs edge to edge

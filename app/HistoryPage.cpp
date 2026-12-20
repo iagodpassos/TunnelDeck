@@ -3,6 +3,7 @@
 #include "Describe.h"
 #include "ServiceText.h"
 #include "SettingsStore.h"
+#include "StarPrompt.h"
 #include "ui/Widgets.h"
 
 #include <QHBoxLayout>
@@ -190,6 +191,9 @@ HistoryPage::HistoryPage(SettingsStore *store, QWidget *parent)
     summaryLayout->addWidget(m_totalMore);
     summaryLayout->addWidget(shares);
 
+    // the one request, under what the app has just shown it is good for
+    m_star = new StarStrip(false);
+
     m_note = new Ui::Text({}, 0.92, QFont::Normal, Ui::Text::Ink::Faint);
     m_note->setWordWrap(true);
     m_note->hide();
@@ -219,6 +223,7 @@ HistoryPage::HistoryPage(SettingsStore *store, QWidget *parent)
     layout->addWidget(m_off);
     layout->addLayout(periodRow);
     layout->addWidget(m_summary);
+    layout->addWidget(m_star);
     layout->addLayout(attemptsRow);
     layout->addWidget(m_note);
     layout->addWidget(rows);

@@ -8,6 +8,9 @@
 // and their settings, is in profiles.json instead.
 namespace Preferences {
 
+// the file they are kept in, for what keeps counts of its own there
+QString path();
+
 // whether notices of this kind are shown; all are, until turned off
 bool notifies(Notice::Kind kind);
 void setNotifies(Notice::Kind kind, bool on);

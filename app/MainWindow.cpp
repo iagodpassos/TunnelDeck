@@ -10,6 +10,7 @@
 #include "ServiceText.h"
 #include "SettingsPage.h"
 #include "SettingsStore.h"
+#include "StarPrompt.h"
 #include "VaultPrompt.h"
 #include "ui/Widgets.h"
 
@@ -532,6 +533,7 @@ void MainWindow::buildMenus()
 
     m_helpMenu = m_menuBar->addMenu(tr("Help"));
     item(m_helpMenu, tr("Diagnostics"), QKeySequence(), [this] { showHealth(); });
+    item(m_helpMenu, tr("Star TunnelDeck on GitHub"), QKeySequence(), [] { StarPrompt::instance()->openPage(); });
     // in the app's menu on a Mac
     QAction *about = item(m_helpMenu, tr("About TunnelDeck"), QKeySequence(), [this] { this->about(); });
     about->setMenuRole(QAction::AboutRole);
@@ -632,8 +634,9 @@ void MainWindow::about()
     box->setWindowTitle(tr("About TunnelDeck"));
     const QString license = m_state ? Describe::license(m_state->license) : QString();
     box->setText(tr("<h3>TunnelDeck %1</h3><p>Every client's VPN in one place, each with its own routes and "
-                    "DNS.</p><p>%2</p><p>%3</p>")
-                     .arg(QCoreApplication::applicationVersion(), service.toHtmlEscaped(), license.toHtmlEscaped()));
+                    "DNS.</p><p>%2</p><p>%3</p><p><a href=\"%4\">%5</a></p>")
+                     .arg(QCoreApplication::applicationVersion(), service.toHtmlEscaped(), license.toHtmlEscaped(),
+                          StarPrompt::page().toString(), StarPrompt::page().toString(QUrl::RemoveScheme).mid(2)));
     box->setIconPixmap(icon);
     box->setStandardButtons(QMessageBox::Ok);
     box->open();

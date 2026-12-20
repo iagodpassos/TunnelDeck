@@ -1329,6 +1329,10 @@
             <translation>Ajuda</translation>
         </message>
         <message>
+            <source>Star TunnelDeck on GitHub</source>
+            <translation>Dar uma Estrela ao TunnelDeck no GitHub</translation>
+        </message>
+        <message>
             <source>About TunnelDeck</source>
             <translation>Sobre o TunnelDeck</translation>
         </message>
@@ -1347,10 +1351,6 @@
         <message>
             <source>The state could not be read</source>
             <translation>Não foi possível ler o estado</translation>
-        </message>
-        <message>
-            <source>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;Every client's VPN in one place, each with its own routes and DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;%3&lt;/p&gt;</source>
-            <translation>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;A VPN de cada cliente num lugar só, cada uma com as suas rotas e o seu DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;%3&lt;/p&gt;</translation>
         </message>
         <message>
             <source>Service unreachable</source>
@@ -1407,6 +1407,10 @@
         <message>
             <source>All clear</source>
             <translation>Tudo certo</translation>
+        </message>
+        <message>
+            <source>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;Every client's VPN in one place, each with its own routes and DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;%3&lt;/p&gt;&lt;p&gt;&lt;a href="%4"&gt;%5&lt;/a&gt;&lt;/p&gt;</source>
+            <translation>&lt;h3&gt;TunnelDeck %1&lt;/h3&gt;&lt;p&gt;A VPN de cada cliente num lugar só, cada uma com as suas rotas e o seu DNS.&lt;/p&gt;&lt;p&gt;%2&lt;/p&gt;&lt;p&gt;%3&lt;/p&gt;&lt;p&gt;&lt;a href="%4"&gt;%5&lt;/a&gt;&lt;/p&gt;</translation>
         </message>
         <message numerus="yes">
             <source>%n thing(s) to look at</source>
@@ -3286,6 +3290,21 @@
         <message>
             <source>A license file could not be used: %1</source>
             <translation>Um arquivo de licença não pôde ser usado: %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>StarStrip</name>
+        <message>
+            <source>Enjoying TunnelDeck? A star on GitHub helps other people find it.</source>
+            <translation>Gostando do TunnelDeck? Uma estrela no GitHub ajuda outras pessoas a encontrá-lo.</translation>
+        </message>
+        <message>
+            <source>Star on GitHub</source>
+            <translation>Estrela no GitHub</translation>
+        </message>
+        <message>
+            <source>Do Not Ask Again</source>
+            <translation>Não Perguntar de Novo</translation>
         </message>
     </context>
     <context>

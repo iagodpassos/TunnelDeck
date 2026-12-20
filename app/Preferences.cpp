@@ -31,6 +31,11 @@ QString key(Notice::Kind kind)
 
 } // namespace
 
+QString Preferences::path()
+{
+    return file();
+}
+
 bool Preferences::notifies(Notice::Kind kind)
 {
     return QSettings(file(), QSettings::IniFormat).value(key(kind), true).toBool();

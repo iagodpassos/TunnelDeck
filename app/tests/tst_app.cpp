@@ -18,6 +18,7 @@
 #include "SamlLogin.h"
 #include "ServiceText.h"
 #include "SettingsStore.h"
+#include "StarPrompt.h"
 #include "SettingsPage.h"
 #include "Translations.h"
 #include "TrayController.h"
@@ -1181,6 +1182,160 @@ private slots:
         QCOMPARE(menuItem(bar, u"File"_s, u"New Connection"_s)->shortcut(), QKeySequence(QKeySequence::New));
         QCOMPARE(menuItem(bar, u"Edit"_s, u"Settings…"_s)->menuRole(), QAction::PreferencesRole);
         QCOMPARE(menuItem(bar, u"File"_s, u"Quit TunnelDeck"_s)->menuRole(), QAction::QuitRole);
+    }
+
+    void asksForAStar()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        QFile::remove(dir + u"/preferences.ini"_s);
+        QDir().mkpath(dir);
+        StarPrompt *star = StarPrompt::instance();
+        QDate day(2026, 3, 2);
+        QList<QUrl> opened;
+        star->setClock([&day] { return day; });
+        star->setOpener([&opened](const QUrl &url) { opened.append(url); });
+        star->reload();
+        const auto back = qScopeGuard([star, dir] {
+            star->finish();
+            star->reload();
+            QFile::remove(dir + u"/preferences.ini"_s);
+        });
+
+        // all quiet: only what is idle or up
+        AppState quiet = m_state;
+        quiet.unmatched.clear();
+        const AppState untidy = quiet;
+        quiet.problems.clear();
+        quiet.leftovers.clear();
+        quiet.profiles.removeIf([](const ConnectionRow &r) {
+            const Theme::Tone tone = Describe::tone(r);
+            return tone != Theme::Tone::Idle && tone != Theme::Tone::Up;
+        });
+        QVERIFY(quiet.profiles.size() >= 2);
+        AppState down = quiet;
+        ConnectionRow &one = down.profiles.last();
+        one.external = false;
+        one.managed = false;
+        one.session.clear();
+        AppState up = down;
+        up.profiles.last().managed = true;
+        up.profiles.last().session = u"connected"_s;
+
+        QuickPanel panel;
+        panel.setState(quiet);
+        panel.show();
+        FakeStore store;
+        HistoryPage page(&store);
+        page.show();
+        QVERIFY(panel.star()->isHidden() && page.star()->isHidden());
+
+        // what was up when the app started does not count
+        star->setState(up);
+        const auto connectTimes = [&](int times) {
+            for (int i = 0; i < times; ++i) {
+                star->setState(down);
+                star->setState(up);
+            }
+        };
+        // enough connections on one day is not enough use
+        connectTimes(StarPrompt::Connections);
+        QVERIFY(!star->due());
+        // nor enough days with too few connections
+        QFile::remove(dir + u"/preferences.ini"_s);
+        for (int i = 0; i < StarPrompt::DaysOfUse; ++i) {
+            day = day.addDays(1);
+            star->setState(up);
+        }
+        connectTimes(StarPrompt::Connections - 1);
+        QVERIFY(!star->due());
+        QVERIFY(panel.star()->isHidden());
+        // the tenth connection: both strips
+        connectTimes(1);
+        QVERIFY(star->due());
+        QVERIFY(panel.star()->isVisible() && page.star()->isVisible());
+        shot(&panel, u"quick-panel-star"_s);
+        shot(&page, u"history-star"_s);
+
+        // never while something asks for the user's eyes
+        AppState busy = up;
+        busy.profiles.first().managed = true;
+        busy.profiles.first().external = false;
+        busy.profiles.first().session = u"failed"_s;
+        star->setState(busy);
+        QVERIFY(!star->due() && panel.star()->isHidden() && page.star()->isHidden());
+        AppState updating = up;
+        updating.service.kind = ServiceState::Kind::Outdated;
+        star->setState(updating);
+        QVERIFY(!star->due());
+        AppState trial = up;
+        trial.license.state = LicenseInfo::State::Trial;
+        trial.license.daysLeft = 10;
+        star->setState(trial);
+        QVERIFY(!star->due());
+        // nor beside what Diagnostics has to show
+        AppState leftovers = up;
+        leftovers.problems = untidy.problems;
+        leftovers.leftovers = untidy.leftovers;
+        QVERIFY(!leftovers.problems.isEmpty() || !leftovers.leftovers.isEmpty());
+        star->setState(leftovers);
+        QVERIFY(!star->due());
+        star->setFailed();
+        QVERIFY(!star->due());
+        star->setState(up);
+        QVERIFY(star->due() && panel.star()->isVisible());
+
+        // seen on three days, unanswered: no more
+        day = day.addDays(1);
+        panel.hide();
+        panel.show();
+        QVERIFY(star->due());
+        day = day.addDays(1);
+        panel.hide();
+        panel.show();
+        QVERIFY(star->due());
+        day = day.addDays(1);
+        star->setState(up);
+        QVERIFY(!star->due());
+        QVERIFY(panel.star()->isHidden() && page.star()->isHidden());
+        QVERIFY(opened.isEmpty());
+
+        // the close is an answer, on either strip, for both
+        QFile::remove(dir + u"/preferences.ini"_s);
+        for (int i = 0; i < StarPrompt::DaysOfUse; ++i) {
+            day = day.addDays(1);
+            star->setState(up);
+        }
+        connectTimes(StarPrompt::Connections);
+        QVERIFY(panel.star()->isVisible() && page.star()->isVisible());
+        QTest::mouseClick(page.star()->closeButton(), Qt::LeftButton);
+        QVERIFY(panel.star()->isHidden() && page.star()->isHidden());
+        day = day.addDays(30);
+        connectTimes(3);
+        QVERIFY(!star->due());
+        QVERIFY(opened.isEmpty());
+
+        // the button hands the page to the browser, closes the panel, and
+        // is an answer too
+        QFile::remove(dir + u"/preferences.ini"_s);
+        for (int i = 0; i < StarPrompt::DaysOfUse; ++i) {
+            day = day.addDays(1);
+            star->setState(up);
+        }
+        connectTimes(StarPrompt::Connections);
+        QVERIFY(panel.star()->isVisible());
+        QTest::mouseClick(panel.star()->button(), Qt::LeftButton);
+        QCOMPARE(opened, QList<QUrl>{QUrl(u"https://github.com/iagodpassos/TunnelDeck"_s)});
+        QVERIFY(!panel.isVisible());
+        QVERIFY(page.star()->isHidden());
+        QVERIFY(!star->due());
+
+        // the Help menu has the page at any time
+        MainWindow window(&store);
+        QAction *item = menuItem(window.menuBar(), u"Help"_s, u"Star TunnelDeck on GitHub"_s);
+        QVERIFY(item);
+        item->trigger();
+        QCOMPARE(opened.size(), 2);
     }
 
     void quickPanel()

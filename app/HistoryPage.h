@@ -10,6 +10,7 @@
 
 class QVBoxLayout;
 class SettingsStore;
+class StarStrip;
 
 namespace Ui {
 class Button;
@@ -97,6 +98,7 @@ public:
     QString emptyText() const;
     // shown while the history is off
     QWidget *offBanner() const;
+    StarStrip *star() const { return m_star; }
 
 signals:
     void settingsRequested();
@@ -148,6 +150,7 @@ private:
     Ui::Switch *m_attempts;
     Ui::Card *m_off;
     Ui::Card *m_summary;
+    StarStrip *m_star;
     Ui::Text *m_total;
     Ui::Text *m_totalMore;
     QVBoxLayout *m_shares;
