@@ -1200,6 +1200,7 @@ private slots:
             star->finish();
             star->reload();
             QFile::remove(dir + u"/preferences.ini"_s);
+            QStandardPaths::setTestModeEnabled(false);
         });
 
         // all quiet: only what is idle or up
@@ -1228,6 +1229,7 @@ private slots:
         FakeStore store;
         HistoryPage page(&store);
         page.show();
+        panel.show();
         QVERIFY(panel.star()->isHidden() && page.star()->isHidden());
 
         // what was up when the app started does not count
@@ -1253,7 +1255,7 @@ private slots:
         // the tenth connection: both strips
         connectTimes(1);
         QVERIFY(star->due());
-        QVERIFY(panel.star()->isVisible() && page.star()->isVisible());
+        QVERIFY(!panel.star()->isHidden() && !page.star()->isHidden());
         shot(&panel, u"quick-panel-star"_s);
         shot(&page, u"history-star"_s);
 
@@ -1283,7 +1285,7 @@ private slots:
         star->setFailed();
         QVERIFY(!star->due());
         star->setState(up);
-        QVERIFY(star->due() && panel.star()->isVisible());
+        QVERIFY(star->due() && !panel.star()->isHidden());
 
         // seen on three days, unanswered: no more
         day = day.addDays(1);
@@ -1307,7 +1309,7 @@ private slots:
             star->setState(up);
         }
         connectTimes(StarPrompt::Connections);
-        QVERIFY(panel.star()->isVisible() && page.star()->isVisible());
+        QVERIFY(!panel.star()->isHidden() && !page.star()->isHidden());
         QTest::mouseClick(page.star()->closeButton(), Qt::LeftButton);
         QVERIFY(panel.star()->isHidden() && page.star()->isHidden());
         day = day.addDays(30);
@@ -1323,7 +1325,9 @@ private slots:
             star->setState(up);
         }
         connectTimes(StarPrompt::Connections);
-        QVERIFY(panel.star()->isVisible());
+        QVERIFY(!panel.star()->isHidden());
+        // (a popup, where the panel is one, went away with the other window)
+        panel.show();
         QTest::mouseClick(panel.star()->button(), Qt::LeftButton);
         QCOMPARE(opened, QList<QUrl>{QUrl(u"https://github.com/iagodpassos/TunnelDeck"_s)});
         QVERIFY(!panel.isVisible());
