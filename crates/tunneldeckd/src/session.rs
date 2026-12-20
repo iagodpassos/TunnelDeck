@@ -17,6 +17,7 @@ use tokio::time::{MissedTickBehavior, interval, sleep, timeout};
 use tunneldeck_core::apply::{self, Action, Routing, Warning};
 use tunneldeck_core::forti;
 use tunneldeck_core::forti::output::{self as fortiout, Offer, Prompt};
+use tunneldeck_core::history::{EndReason, Event, Settings};
 use tunneldeck_core::ipc::{ErrorCode, StackRequest};
 use tunneldeck_core::openvpn::mgmt::{self, Line, Password, State, StateName};
 use tunneldeck_core::openvpn::{config, push};
@@ -28,6 +29,7 @@ use tunneldeck_core::validate;
 use tunneldeck_sys::net::Net;
 use zeroize::Zeroizing;
 
+use crate::history::{History, Page};
 use crate::journal::{Entry, Journal};
 use crate::launch::{self, Input, Io, Launcher, Output, Spec, program};
 use crate::layout::{Layout, private_dir};
@@ -46,6 +48,8 @@ const STARTUP: Duration = Duration::from_secs(30);
 const STOPPING: Duration = Duration::from_secs(10);
 /// For the user to type a one-time code.
 const CODE_WAIT: Duration = Duration::from_secs(120);
+/// How often the history is told that the service runs, with a tunnel up.
+const BEAT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
@@ -74,6 +78,7 @@ pub struct Manager {
     net: Arc<dyn Net>,
     launcher: Launcher,
     journal: Journal,
+    history: History,
     layout: Layout,
     sessions: Mutex<BTreeMap<String, Handle>>,
     generation: AtomicU64,
@@ -97,10 +102,12 @@ impl Manager {
     pub fn new(net: Arc<dyn Net>, launcher: Launcher, layout: Layout) -> io::Result<Arc<Self>> {
         layout.create()?;
         let journal = Journal::open(&layout.journal())?;
+        let history = History::open(&layout.history)?;
         Ok(Arc::new(Self {
             net,
             launcher,
             journal,
+            history,
             layout,
             sessions: Mutex::new(BTreeMap::new()),
             generation: AtomicU64::new(0),
@@ -135,6 +142,42 @@ impl Manager {
         self.changes.send_modify(|n| *n = n.wrapping_add(1));
     }
 
+    pub fn history(&self, from: u64, to: u64) -> Page {
+        self.history.read(from, to)
+    }
+
+    pub fn history_settings(&self, enabled: Option<bool>, keep_months: Option<u32>) -> Result<Settings, String> {
+        self.history.set(enabled, keep_months)
+    }
+
+    pub fn clear_history(&self) -> Result<(), String> {
+        self.history.clear().map_err(|e| format!("the history could not be erased: {e}"))
+    }
+
+    /// For as long as the service runs: notes that it does while a tunnel
+    /// is up, and lets go of the months past what is kept.
+    pub async fn keep_history(self: Arc<Self>) {
+        let mut tick = interval(BEAT);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut beats = 0u32;
+        loop {
+            tick.tick().await;
+            let (live, at) = (!self.lock().is_empty(), tunneldeck_core::session::now());
+            let mgr = self.clone();
+            let prune = beats.is_multiple_of(60);
+            blocking(move || {
+                if live {
+                    mgr.history.beat(at);
+                }
+                if prune {
+                    mgr.history.prune();
+                }
+            })
+            .await;
+            beats = beats.wrapping_add(1);
+        }
+    }
+
     pub fn connect(
         self: &Arc<Self>,
         id: String,
@@ -148,7 +191,7 @@ impl Manager {
             return Err(ConnectError::Refused("the name is empty, too long or has control characters".into()));
         }
         routing.validate().map_err(|e| refused(&e))?;
-        let (prepared, kind, dropped, username, password) = match stack {
+        let (prepared, kind, dropped, username, password, gateways) = match stack {
             StackRequest::OpenVpn { config: text, username, password } => {
                 let sanitized = config::sanitize(text.expose()).map_err(|e| refused(&e))?;
                 drop(text);
@@ -157,21 +200,25 @@ impl Manager {
                         "the server asks for a username and password, and none came".into(),
                     ));
                 }
-                (Prepared::OpenVpn(Zeroizing::new(sanitized.text)), Stack::OpenVpn, sanitized.dropped, username, password)
+                // openvpn tells which of its servers it reached
+                let prepared = Prepared::OpenVpn(Zeroizing::new(sanitized.text));
+                (prepared, Stack::OpenVpn, sanitized.dropped, username, password, (None, None))
             }
             StackRequest::Forti { gateway, username, password } => {
                 let text = gateway.render(username.expose()).map_err(|e| refused(&e))?;
                 forti::config::password(password.expose()).map_err(|e| refused(&e))?;
-                (Prepared::Forti(Zeroizing::new(text)), Stack::Forti, Vec::new(), Some(username), Some(password))
+                let host = Some(gateway.host.clone());
+                (Prepared::Forti(Zeroizing::new(text)), Stack::Forti, Vec::new(), Some(username), Some(password), (host, None))
             }
             StackRequest::Ipsec { gateway, username, password, psk } => {
                 let plan = ipsec::Plan::new(&id, &gateway, &username, &password, &psk).map_err(|e| refused(&e))?;
-                (Prepared::Ipsec(plan), Stack::Ipsec, Vec::new(), None, None)
+                (Prepared::Ipsec(plan), Stack::Ipsec, Vec::new(), None, None, (Some(gateway.host), gateway.host_backup))
             }
             StackRequest::Cisco { gateway, cookie } => {
                 gateway.validate().map_err(|e| refused(&e))?;
                 tunneldeck_core::openconnect::cookie(cookie.expose()).map_err(|e| refused(&e))?;
-                (Prepared::Cisco { gateway, cookie }, Stack::Cisco, Vec::new(), None, None)
+                let host = host_of(&gateway.url);
+                (Prepared::Cisco { gateway, cookie }, Stack::Cisco, Vec::new(), None, None, (host, None))
             }
         };
         self.launcher.check(kind).map_err(ConnectError::Unavailable)?;
@@ -218,6 +265,9 @@ impl Manager {
             Stack::Ipsec => self.layout.charon(&id).vici,
             _ => self.layout.socket(&id),
         };
+        let at = tunneldeck_core::session::now();
+        let mark = format!("{id}-{at}-{generation}");
+        let attempt = Event::Attempt { at, session: mark.clone(), profile: id.clone(), name: name.clone(), stack: kind };
         let entry = Entry {
             socket,
             id: id.clone(),
@@ -230,9 +280,11 @@ impl Manager {
             pushed: None,
             ipsec: None,
             nonce: None,
+            history: self.history.begin(&attempt).then_some(mark),
         };
         let ends = Ends { info: info_tx, stop: stop_rx, answers: answer_rx };
-        let session = Session::new(self.clone(), generation, entry, ends, username, password);
+        let mut session = Session::new(self.clone(), generation, entry, ends, username, password);
+        (session.gateway, session.backup_gateway) = gateways;
         // the lock is held until the handle is in: the task cannot remove
         // itself before
         let task = tokio::spawn(session.run(Start::Fresh(prepared))).abort_handle();
@@ -308,9 +360,11 @@ impl Manager {
     /// Takes back the tunnels a previous run of the service left up, and
     /// undoes what those that ended left behind.
     pub async fn recover(self: &Arc<Self>) {
+        let mut taken = BTreeSet::new();
         for entry in self.journal.load_all() {
             let alive = matches!((entry.pid, entry.started), (Some(p), Some(s)) if self.launcher.alive(p, s));
             if alive {
+                taken.extend(entry.history.clone());
                 eprintln!("{}: taking the running tunnel back", entry.id);
                 let mut info = SessionInfo::new(&entry.id, &entry.name, entry.stack);
                 info.discovery = entry.routing.is_discovery();
@@ -332,6 +386,9 @@ impl Manager {
                 session.finish().await;
             }
         }
+        // those that ended while the service was not there to see
+        let mgr = self.clone();
+        blocking(move || mgr.history.close_stale(&taken)).await;
     }
 
     /// Ends every tunnel the journal knows of and undoes its changes; for
@@ -457,6 +514,12 @@ struct Session {
     expired: bool,
     /// The failure is the gateway refusing the credentials.
     refused: bool,
+    /// For the history: the gateway it goes through, the one tried when
+    /// that does not answer, the address it got, and whether it was ever up.
+    gateway: Option<String>,
+    backup_gateway: Option<String>,
+    address: Option<Ipv4Addr>,
+    was_up: bool,
 }
 
 impl Session {
@@ -484,6 +547,10 @@ impl Session {
             stopping: false,
             expired: false,
             refused: false,
+            gateway: None,
+            backup_gateway: None,
+            address: None,
+            was_up: false,
         }
     }
 
@@ -500,14 +567,65 @@ impl Session {
 
     /// What clients see of it; they hear of it only if something changed.
     fn update(&self, f: impl FnOnce(&mut SessionInfo)) {
+        let mut turned = None;
         let modified = self.info.send_if_modified(|i| {
             let before = i.clone();
             f(i);
+            if i.state != before.state {
+                turned = Some((before.state.clone(), i.clone()));
+            }
             *i != before
         });
         if modified {
             self.mgr.changed();
         }
+        if let Some((before, after)) = turned {
+            self.note(&before, &after);
+        }
+    }
+
+    /// Writes down, when this connection is in the history, that it came up
+    /// or dropped.
+    fn note(&self, before: &SessionState, after: &SessionInfo) {
+        let Some(session) = self.entry.history.clone() else { return };
+        let at = after.since;
+        let event = match (before, &after.state) {
+            (SessionState::Connected, SessionState::Reconnecting { reason }) => {
+                Event::Down { at, session, reason: reason.clone() }
+            }
+            (SessionState::Connected, SessionState::Starting | SessionState::Connecting { .. } | SessionState::NeedsCode { .. }) => {
+                Event::Down { at, session, reason: "connection lost".into() }
+            }
+            (_, SessionState::Connected) => Event::Up {
+                at,
+                session,
+                gateway: self.gateway.clone(),
+                address: self.address,
+                iface: after.iface.clone(),
+                routes: after.routes.len().try_into().unwrap_or(u32::MAX),
+            },
+            _ => return,
+        };
+        self.mgr.history.add(&event);
+    }
+
+    /// Writes down how it ended. Not for one only being cleaned up after:
+    /// the service was not there when it ended.
+    fn note_end(&self) {
+        let Some(session) = self.entry.history.clone().filter(|_| self.generation != u64::MAX) else { return };
+        let reason = if self.stopping && self.failure.is_none() {
+            EndReason::User
+        } else if self.expired {
+            EndReason::Expired
+        } else if self.was_up {
+            EndReason::Dropped
+        } else if self.refused {
+            EndReason::Refused
+        } else {
+            EndReason::Failed
+        };
+        let detail = self.failure.clone().filter(|_| reason != EndReason::User);
+        self.mgr.history.add(&Event::End { at: tunneldeck_core::session::now(), session, reason, detail });
     }
 
     fn set_state(&self, state: SessionState) {
@@ -972,6 +1090,7 @@ impl Session {
         if let Err(e) = kept {
             eprintln!("{id}: journal: {e}");
         }
+        self.note_end();
         if self.stopping && self.failure.is_none() {
             self.mgr.forget(&id, self.generation);
         } else {
@@ -1053,7 +1172,12 @@ impl Session {
 
     async fn on_state(&mut self, state: State) -> bool {
         match state.name {
-            StateName::Connected => self.on_connected(state.local).await,
+            StateName::Connected => {
+                if let Some(remote) = state.remote {
+                    self.gateway = Some(remote.to_string());
+                }
+                self.on_connected(state.local).await
+            }
             StateName::Reconnecting => {
                 self.connected = false;
                 let reason = if state.detail.is_empty() { "connection lost".to_owned() } else { state.detail };
@@ -1118,6 +1242,8 @@ impl Session {
             self.update(|i| i.warnings.extend(warnings));
         }
         self.connected = true;
+        self.was_up = true;
+        self.address = local.or(self.address);
         self.publish();
         self.set_state(SessionState::Connected);
         true
@@ -1218,6 +1344,13 @@ impl Session {
     }
 }
 
+/// The host of an `https://host[:port]/path` address.
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    (!host.is_empty()).then(|| host.to_owned())
+}
+
 async fn send(write: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> bool {
     write.write_all(bytes).await.is_ok()
 }
@@ -1270,7 +1403,8 @@ pub mod tests {
         let net = Arc::new(FakeNet::new(table(), Vec::new()));
         // charon's files apart, as the service has them on Linux
         let charon = cfg!(target_os = "linux").then(|| dir.join("run"));
-        let layout = Layout { run: dir.join("run"), logs: dir.join("logs"), log_owner: None, charon };
+        let layout =
+            Layout { run: dir.join("run"), logs: dir.join("logs"), log_owner: None, charon, history: dir.join("history") };
         let mgr = Manager::new(net.clone(), Launcher::Sim(Sim::new(net.clone())), layout).unwrap();
         Fixture { mgr, net, dir }
     }
@@ -1562,6 +1696,63 @@ pub mod tests {
         assert!(s.refused);
         assert!(f.net.state().done.is_empty());
         assert!(f.mgr.journal.load_all().is_empty());
+    }
+
+    #[tokio::test]
+    async fn writes_the_history_down() {
+        let f = fixture();
+        let all = |mgr: &Manager| mgr.history(0, u64::MAX).records;
+        // refused: an attempt that never came up
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("wrong")).unwrap();
+        until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await;
+        f.mgr.disconnect("acme").unwrap();
+        // up, then disconnected on request
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("pw")).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        assert_eq!(all(&f.mgr)[1].ended, None);
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+        let records = all(&f.mgr);
+        assert_eq!(records.len(), 2);
+        assert_eq!((records[0].end, records[0].connected), (Some(EndReason::Refused), None));
+        assert_eq!(records[0].detail.as_deref(), Some("the gateway refused the username, password or code"));
+        let r = &records[1];
+        assert_eq!((r.profile.as_str(), r.name.as_str(), r.stack), ("acme", "Acme", Stack::Forti));
+        assert_eq!((r.end, r.detail.as_deref()), (Some(EndReason::User), None));
+        assert!(r.connected.is_some() && r.iface.is_some() && r.address.is_some() && r.routes > 0, "{r:?}");
+        assert_eq!(r.gateway.as_deref(), Some("vpn.example.com"));
+
+        // the service restarts with one up: taken back, the same record
+        f.mgr.connect("beta".into(), "Beta".into(), routing(), request("pw")).unwrap();
+        until(&f.mgr, "beta", |s| state(s) == Some(&SessionState::Connected)).await;
+        f.mgr.abandon_all();
+        let Launcher::Sim(sim) = &f.mgr.launcher else { unreachable!() };
+        let again = Manager::new(f.net.clone(), Launcher::Sim(sim.clone()), f.mgr.layout.clone()).unwrap();
+        again.recover().await;
+        until(&again, "beta", |s| state(s) == Some(&SessionState::Connected)).await;
+        let records = all(&again);
+        assert_eq!(records.len(), 3);
+        assert_eq!((records[2].ended, records[2].drops.len()), (None, 0));
+
+        // the computer restarts: nothing of it runs any more
+        again.abandon_all();
+        let fresh = Manager::new(f.net.clone(), Launcher::Sim(Sim::new(f.net.clone())), f.mgr.layout.clone()).unwrap();
+        fresh.recover().await;
+        let records = all(&fresh);
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[2].end, Some(EndReason::Stopped));
+
+        // off: nothing new is written down, and it says so
+        fresh.history_settings(Some(false), None).unwrap();
+        fresh.connect("acme".into(), "Acme".into(), routing(), forti_request("pw")).unwrap();
+        until(&fresh, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        fresh.disconnect("acme").unwrap();
+        until(&fresh, "acme", |s| s.is_none()).await;
+        let page = fresh.history(0, u64::MAX);
+        assert_eq!(page.records.len(), 3);
+        assert_eq!(page.marks.len(), 1);
+        fresh.clear_history().unwrap();
+        assert!(fresh.history(0, u64::MAX).records.is_empty());
     }
 
     #[tokio::test]

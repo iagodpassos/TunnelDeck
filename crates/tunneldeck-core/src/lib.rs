@@ -6,6 +6,7 @@ pub mod audit;
 pub mod cidr;
 pub mod cisco;
 pub mod forti;
+pub mod history;
 pub mod import;
 pub mod ipc;
 pub mod ipsec;

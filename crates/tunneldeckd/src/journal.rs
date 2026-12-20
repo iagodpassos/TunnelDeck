@@ -41,6 +41,10 @@ pub struct Entry {
     /// again after a restart.
     #[serde(default)]
     pub nonce: Option<String>,
+    /// What ties its lines in the history together, when it is written
+    /// down there.
+    #[serde(default)]
+    pub history: Option<String>,
 }
 
 pub struct Journal {
@@ -114,6 +118,7 @@ mod tests {
             pushed: None,
             ipsec: None,
             nonce: None,
+            history: None,
         }
     }
 

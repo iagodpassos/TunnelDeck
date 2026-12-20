@@ -1,6 +1,7 @@
 //! The root service.
 
 mod config;
+mod history;
 mod journal;
 mod launch;
 mod layout;
@@ -161,6 +162,7 @@ fn run() -> anyhow::Result<()> {
             Manager::new(Arc::new(System), Launcher::Real(Box::new(policy.tools.clone())), layout)?
         };
         manager.recover().await;
+        tokio::spawn(manager.clone().keep_history());
         eprintln!("tunneldeckd {} listening on {}", env!("CARGO_PKG_VERSION"), socket.display());
         tokio::select! {
             result = server::serve(listener, policy, manager) => result?,

@@ -192,6 +192,18 @@ fn respond(request: Request, authorized: bool, greeted: &mut bool, shared: &Shar
         Request::Clean {} => Response::Cleaned { removed: shared.manager.clean() },
         // the waiting is done by then
         Request::Watch { .. } => Response::Changed { changes: shared.manager.changes() },
+        Request::History { from, to } => {
+            let page = shared.manager.history(from, to);
+            Response::History { records: page.records, marks: page.marks, truncated: page.truncated }
+        }
+        Request::HistorySettings { enabled, keep_months } => match shared.manager.history_settings(enabled, keep_months) {
+            Ok(s) => Response::HistorySettings { enabled: s.enabled, keep_months: s.keep_months },
+            Err(e) => refuse(ErrorCode::Refused, &e),
+        },
+        Request::HistoryClear {} => match shared.manager.clear_history() {
+            Ok(()) => Response::Accepted {},
+            Err(e) => refuse(ErrorCode::Unavailable, &e),
+        },
     }
 }
 

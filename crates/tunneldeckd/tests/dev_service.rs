@@ -166,3 +166,24 @@ fn connects_a_simulated_tunnel() {
     assert!(tunneldeck_client::service::watch(&endpoint, seen).unwrap() > seen);
     assert!(Instant::now() < deadline);
 }
+
+#[test]
+fn keeps_the_history_as_set() {
+    use tunneldeck_client::history;
+    let service = Service::start("hist");
+    let endpoint = Endpoint::dev(service.socket());
+    let found = history::read(&endpoint, 0, u64::MAX).unwrap();
+    assert!(found.records.is_empty() && found.marks.is_empty());
+    assert_eq!((found.enabled, found.keep_months), (true, 3));
+    let set = history::set(&endpoint, Some(false), Some(12)).unwrap();
+    assert_eq!((set.enabled, set.keep_months), (false, 12));
+    assert!(history::set(&endpoint, None, Some(100_000)).is_err());
+    // switching it off is itself written down, and survives an erasing
+    assert_eq!(history::read(&endpoint, 0, u64::MAX).unwrap().marks.len(), 1);
+    history::clear(&endpoint).unwrap();
+    let after = history::read(&endpoint, 0, u64::MAX).unwrap();
+    assert_eq!((after.enabled, after.keep_months, after.marks.len()), (false, 12, 1));
+    // its files are the service's alone
+    let dir = service.dir.join("history");
+    assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+}

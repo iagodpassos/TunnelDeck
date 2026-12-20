@@ -17,6 +17,9 @@ pub struct Layout {
     /// Where charon's own files go, by name, when it may not get into
     /// `run` (see [`Layout::charon`]).
     pub charon: Option<PathBuf>,
+    /// The history of the connections: kept across restarts of the
+    /// computer, and root's alone.
+    pub history: PathBuf,
 }
 
 /// What charon reads, listens on and writes.
@@ -35,6 +38,7 @@ impl Layout {
                 logs: "/Library/Logs/TunnelDeck".into(),
                 log_owner: None,
                 charon: None,
+                history: "/Library/Application Support/TunnelDeck/history".into(),
             }
         } else {
             Self {
@@ -42,6 +46,7 @@ impl Layout {
                 logs: "/var/log/tunneldeck".into(),
                 log_owner: None,
                 charon: Some("/run".into()),
+                history: "/var/lib/tunneldeck/history".into(),
             }
         }
     }
@@ -50,7 +55,7 @@ impl Layout {
     pub fn dev(socket: &Path) -> Self {
         let base = socket.parent().unwrap_or(Path::new(".")).to_owned();
         let charon = cfg!(target_os = "linux").then(|| base.join("state"));
-        Self { run: base.join("state"), logs: base.join("logs"), log_owner: None, charon }
+        Self { run: base.join("state"), logs: base.join("logs"), log_owner: None, charon, history: base.join("history") }
     }
 
     pub fn journal(&self) -> PathBuf {

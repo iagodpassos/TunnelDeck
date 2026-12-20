@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::apply::Routing;
 use crate::forti::config::Gateway;
+use crate::history::{Mark, Record};
 use crate::secret::Secret;
 use crate::session::SessionInfo;
 
@@ -21,7 +22,9 @@ use crate::session::SessionInfo;
 /// 6: `clean`, for what dead sessions left behind.
 /// 7: `watch`, to hear of changes as they happen.
 /// 8: IPsec over IKEv2 too (`ike_version`), with EAP-MSCHAPv2.
-pub const PROTOCOL_VERSION: u32 = 8;
+/// 9: the history of the connections (`history`, `history_settings`,
+///    `history_clear`).
+pub const PROTOCOL_VERSION: u32 = 9;
 pub const MAX_FRAME: usize = 1 << 20;
 
 /// The service's configuration, which the installer writes as root: who may
@@ -70,6 +73,19 @@ pub enum Request {
     /// (at once, if it is not already), or after a while without any: the
     /// client then reads the sessions again, and watches from the new count.
     Watch { since: u64 },
+    /// The connections that were up, or tried, at some point of `from..=to`
+    /// (seconds since the epoch), as the service wrote them down.
+    History { from: u64, to: u64 },
+    /// Whether the connections are written down and for how long they are
+    /// kept; what is given changes, and the answer is how it stands.
+    HistorySettings {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enabled: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keep_months: Option<u32>,
+    },
+    /// Erases the history. What lasts is written down again from here on.
+    HistoryClear {},
 }
 
 /// What a stack needs to connect, from the client: the service reads no
@@ -142,6 +158,18 @@ pub enum Response {
     /// To `watch`: the count of changes now.
     Changed {
         changes: u64,
+    },
+    History {
+        /// Oldest first.
+        records: Vec<Record>,
+        marks: Vec<Mark>,
+        /// There were more than fit in an answer: the oldest were left out.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        truncated: bool,
+    },
+    HistorySettings {
+        enabled: bool,
+        keep_months: u32,
     },
     Error { code: ErrorCode, message: String },
 }
@@ -309,6 +337,23 @@ mod tests {
             "stack":{"kind":"ipsec","gateway":{"host":"h","subnets":[],"ike":"a","esp":"b","updown":"/tmp/x"},
             "username":"u","password":"p","psk":"k"}}}"#;
         assert!(decode::<RequestFrame>(extra).is_err());
+    }
+
+    #[test]
+    fn history_wire_format() {
+        let req: RequestFrame = decode(br#"{"id":6,"request":{"op":"history","from":10,"to":20}}"#).unwrap();
+        assert_eq!(req.request, Request::History { from: 10, to: 20 });
+        let read: RequestFrame = decode(br#"{"id":7,"request":{"op":"history_settings"}}"#).unwrap();
+        assert_eq!(read.request, Request::HistorySettings { enabled: None, keep_months: None });
+        let set: RequestFrame = decode(br#"{"id":8,"request":{"op":"history_settings","keep_months":6}}"#).unwrap();
+        assert_eq!(set.request, Request::HistorySettings { enabled: None, keep_months: Some(6) });
+        let resp = ResponseFrame { id: 8, response: Response::HistorySettings { enabled: true, keep_months: 6 } };
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"id":8,"response":{"result":"history_settings","enabled":true,"keep_months":6}}"#
+        );
+        let empty = Response::History { records: vec![], marks: vec![], truncated: false };
+        assert_eq!(serde_json::to_string(&empty).unwrap(), r#"{"result":"history","records":[],"marks":[]}"#);
     }
 
     #[test]

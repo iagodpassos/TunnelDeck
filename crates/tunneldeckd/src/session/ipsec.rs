@@ -257,6 +257,11 @@ impl Session {
         self.entry.pushed = Some(pushed.clone());
         self.update(|i| i.pushed = Some(pushed));
         st.reconciled = Some(Instant::now());
+        if sa.conn.ends_with("-bkp")
+            && let Some(backup) = self.backup_gateway.clone()
+        {
+            self.gateway = Some(backup);
+        }
         self.on_connected(st.local).await
     }
 
