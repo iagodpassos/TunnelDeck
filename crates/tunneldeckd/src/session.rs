@@ -38,8 +38,10 @@ mod ipsec;
 const MAX_SESSIONS: usize = 16;
 /// How often the routes are checked against the system.
 const RECONCILE: Duration = Duration::from_secs(3);
-/// For openvpn to open its management socket.
-const STARTUP: Duration = Duration::from_secs(10);
+/// For openvpn to open its management socket, or charon the one it is told
+/// through. Long: the first run after the tools are copied has macOS look at
+/// charon and each of its libraries, some 11 s on an Apple silicon Mac.
+const STARTUP: Duration = Duration::from_secs(30);
 /// For openvpn to stop once asked.
 const STOPPING: Duration = Duration::from_secs(10);
 /// For the user to type a one-time code.
