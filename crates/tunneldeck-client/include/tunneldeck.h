@@ -98,6 +98,23 @@ char *td_clean(void);
  * {"ok": false, "error": "..."}; release it with td_string_free. */
 char *td_watch(uint64_t since);
 
+/* The history of the connections the service keeps: those that were up, or
+ * tried, at some point of from..=to (seconds since the epoch), oldest first,
+ * and how the history is set: {"ok": true, "records": [...], "marks": [...],
+ * "truncated": bool, "enabled": bool, "keep_months": n} (docs/ipc.md), or
+ * {"ok": false, "error": "..."}. Release it with td_string_free. */
+char *td_history(uint64_t from, uint64_t to);
+
+/* Switches the history on (enabled 1) or off (0) and sets for how many months
+ * it is kept (0: for ever); a negative value leaves that one as it is.
+ * Returns how it stands, {"ok": true, "enabled": bool, "keep_months": n}, or
+ * {"ok": false, "error": "..."}. Release it with td_string_free. */
+char *td_history_settings(int32_t enabled, int32_t keep_months);
+
+/* Erases the history, but for the connections that still last: {"ok": true}
+ * or {"ok": false, "error": "..."}. Release it with td_string_free. */
+char *td_history_clear(void);
+
 /* A SAML login in progress. */
 typedef struct TdSamlLogin TdSamlLogin;
 

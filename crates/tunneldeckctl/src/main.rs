@@ -122,6 +122,32 @@ enum Cmd {
         #[arg(long)]
         socket: Option<PathBuf>,
     },
+    /// Show the connections of the last days as the service wrote them
+    /// down, or change how it keeps them
+    History {
+        /// How far back to show
+        #[arg(long, default_value_t = 90)]
+        days: u32,
+        /// Only this profile's
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        json: bool,
+        /// Write the connections down from now on
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+        /// Stop writing them down; what there is stays
+        #[arg(long)]
+        disable: bool,
+        /// Keep this many months (0: for ever)
+        #[arg(long, value_name = "MONTHS")]
+        keep: Option<u32>,
+        /// Erase the history
+        #[arg(long)]
+        clear: bool,
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
     /// Check the programs TunnelDeck depends on
     Doctor,
     /// Show the license, or install or remove this user's
@@ -165,6 +191,15 @@ fn main() -> ExitCode {
         Cmd::Answer { profile, socket } => answer(&profile, &endpoint(socket)),
         Cmd::Disconnect { profile, socket } => disconnect_profile(&profile, &endpoint(socket)),
         Cmd::Sessions { json, socket } => sessions(json, &endpoint(socket)),
+        Cmd::History { days, profile, json, enable, disable, keep, clear, socket } => {
+            let enabled = if enable { Some(true) } else { disable.then_some(false) };
+            let endpoint = endpoint(socket);
+            if enabled.is_some() || keep.is_some() || clear {
+                history_change(enabled, keep, clear, &endpoint)
+            } else {
+                history(days, profile.as_deref(), json, &endpoint)
+            }
+        }
         Cmd::Doctor => doctor(),
         Cmd::License(LicenseCmd::Status) => license_status(),
         Cmd::License(LicenseCmd::Install { file }) => license_install(&file),
@@ -296,6 +331,125 @@ fn clean(endpoint: &Endpoint) -> anyhow::Result<bool> {
         outln!("stayed: {f}");
     }
     Ok(done.failed.is_empty())
+}
+
+/// A moment in this computer's time, as `2026-12-20 11:22`.
+fn local_time(at: u64) -> String {
+    let secs = libc::time_t::try_from(at).unwrap_or(0);
+    // SAFETY: both structures are this function's, and the format is a C
+    // string that fits the buffer.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        let mut buf = [0u8; 32];
+        if libc::localtime_r(&secs, &mut tm).is_null() {
+            return at.to_string();
+        }
+        let n = libc::strftime(buf.as_mut_ptr().cast(), buf.len(), c"%Y-%m-%d %H:%M".as_ptr(), &tm);
+        String::from_utf8_lossy(&buf[..n]).into_owned()
+    }
+}
+
+/// `3 h 05 min`, or `45 s` under a minute.
+fn span(secs: u64) -> String {
+    match (secs / 3600, secs % 3600 / 60) {
+        (0, 0) => format!("{secs} s"),
+        (0, m) => format!("{m} min"),
+        (h, m) => format!("{h} h {m:02} min"),
+    }
+}
+
+fn days_of(days: u32) -> String {
+    if days == 1 { "day".into() } else { format!("{days} days") }
+}
+
+fn history_settings_line(enabled: bool, keep_months: u32) -> String {
+    let kept = match keep_months {
+        0 => "kept for ever".to_owned(),
+        1 => "kept for a month".to_owned(),
+        n => format!("kept for {n} months"),
+    };
+    format!("History: {}, {kept}", if enabled { "on" } else { "off" })
+}
+
+fn history(days: u32, profile: Option<&str>, json: bool, endpoint: &Endpoint) -> anyhow::Result<bool> {
+    use tunneldeck_core::history::{EndReason, Mark};
+    let now = tunneldeck_core::session::now();
+    let from = now.saturating_sub(u64::from(days) * 86_400);
+    let mut found = tunneldeck_client::history::read(endpoint, from, u64::MAX)?;
+    if let Some(profile) = profile {
+        found.records.retain(|r| r.profile == profile);
+    }
+    if json {
+        outln!("{}", serde_json::to_string_pretty(&found)?);
+        return Ok(true);
+    }
+    outln!("{}", history_settings_line(found.enabled, found.keep_months));
+    if found.truncated {
+        outln!("There is more than fits: the oldest are left out, ask for fewer days.");
+    }
+    for mark in &found.marks {
+        match mark {
+            Mark::Recording { at, enabled } => {
+                outln!("{}  the history was switched {}", local_time(*at), if *enabled { "on" } else { "off" })
+            }
+            Mark::Cleared { at } => outln!("{}  the history was erased", local_time(*at)),
+        }
+    }
+    if found.records.is_empty() {
+        outln!("No connections in the last {}.", days_of(days));
+        return Ok(true);
+    }
+    let mut total = BTreeMap::<&str, u64>::new();
+    for r in &found.records {
+        *total.entry(r.name.as_str()).or_default() += r.connected_secs;
+        let end = match (r.ended, r.end) {
+            (None, _) => "still up".to_owned(),
+            (Some(at), reason) => {
+                let why = match reason {
+                    Some(EndReason::User) | None => "disconnected",
+                    Some(EndReason::Dropped) => "dropped",
+                    Some(EndReason::Expired) => "expired",
+                    Some(EndReason::Failed) => "failed",
+                    Some(EndReason::Refused) => "refused",
+                    Some(EndReason::Stopped) => "service or computer stopped",
+                };
+                format!("{}  {why}", local_time(at))
+            }
+        };
+        let up = if r.connected.is_some() { span(r.connected_secs) } else { "never up".to_owned() };
+        outln!("{}  {}  {up}  until {end}", local_time(r.connected.unwrap_or(r.began)), r.name);
+        let mut facts = Vec::new();
+        facts.extend(r.gateway.as_ref().map(|g| format!("gateway {g}")));
+        facts.extend(r.address.map(|a| format!("address {a}")));
+        facts.extend(r.iface.as_ref().map(|i| format!("{i}, {} route(s)", r.routes)));
+        if !facts.is_empty() {
+            outln!("    {}", facts.join(", "));
+        }
+        if let Some(detail) = &r.detail {
+            outln!("    {detail}");
+        }
+        for d in &r.drops {
+            match d.back {
+                Some(back) => outln!("    dropped {} for {}: {}", local_time(d.at), span(back.saturating_sub(d.at)), d.reason),
+                None => outln!("    dropped {}: {}", local_time(d.at), d.reason),
+            }
+        }
+    }
+    outln!("Connected, in the last {}:", days_of(days));
+    for (name, secs) in total {
+        outln!("  {name}: {}", span(secs));
+    }
+    Ok(true)
+}
+
+fn history_change(enabled: Option<bool>, keep: Option<u32>, clear: bool, endpoint: &Endpoint) -> anyhow::Result<bool> {
+    if clear {
+        tunneldeck_client::history::clear(endpoint)?;
+        outln!("The history was erased.");
+    }
+    let now = tunneldeck_client::history::set(endpoint, enabled, keep)?;
+    outln!("{}", history_settings_line(now.enabled, now.keep_months));
+    Ok(true)
 }
 
 fn snapshot_path(name: &str) -> anyhow::Result<PathBuf> {

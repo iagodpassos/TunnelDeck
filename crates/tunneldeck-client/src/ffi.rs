@@ -20,7 +20,7 @@ use zeroize::Zeroize;
 use crate::saml::Login;
 use crate::service::{self, Endpoint, Status};
 use crate::vault::VaultError;
-use crate::{clean, collect, connect, credential, doctor, license, paths, settings, store, vault};
+use crate::{clean, collect, connect, credential, doctor, history, license, paths, settings, store, vault};
 
 #[derive(Serialize)]
 struct State {
@@ -167,6 +167,50 @@ pub extern "C" fn td_clean() -> *mut c_char {
 pub extern "C" fn td_watch(since: u64) -> *mut c_char {
     guarded(|| match service::watch(&Endpoint::from_environment(), since) {
         Ok(changes) => json!({"ok": true, "changes": changes}).to_string(),
+        Err(e) => failure(e),
+    })
+}
+
+/// The history of the connections the service keeps: those that were up,
+/// or tried, at some point of `from..=to` (seconds since the epoch), oldest
+/// first, and how the history is set.
+///
+/// Returns `{"ok": true, "records": [...], "marks": [...], "truncated": bool,
+/// "enabled": bool, "keep_months": n}` (docs/ipc.md) or `{"ok": false,
+/// "error": "..."}`; release it with [`td_string_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn td_history(from: u64, to: u64) -> *mut c_char {
+    guarded(|| match history::read(&Endpoint::from_environment(), from, to) {
+        Ok(found) => success(&found),
+        Err(e) => failure(e),
+    })
+}
+
+/// Switches the history on (`enabled` 1) or off (0), and sets for how many
+/// months it is kept (0: for ever); a negative value leaves that one as it
+/// is. Switching it off keeps what there is.
+///
+/// Returns `{"ok": true, "enabled": bool, "keep_months": n}`, how it stands,
+/// or `{"ok": false, "error": "..."}`; release it with [`td_string_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn td_history_settings(enabled: i32, keep_months: i32) -> *mut c_char {
+    guarded(|| {
+        let enabled = (enabled >= 0).then_some(enabled != 0);
+        match history::set(&Endpoint::from_environment(), enabled, u32::try_from(keep_months).ok()) {
+            Ok(settings) => success(&settings),
+            Err(e) => failure(e),
+        }
+    })
+}
+
+/// Erases the history, but for the connections that still last.
+///
+/// Returns `{"ok": true}` or `{"ok": false, "error": "..."}`; release it with
+/// [`td_string_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn td_history_clear() -> *mut c_char {
+    guarded(|| match history::clear(&Endpoint::from_environment()) {
+        Ok(()) => json!({"ok": true}).to_string(),
         Err(e) => failure(e),
     })
 }
