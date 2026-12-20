@@ -315,6 +315,34 @@ The secrets are read only when connecting (or by a check the user asks
 for), and reach the service as those from 1Password do. Removing a profile,
 or moving it to 1Password, removes them.
 
+## The history of the connections
+
+The service writes down each connection it makes: when it was asked for,
+when it came up, each drop and return, when and how it ended, the gateway,
+the address and interface of the tunnel and how many routes it had. An
+attempt that never came up is written too. It is one line of JSON per
+event, in a file per month:
+
+- **macOS**: `/Library/Application Support/TunnelDeck/history/`
+- **Linux**: `/var/lib/tunneldeck/history/`
+
+The folder (mode 0700) and its files (0600) are root's: the user reads them
+only through the service, and no program of the user's can change them. No
+user name, password, key, cookie or code is ever written. Nothing of it
+leaves the computer.
+
+It is meant as a record to show when a connection was used, not as forensic
+proof: an administrator of the computer can edit the files, and they are
+not chained or signed. A connection opened outside TunnelDeck is not in it.
+When the service dies with a connection up (a crash, the power), its end is
+written when the service next starts, as `stopped`, at the last minute the
+service is known to have run.
+
+Months older than what is set to be kept (3 by default) are removed. The
+history can be switched off, which keeps what is written, and erased, in
+the settings or with `tunneldeckctl history`; both are written down in it
+as well. Removing the service leaves the history where it is.
+
 ## Reporting a problem
 
 Please do not open a public issue for a vulnerability: use GitHub's private

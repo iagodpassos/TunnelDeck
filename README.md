@@ -61,6 +61,9 @@ each client, office or lab.
   reported, and those that are TunnelDeck's own are cleaned.
 - **Tunnels outlive the app**: a service runs them, so quitting or updating
   the app leaves them up.
+- **A history you can show**: when each connection came up, for how long and
+  how it ended, month by month, kept by the service for as long as you
+  choose (or not at all).
 
 In English and Brazilian Portuguese, by the system's language, and in its
 light or dark appearance.
@@ -192,6 +195,8 @@ you, and reach the clients without being written to disk.
   1Password CLI, if you use it, talks to 1Password.
 - Licenses are checked offline, on the computer.
 - Profiles hold no passwords, and logs never show them.
+- The history of your connections stays on the computer, and can be
+  switched off or erased.
 
 ## Security, in short
 
@@ -296,6 +301,7 @@ tunneldeckctl fetch acme             # which credential fields are filled (never
 tunneldeckctl secret acme            # save the password of a profile kept on this computer
 tunneldeckctl audit                  # leftovers of dead sessions
 tunneldeckctl clean                  # remove those that are TunnelDeck's own
+tunneldeckctl history --days 30      # when each connection was up, and how it ended
 tunneldeckctl snapshot save before   # then connect and disconnect something...
 tunneldeckctl snapshot diff before   # ...and see whether anything was left behind
 tunneldeckctl license status         # evaluation or license, and until when

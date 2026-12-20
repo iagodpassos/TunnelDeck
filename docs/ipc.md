@@ -118,6 +118,40 @@ anything of the user's is sent, and the user logs in with EAP-MSCHAPv2
 instead of XAuth. The profile has the same `ike_version`, beside `ike` and
 `esp`.
 
+Protocol 9 adds the history of the connections, which the service writes
+down (see [security.md](security.md#the-history-of-the-connections)):
+
+```json
+{"id": 12, "request": {"type": "history", "from": 1798761600, "to": 1801439999}}
+{"id": 12, "response": {"result": "history", "records": [{
+  "session": "acme-1798800000-3", "profile": "acme", "name": "Acme",
+  "stack": "openvpn", "began": 1798800000, "connected": 1798800012,
+  "ended": 1798810000, "end": "user", "gateway": "vpn.example.com",
+  "address": "10.8.0.2", "iface": "utun9", "routes": 2,
+  "drops": [{"at": 1798803000, "back": 1798803040, "reason": "connection lost"}],
+  "connected_secs": 9948}],
+  "marks": [{"mark": "recording", "at": 1798790000, "enabled": true}]}}
+{"id": 13, "request": {"type": "history_settings", "keep_months": 6}}
+{"id": 13, "response": {"result": "history_settings", "enabled": true, "keep_months": 6}}
+{"id": 14, "request": {"type": "history_clear"}}
+```
+
+- `history` answers with the connections that were up, or tried, at some
+  point of `from`..=`to` (seconds since the epoch), the newest 1500 at most
+  (`truncated` says when some were left out). `connected` is not there for
+  an attempt that never came up, `ended` and `end` for a connection that
+  still lasts. `end` is `user`, `dropped`, `expired`, `failed`, `refused`
+  or `stopped` (the service or the computer stopped with it up), with the
+  reason in `detail` when there is one. `connected_secs` leaves the drops
+  out.
+- `marks` are what happened to the history itself: `recording` (switched on
+  or off) and `cleared`.
+- `history_settings` changes what it is given (`enabled`, `keep_months`: 0
+  keeps for ever, 120 at most) and answers how it stands; with neither it
+  only reads. A connection that was being written down goes on to its end
+  after the history is switched off.
+- `history_clear` erases it, but for the connections still up.
+
 - `routes` empty is discovery: the tunnel comes up and nothing is applied,
   so that `pushed` shows what the server offers.
 - `dns_servers` empty takes the ones the server pushes; for Cisco,

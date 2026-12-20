@@ -2,5 +2,6 @@
 set -e
 
 if [ "$1" = purge ]; then
-  rm -rf /etc/tunneldeck /var/log/tunneldeck
+  # the history of the connections goes only now, with a purge
+  rm -rf /etc/tunneldeck /var/log/tunneldeck /var/lib/tunneldeck
 fi

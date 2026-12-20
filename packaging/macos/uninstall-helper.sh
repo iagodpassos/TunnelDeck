@@ -25,6 +25,6 @@ rm -rf "/Library/Application Support/TunnelDeck/tools" "/Library/Application Sup
   "/Library/Application Support/TunnelDeck/tools.old"
 rm -f /Library/Logs/TunnelDeck/*.log /Library/Logs/TunnelDeck/*.log.1
 rm -f /var/run/tunneldeck/tunneldeckd.sock
-# only if nothing else is in them
+# only if nothing else is in them: the history of the connections stays
 rmdir "/Library/Application Support/TunnelDeck" /Library/Logs/TunnelDeck /var/run/tunneldeck 2> /dev/null || true
 echo "TunnelDeck service removed"
