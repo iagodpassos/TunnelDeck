@@ -426,6 +426,10 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Dismiss</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>%1 · primary</source>
             <comment>type · primary</comment>
             <translation type="unfinished" />
@@ -436,6 +440,10 @@
                 <numerusform>%n route</numerusform>
                 <numerusform>%n routes</numerusform>
             </translation>
+        </message>
+        <message>
+            <source>Dismiss the failure of %1</source>
+            <translation type="unfinished" />
         </message>
         <message>
             <source>Connect %1</source>
@@ -859,6 +867,228 @@
         </message>
     </context>
     <context>
+        <name>HistoryPage</name>
+        <message>
+            <source>History</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Every connection as TunnelDeck's service wrote it down: when it came up, for how long, and how it ended. It stays on this computer.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The history is off: connections are not being written down.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Settings</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Month</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Last 90 Days</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Everything</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The period shown</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The month before</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The month after</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Show the attempts that did not connect</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Reading the history…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Show More</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>MMMM yyyy</source>
+            <comment>a month's pattern for QLocale, as in December 2026</comment>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the last 90 days</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>all that is kept</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>There is more than fits here: the oldest connections of this period are left out. A shorter period shows them.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 connected</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>%n connection(s)</source>
+            <translation>
+                <numerusform>%n connection</numerusform>
+                <numerusform>%n connections</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>%n attempt(s) that did not connect</source>
+            <translation>
+                <numerusform>%n attempt that did not connect</numerusform>
+                <numerusform>%n attempts that did not connect</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>only %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Show every connection again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Show only this connection</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Today</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Yesterday</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The history was erased</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The history was switched on</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The history was switched off</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connected</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Connecting</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Disconnected</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Cancelled</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Dropped</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Session expired</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Refused</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Service or computer stopped</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Did not connect</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>now</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 to %2</source>
+            <comment>a span of time, as in 08:00 to 11:00</comment>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Asked for at %1, up at %2</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Ended at %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Asked for at %1, over at %2</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Asked for at %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Gateway: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Address in the tunnel: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Interface: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>%n route(s)</source>
+            <translation>
+                <numerusform>%n route</numerusform>
+                <numerusform>%n routes</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Dropped at %1, back after %2: %3</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Dropped at %1 and did not come back: %2</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The history could not be read: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>No connections in this period.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Nothing to show with these choices.</source>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
         <name>KeepUp</name>
         <message numerus="yes">
             <source>it did not connect within %n minute(s)</source>
@@ -959,6 +1189,10 @@
         </message>
         <message>
             <source>Settings</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>History</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -2781,6 +3015,54 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>History</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck's service writes down every connection: when it came up, for how long, and how it ended. Only an administrator of this computer can change what is written, and none of it leaves the computer.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Write the connections down</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Switching it off keeps what is already written.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>3 Months</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>6 Months</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>1 Year</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>For Ever</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Keep for</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Erase History…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The history was erased.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The history could not be erased: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Always on the Local Network</source>
             <translation type="unfinished" />
         </message>
@@ -2810,6 +3092,29 @@
         </message>
         <message>
             <source>Settings</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The service could not be asked: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>Kept for %n month(s), as set from the command line.</source>
+            <translation>
+                <numerusform>Kept for %n month, as set from the command line.</numerusform>
+                <numerusform>Kept for %n months, as set from the command line.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Erase the history of the connections?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Every connection written down so far is erased, and cannot be brought back. Those still up stay in it.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Erase</source>
             <translation type="unfinished" />
         </message>
         <message>

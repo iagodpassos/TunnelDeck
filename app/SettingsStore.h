@@ -4,6 +4,7 @@
 #include <QObject>
 
 #include <functional>
+#include <optional>
 
 // Where the settings window reads and saves: profiles.json, through the
 // Rust library, which checks everything again. Each answer is the library's
@@ -43,6 +44,16 @@ public:
     // A license for this user, as pasted or read from its file, checked
     // first; or this user's removed. The answer has the license's status;
     // licenseChanged() follows when it worked.
+    // The history of the connections the service keeps: those up, or tried,
+    // at some point of from..=to (seconds since the epoch), and how the
+    // history is set. Answered by historyRead(), with the same token.
+    virtual void readHistory(int token, qint64 from, qint64 to);
+    // Switches the history on or off, and sets for how many months it is
+    // kept (0: for ever); what is not given stays as it is, so that with
+    // neither it only reads how it stands. Answered by historySet().
+    virtual void setHistory(std::optional<bool> enabled, std::optional<int> keepMonths);
+    // Erases it; answered by historyCleared().
+    virtual void clearHistory();
     virtual QJsonObject installLicense(const QString &text);
     virtual QJsonObject removeLicense();
 
@@ -53,6 +64,12 @@ signals:
     void cleaned(const QJsonObject &result);
     void secretsSaved(int token, const QJsonObject &result);
     void vaultDone(int token, const QJsonObject &result);
+    void historyRead(int token, const QJsonObject &result);
+    // "enabled" and "keep_months", as they stand
+    void historySet(const QJsonObject &result);
+    void historyCleared(const QJsonObject &result);
+    // it was switched on or off, or erased: what shows it is out of date
+    void historyChanged();
     // profiles.json was written
     void changed();
     // a license was installed or removed: the state is worth reading again

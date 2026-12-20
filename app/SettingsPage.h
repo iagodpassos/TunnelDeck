@@ -65,6 +65,18 @@ public:
     // why the last license given was refused
     QString licenseRefusal() const;
 
+    // the history of the connections: whether they are written down, for
+    // how long (0: 3 months, 1: 6, 2: a year, 3: for ever), and erasing it
+    Ui::Switch *historySwitch() const { return m_historyOn; }
+    Ui::Segmented *historyKeep() const { return m_historyKeep; }
+    Ui::Button *historyEraseButton() const { return m_historyErase; }
+    // what it says when the service could not be asked, or of a number of
+    // months that is none of the choices
+    QString historyNote() const;
+
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private:
     void fillHosts();
     void addHost();
@@ -83,6 +95,8 @@ private:
     void addLicense(const QString &text);
     void openLicenseFile();
     void removeLicense();
+    void fillHistory(const QJsonObject &result);
+    void eraseHistory();
 
     SettingsStore *m_store;
     QJsonObject m_data;
@@ -117,6 +131,11 @@ private:
     Ui::Switch *m_login = nullptr;
     Ui::Text *m_loginNote = nullptr;
     Ui::Button *m_loginOpen = nullptr;
+
+    Ui::Switch *m_historyOn = nullptr;
+    Ui::Segmented *m_historyKeep = nullptr;
+    Ui::Button *m_historyErase = nullptr;
+    Ui::Text *m_historyNote = nullptr;
 
     QScrollArea *m_scroll = nullptr;
     LicenseInfo m_license;

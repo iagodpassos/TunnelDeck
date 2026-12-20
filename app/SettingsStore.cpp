@@ -96,6 +96,33 @@ void SettingsStore::clean()
     runAsync([] { return td_clean(); }, [this](const QJsonObject &result) { emit cleaned(result); });
 }
 
+void SettingsStore::readHistory(int token, qint64 from, qint64 to)
+{
+    runAsync([from, to] { return td_history(quint64(qMax<qint64>(0, from)), quint64(qMax<qint64>(0, to))); },
+             [this, token](const QJsonObject &result) { emit historyRead(token, result); });
+}
+
+void SettingsStore::setHistory(std::optional<bool> enabled, std::optional<int> keepMonths)
+{
+    const int on = enabled ? int(*enabled) : -1;
+    const int keep = keepMonths.value_or(-1);
+    const bool changes = enabled || keepMonths;
+    runAsync([on, keep] { return td_history_settings(on, keep); }, [this, changes](const QJsonObject &result) {
+        emit historySet(result);
+        if (changes && result[u"ok"_s].toBool())
+            emit historyChanged();
+    });
+}
+
+void SettingsStore::clearHistory()
+{
+    runAsync([] { return td_history_clear(); }, [this](const QJsonObject &result) {
+        emit historyCleared(result);
+        if (result[u"ok"_s].toBool())
+            emit historyChanged();
+    });
+}
+
 void SettingsStore::putSecrets(int token, const QString &id, const QJsonObject &secrets)
 {
     const QByteArray rawId = id.toUtf8();

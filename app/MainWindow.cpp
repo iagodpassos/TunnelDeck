@@ -3,6 +3,7 @@
 #include "ConnectionList.h"
 #include "Describe.h"
 #include "HealthPage.h"
+#include "HistoryPage.h"
 #include "Platform.h"
 #include "ProfileForm.h"
 #include "Reopen.h"
@@ -280,12 +281,14 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     connect(m_search, &QLineEdit::textChanged, m_list, &ConnectionList::filter);
     connect(m_list, &ConnectionList::chosen, this, &MainWindow::choose);
 
+    m_historyItem = new NavItem(Icons::Name::Clock, tr("History"));
     m_healthItem = new NavItem(Icons::Name::Wrench, tr("Diagnostics"));
     m_settingsItem = new NavItem(Icons::Name::Gear, tr("Settings"));
     m_newItem = new NavItem(Icons::Name::Plus, tr("New Connection"));
     // checked by what is shown, not by the click
-    for (NavItem *item : {m_healthItem, m_settingsItem, m_newItem})
+    for (NavItem *item : {m_historyItem, m_healthItem, m_settingsItem, m_newItem})
         connect(item, &QAbstractButton::clicked, item, [item] { item->setChecked(!item->isChecked()); });
+    connect(m_historyItem, &QAbstractButton::clicked, this, &MainWindow::showHistory);
     connect(m_healthItem, &QAbstractButton::clicked, this, &MainWindow::showHealth);
     connect(m_settingsItem, &QAbstractButton::clicked, this, &MainWindow::showSettings);
     connect(m_newItem, &QAbstractButton::clicked, this, &MainWindow::showNew);
@@ -301,6 +304,7 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     sideLayout->addSpacing(4);
     sideLayout->addWidget(new Hairline);
     sideLayout->addSpacing(4);
+    sideLayout->addWidget(m_historyItem);
     sideLayout->addWidget(m_healthItem);
     sideLayout->addWidget(m_settingsItem);
     sideLayout->addWidget(m_newItem);
@@ -370,6 +374,9 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
 
     m_settings = new SettingsPage(store);
 
+    m_history = new HistoryPage(store);
+    connect(m_history, &HistoryPage::settingsRequested, this, &MainWindow::showSettings);
+
     m_new = new ProfileForm(store);
     connect(m_new, &ProfileForm::saved, this, [this](const QString &id) {
         m_pendingSelect = id;
@@ -403,6 +410,7 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     m_stack->addWidget(padded(m_health));
     m_stack->addWidget(padded(m_settings));
     m_stack->addWidget(padded(m_new));
+    m_stack->addWidget(padded(m_history));
 
     auto *main = new Surface;
     auto *mainLayout = new QVBoxLayout(main);
@@ -512,6 +520,7 @@ void MainWindow::buildMenus()
         }));
     }
     viewMenu->addSeparator();
+    item(viewMenu, tr("History"), QKeySequence(Qt::CTRL | Qt::Key_5), [this] { showHistory(); });
     item(viewMenu, tr("Diagnostics"), QKeySequence(), [this] { showHealth(); });
     viewMenu->addSeparator();
     item(viewMenu, tr("Refresh"), QKeySequence::Refresh, [this] { emit refreshRequested(); });
@@ -681,6 +690,7 @@ void MainWindow::setView(View view)
 {
     m_view = view;
     m_stack->setCurrentIndex(int(view));
+    m_historyItem->setChecked(view == View::History);
     m_healthItem->setChecked(view == View::Health);
     m_settingsItem->setChecked(view == View::Settings);
     m_newItem->setChecked(view == View::New);
@@ -754,6 +764,16 @@ void MainWindow::showHealth()
         m_health->readingTools();
         m_store->readTools();
     }
+}
+
+void MainWindow::showHistory()
+{
+    if (m_view != View::History && !leave()) {
+        setView(m_view);
+        return;
+    }
+    // shown: it asks the service itself
+    setView(View::History);
 }
 
 void MainWindow::showSettings()
@@ -874,6 +894,7 @@ void MainWindow::render()
     const AppState &state = *m_state;
     m_list->setState(state, now());
     m_health->setState(state);
+    m_history->setState(state);
     m_settings->setLicense(state.license);
     QSet<QString> busy;
     for (const ConnectionRow &row : state.profiles) {

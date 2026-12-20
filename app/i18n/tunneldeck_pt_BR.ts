@@ -867,6 +867,228 @@
         </message>
     </context>
     <context>
+        <name>HistoryPage</name>
+        <message>
+            <source>History</source>
+            <translation>Histórico</translation>
+        </message>
+        <message>
+            <source>Every connection as TunnelDeck's service wrote it down: when it came up, for how long, and how it ended. It stays on this computer.</source>
+            <translation>Cada conexão como o serviço do TunnelDeck a registrou: quando subiu, por quanto tempo e como terminou. Fica neste computador.</translation>
+        </message>
+        <message>
+            <source>The history is off: connections are not being written down.</source>
+            <translation>O histórico está desligado: as conexões não estão sendo registradas.</translation>
+        </message>
+        <message>
+            <source>Settings</source>
+            <translation>Ajustes</translation>
+        </message>
+        <message>
+            <source>Month</source>
+            <translation>Mês</translation>
+        </message>
+        <message>
+            <source>Last 90 Days</source>
+            <translation>Últimos 90 dias</translation>
+        </message>
+        <message>
+            <source>Everything</source>
+            <translation>Tudo</translation>
+        </message>
+        <message>
+            <source>The period shown</source>
+            <translation>O período mostrado</translation>
+        </message>
+        <message>
+            <source>The month before</source>
+            <translation>O mês anterior</translation>
+        </message>
+        <message>
+            <source>The month after</source>
+            <translation>O mês seguinte</translation>
+        </message>
+        <message>
+            <source>Show the attempts that did not connect</source>
+            <translation>Mostrar as tentativas que não conectaram</translation>
+        </message>
+        <message>
+            <source>Reading the history…</source>
+            <translation>Lendo o histórico…</translation>
+        </message>
+        <message>
+            <source>Show More</source>
+            <translation>Mostrar mais</translation>
+        </message>
+        <message>
+            <source>MMMM yyyy</source>
+            <comment>a month's pattern for QLocale, as in December 2026</comment>
+            <translation>MMMM 'de' yyyy</translation>
+        </message>
+        <message>
+            <source>the last 90 days</source>
+            <translation>últimos 90 dias</translation>
+        </message>
+        <message>
+            <source>all that is kept</source>
+            <translation>tudo o que está guardado</translation>
+        </message>
+        <message>
+            <source>There is more than fits here: the oldest connections of this period are left out. A shorter period shows them.</source>
+            <translation>Há mais do que cabe aqui: as conexões mais antigas deste período ficaram de fora. Um período menor mostra todas.</translation>
+        </message>
+        <message>
+            <source>%1 connected</source>
+            <translation>%1 conectado</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n connection(s)</source>
+            <translation>
+                <numerusform>%n conexão</numerusform>
+                <numerusform>%n conexões</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>%n attempt(s) that did not connect</source>
+            <translation>
+                <numerusform>%n tentativa que não conectou</numerusform>
+                <numerusform>%n tentativas que não conectaram</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>only %1</source>
+            <translation>só %1</translation>
+        </message>
+        <message>
+            <source>Show every connection again</source>
+            <translation>Mostrar todas as conexões de novo</translation>
+        </message>
+        <message>
+            <source>Show only this connection</source>
+            <translation>Mostrar só esta conexão</translation>
+        </message>
+        <message>
+            <source>Today</source>
+            <translation>Hoje</translation>
+        </message>
+        <message>
+            <source>Yesterday</source>
+            <translation>Ontem</translation>
+        </message>
+        <message>
+            <source>The history was erased</source>
+            <translation>O histórico foi apagado</translation>
+        </message>
+        <message>
+            <source>The history was switched on</source>
+            <translation>O histórico foi ligado</translation>
+        </message>
+        <message>
+            <source>The history was switched off</source>
+            <translation>O histórico foi desligado</translation>
+        </message>
+        <message>
+            <source>Connected</source>
+            <translation>Conectada</translation>
+        </message>
+        <message>
+            <source>Connecting</source>
+            <translation>Conectando</translation>
+        </message>
+        <message>
+            <source>Disconnected</source>
+            <translation>Desconectada</translation>
+        </message>
+        <message>
+            <source>Cancelled</source>
+            <translation>Cancelada</translation>
+        </message>
+        <message>
+            <source>Dropped</source>
+            <translation>Caiu</translation>
+        </message>
+        <message>
+            <source>Session expired</source>
+            <translation>Sessão expirou</translation>
+        </message>
+        <message>
+            <source>Refused</source>
+            <translation>Recusada</translation>
+        </message>
+        <message>
+            <source>Service or computer stopped</source>
+            <translation>Serviço ou computador parou</translation>
+        </message>
+        <message>
+            <source>Did not connect</source>
+            <translation>Não conectou</translation>
+        </message>
+        <message>
+            <source>now</source>
+            <translation>agora</translation>
+        </message>
+        <message>
+            <source>%1 to %2</source>
+            <comment>a span of time, as in 08:00 to 11:00</comment>
+            <translation>%1 a %2</translation>
+        </message>
+        <message>
+            <source>Asked for at %1, up at %2</source>
+            <translation>Pedida em %1, no ar em %2</translation>
+        </message>
+        <message>
+            <source>Ended at %1</source>
+            <translation>Terminou em %1</translation>
+        </message>
+        <message>
+            <source>Asked for at %1, over at %2</source>
+            <translation>Pedida em %1, encerrada em %2</translation>
+        </message>
+        <message>
+            <source>Asked for at %1</source>
+            <translation>Pedida em %1</translation>
+        </message>
+        <message>
+            <source>Gateway: %1</source>
+            <translation>Gateway: %1</translation>
+        </message>
+        <message>
+            <source>Address in the tunnel: %1</source>
+            <translation>Endereço no túnel: %1</translation>
+        </message>
+        <message>
+            <source>Interface: %1</source>
+            <translation>Interface: %1</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n route(s)</source>
+            <translation>
+                <numerusform>%n rota</numerusform>
+                <numerusform>%n rotas</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Dropped at %1, back after %2: %3</source>
+            <translation>Caiu em %1, voltou depois de %2: %3</translation>
+        </message>
+        <message>
+            <source>Dropped at %1 and did not come back: %2</source>
+            <translation>Caiu em %1 e não voltou: %2</translation>
+        </message>
+        <message>
+            <source>The history could not be read: %1</source>
+            <translation>Não foi possível ler o histórico: %1</translation>
+        </message>
+        <message>
+            <source>No connections in this period.</source>
+            <translation>Nenhuma conexão neste período.</translation>
+        </message>
+        <message>
+            <source>Nothing to show with these choices.</source>
+            <translation>Nada a mostrar com estas escolhas.</translation>
+        </message>
+    </context>
+    <context>
         <name>KeepUp</name>
         <message numerus="yes">
             <source>it did not connect within %n minute(s)</source>
@@ -968,6 +1190,10 @@
         <message>
             <source>Settings</source>
             <translation>Ajustes</translation>
+        </message>
+        <message>
+            <source>History</source>
+            <translation>Histórico</translation>
         </message>
         <message>
             <source>Diagnostics</source>
@@ -2789,6 +3015,54 @@
             <translation>Abrir Itens de Início…</translation>
         </message>
         <message>
+            <source>History</source>
+            <translation>Histórico</translation>
+        </message>
+        <message>
+            <source>TunnelDeck's service writes down every connection: when it came up, for how long, and how it ended. Only an administrator of this computer can change what is written, and none of it leaves the computer.</source>
+            <translation>O serviço do TunnelDeck registra cada conexão: quando subiu, por quanto tempo e como terminou. Só um administrador deste computador consegue alterar o que foi registrado, e nada disso sai do computador.</translation>
+        </message>
+        <message>
+            <source>Write the connections down</source>
+            <translation>Registrar as conexões</translation>
+        </message>
+        <message>
+            <source>Switching it off keeps what is already written.</source>
+            <translation>Desligar mantém o que já foi registrado.</translation>
+        </message>
+        <message>
+            <source>3 Months</source>
+            <translation>3 meses</translation>
+        </message>
+        <message>
+            <source>6 Months</source>
+            <translation>6 meses</translation>
+        </message>
+        <message>
+            <source>1 Year</source>
+            <translation>1 ano</translation>
+        </message>
+        <message>
+            <source>For Ever</source>
+            <translation>Para sempre</translation>
+        </message>
+        <message>
+            <source>Keep for</source>
+            <translation>Guardar por</translation>
+        </message>
+        <message>
+            <source>Erase History…</source>
+            <translation>Apagar o histórico…</translation>
+        </message>
+        <message>
+            <source>The history was erased.</source>
+            <translation>O histórico foi apagado.</translation>
+        </message>
+        <message>
+            <source>The history could not be erased: %1</source>
+            <translation>Não foi possível apagar o histórico: %1</translation>
+        </message>
+        <message>
             <source>Always on the Local Network</source>
             <translation>Sempre pela rede local</translation>
         </message>
@@ -2819,6 +3093,29 @@
         <message>
             <source>Settings</source>
             <translation>Ajustes</translation>
+        </message>
+        <message>
+            <source>The service could not be asked: %1</source>
+            <translation>Não foi possível consultar o serviço: %1</translation>
+        </message>
+        <message numerus="yes">
+            <source>Kept for %n month(s), as set from the command line.</source>
+            <translation>
+                <numerusform>Guardado por %n mês, como definido pela linha de comando.</numerusform>
+                <numerusform>Guardado por %n meses, como definido pela linha de comando.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Erase the history of the connections?</source>
+            <translation>Apagar o histórico das conexões?</translation>
+        </message>
+        <message>
+            <source>Every connection written down so far is erased, and cannot be brought back. Those still up stay in it.</source>
+            <translation>Todas as conexões registradas até agora são apagadas, e não há como recuperá-las. As que ainda estão no ar continuam nele.</translation>
+        </message>
+        <message>
+            <source>Erase</source>
+            <translation>Apagar</translation>
         </message>
         <message>
             <source>It opens once you allow it in System Settings, under General and Login Items.</source>

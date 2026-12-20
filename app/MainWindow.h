@@ -17,6 +17,7 @@ class HealthPage;
 class NavItem;
 class ProfileForm;
 class QAction;
+class HistoryPage;
 class QLineEdit;
 class QMenu;
 class QMenuBar;
@@ -30,7 +31,7 @@ class Card;
 class Text;
 } // namespace Ui
 
-// TunnelDeck's one window: the connections down the side, with
+// TunnelDeck's one window: the connections down the side, with History,
 // Diagnostics, Settings and New Connection under them, and what was chosen
 // in full beside them. Nothing opens a window of its own: questions come as
 // sheets, and the rest takes the place of what was shown.
@@ -42,7 +43,7 @@ class MainWindow : public QWidget
     Q_OBJECT
 
 public:
-    enum class View { Empty, Connection, Health, Settings, New };
+    enum class View { Empty, Connection, Health, Settings, New, History };
 
     explicit MainWindow(SettingsStore *store, QWidget *parent = nullptr);
 
@@ -51,6 +52,7 @@ public:
     // `key` as Describe::key()
     void showConnection(const QString &key, std::optional<ConnectionPage::Tab> tab = std::nullopt);
     void showHealth();
+    void showHistory();
     void showSettings();
     void showNew();
     // the connection waiting for a code, in front, with the field ready
@@ -66,6 +68,7 @@ public:
     ConnectionList *list() const { return m_list; }
     ConnectionPage *page() const { return m_page; }
     HealthPage *health() const { return m_health; }
+    HistoryPage *history() const { return m_history; }
     SettingsPage *settings() const { return m_settings; }
     // the Configuration tab's, and the new connection's
     ProfileForm *configuration() const { return m_configuration; }
@@ -145,6 +148,7 @@ private:
 
     QLineEdit *m_search;
     ConnectionList *m_list;
+    NavItem *m_historyItem;
     NavItem *m_healthItem;
     NavItem *m_settingsItem;
     NavItem *m_newItem;
@@ -161,6 +165,7 @@ private:
     ConnectionPage *m_page;
     ProfileForm *m_configuration;
     HealthPage *m_health;
+    HistoryPage *m_history;
     SettingsPage *m_settings;
     ProfileForm *m_new;
 

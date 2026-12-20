@@ -5,6 +5,7 @@
 #include "ConnectionPage.h"
 #include "Describe.h"
 #include "HealthPage.h"
+#include "HistoryPage.h"
 #include "KeepUpEditor.h"
 #include "MainWindow.h"
 #include "Notices.h"
@@ -165,6 +166,24 @@ public:
         emit changed();
         return {{u"ok"_s, true}};
     }
+
+    struct HistoryRead
+    {
+        int token;
+        qint64 from;
+        qint64 to;
+    };
+    QList<HistoryRead> historyReads;
+    QList<std::pair<std::optional<bool>, std::optional<int>>> historySets;
+    int historyClears = 0;
+
+    // the service's, never asked by a test
+    void readHistory(int token, qint64 from, qint64 to) override { historyReads.append({token, from, to}); }
+    void setHistory(std::optional<bool> enabled, std::optional<int> keepMonths) override
+    {
+        historySets.append({enabled, keepMonths});
+    }
+    void clearHistory() override { ++historyClears; }
 
     void check(int token, const QJsonObject &profile) override { checks.append({token, profile}); }
     void readTools() override { ++toolReads; }
@@ -927,6 +946,191 @@ private slots:
         window.showSettings();
         QVERIFY(window.banner().contains(u"expected value"_s));
         QVERIFY(!window.settings()->isEnabled());
+    }
+
+    void history()
+    {
+        // its plurals
+        QVERIFY(Translations::install(QLocale(QLocale::English, QLocale::UnitedStates)));
+        const auto plain = qScopeGuard([] { Translations::uninstall(); });
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
+        window.resize(1000, 760);
+        window.setState(m_state);
+        window.show();
+        HistoryPage *page = window.history();
+        const QDateTime noon(QDate(2026, 12, 20), QTime(12, 0));
+        page->setClock([noon] { return noon; });
+        QVERIFY(store.historyReads.isEmpty());
+        window.showHistory();
+        QCOMPARE(window.view(), MainWindow::View::History);
+        QVERIFY(window.list()->selectedKey().isEmpty());
+
+        // the month it is, asked of the service as the page shows
+        QCOMPARE(store.historyReads.size(), 1);
+        QCOMPARE(store.historyReads[0].from, QDate(2026, 12, 1).startOfDay().toSecsSinceEpoch());
+        QCOMPARE(store.historyReads[0].to, QDate(2027, 1, 1).startOfDay().toSecsSinceEpoch() - 1);
+        QCOMPARE(page->periodText(), u"December 2026"_s);
+        QCOMPARE(page->emptyText(), u"Reading the history…"_s);
+        QVERIFY(!page->laterButton()->isEnabled());
+
+        const qint64 t = noon.toSecsSinceEpoch();
+        const auto record = [](const QString &profile, const QString &name, qint64 began) {
+            return QJsonObject{{u"session"_s, profile + QString::number(began)}, {u"profile"_s, profile},
+                               {u"name"_s, name}, {u"stack"_s, u"openvpn"_s}, {u"began"_s, began},
+                               {u"connected_secs"_s, 0}};
+        };
+        QJsonObject morning = record(u"depot"_s, u"Depot"_s, t - 4 * 3600 - 60);
+        morning[u"connected"_s] = t - 4 * 3600;
+        morning[u"ended"_s] = t - 3600;
+        morning[u"end"_s] = u"user"_s;
+        morning[u"gateway"_s] = u"vpn.example.com"_s;
+        morning[u"address"_s] = u"10.8.0.2"_s;
+        morning[u"iface"_s] = u"utun9"_s;
+        morning[u"routes"_s] = 2;
+        morning[u"drops"_s] = QJsonArray{QJsonObject{
+            {u"at"_s, t - 3 * 3600}, {u"back"_s, t - 3 * 3600 + 600}, {u"reason"_s, u"connection lost"_s}}};
+        morning[u"connected_secs"_s] = 3 * 3600 - 600;
+        QJsonObject refused = record(u"lab"_s, u"Lab"_s, t - 2 * 3600);
+        refused[u"ended"_s] = t - 2 * 3600 + 30;
+        refused[u"end"_s] = u"refused"_s;
+        refused[u"detail"_s] = u"the gateway refused the username, password or code"_s;
+        QJsonObject yesterday = record(u"depot"_s, u"Depot"_s, t - 26 * 3600 - 20);
+        yesterday[u"connected"_s] = t - 26 * 3600;
+        yesterday[u"ended"_s] = t - 25 * 3600;
+        yesterday[u"end"_s] = u"dropped"_s;
+        yesterday[u"detail"_s] = u"lost contact with openvpn"_s;
+        yesterday[u"connected_secs"_s] = 3600;
+        QJsonObject up = record(u"lab"_s, u"Lab"_s, t - 600);
+        up[u"connected"_s] = t - 590;
+        up[u"connected_secs"_s] = 590;
+        const QJsonObject read{
+            {u"ok"_s, true},
+            {u"enabled"_s, true},
+            {u"keep_months"_s, 3},
+            {u"records"_s, QJsonArray{yesterday, morning, refused, up}},
+            {u"marks"_s, QJsonArray{QJsonObject{{u"mark"_s, u"recording"_s}, {u"at"_s, t - 30 * 3600},
+                                                {u"enabled"_s, false}}}},
+        };
+        emit store.historyRead(store.historyReads[0].token, read);
+
+        // newest first, each with how it ended, and what happened to the history itself among them
+        QStringList rows = page->rows();
+        QCOMPARE(rows.size(), 5);
+        QVERIFY2(rows[0].startsWith(u"Lab"_s) && rows[0].contains(u"now"_s) && rows[0].endsWith(u"Connected"_s),
+                 qPrintable(rows[0]));
+        QVERIFY2(rows[1].startsWith(u"Lab"_s) && rows[1].endsWith(u"Refused"_s), qPrintable(rows[1]));
+        QVERIFY2(rows[2].contains(u"2 h 50 min"_s) && rows[2].endsWith(u"Disconnected"_s), qPrintable(rows[2]));
+        QVERIFY2(rows[3].contains(u"1 h 0 min"_s) && rows[3].endsWith(u"Dropped"_s), qPrintable(rows[3]));
+        QVERIFY2(rows[4].endsWith(u"The history was switched off"_s), qPrintable(rows[4]));
+        QVERIFY(page->emptyText().isEmpty());
+        QVERIFY(page->offBanner()->isHidden());
+        const QString total = page->totalText();
+        QVERIFY2(total.startsWith(u"3 h 59 min connected"_s), qPrintable(total));
+        QVERIFY2(total.contains(u"3 connections, 1 attempt that did not connect"_s), qPrintable(total));
+        QVERIFY(total.endsWith(u"December 2026"_s));
+        QCOMPARE(page->shares(),
+                 (QStringList{u"Depot: 3 h 50 min · 2 connections"_s, u"Lab: 9 min · 1 connection"_s}));
+        // what an audit asks of one of them
+        const QStringList facts = page->details(2);
+        QVERIFY(facts.contains(u"Gateway: vpn.example.com"_s));
+        QVERIFY(facts.contains(u"Address in the tunnel: 10.8.0.2"_s));
+        QVERIFY(facts.contains(u"Interface: utun9, 2 routes"_s));
+        QVERIFY2(facts.last().startsWith(u"Dropped at "_s) && facts.last().endsWith(u"back after 10 min: connection lost"_s),
+                 qPrintable(facts.last()));
+        QVERIFY(page->details(1).contains(u"the gateway refused the username, password or code"_s));
+        QVERIFY(page->details(4).isEmpty());
+        shot(&window, u"window-history"_s);
+
+        // without the attempts that never came up
+        page->attemptsSwitch()->click();
+        QCOMPARE(page->rows().size(), 4);
+        page->attemptsSwitch()->click();
+        // one connection alone
+        page->only(u"depot"_s);
+        QCOMPARE(page->rows().size(), 3);
+        QVERIFY2(page->totalText().startsWith(u"3 h 50 min connected · 2 connections"_s), qPrintable(page->totalText()));
+        QVERIFY(page->totalText().endsWith(u"only Depot"_s));
+        page->only({});
+        QCOMPARE(page->rows().size(), 5);
+        // an answer to an older question is not shown
+        emit store.historyRead(store.historyReads[0].token - 1, {{u"ok"_s, true}, {u"enabled"_s, true}});
+        QCOMPARE(page->rows().size(), 5);
+
+        // the month before, and back; never past the month it is
+        page->earlierButton()->click();
+        QCOMPARE(store.historyReads.size(), 2);
+        QCOMPARE(store.historyReads[1].from, QDate(2026, 11, 1).startOfDay().toSecsSinceEpoch());
+        QCOMPARE(store.historyReads[1].to, QDate(2026, 12, 1).startOfDay().toSecsSinceEpoch() - 1);
+        QCOMPARE(page->periodText(), u"November 2026"_s);
+        QVERIFY(page->laterButton()->isEnabled());
+        page->laterButton()->click();
+        QCOMPARE(page->periodText(), u"December 2026"_s);
+        QVERIFY(!page->laterButton()->isEnabled());
+        page->periodChoice()->setCurrent(HistoryPage::Days90);
+        QCOMPARE(store.historyReads.last().from, noon.addDays(-90).toSecsSinceEpoch());
+        QCOMPARE(store.historyReads.last().to, t);
+        page->periodChoice()->setCurrent(HistoryPage::Everything);
+        QCOMPARE(store.historyReads.last().from, 0);
+
+        // off, and it says so; nothing written in the period
+        emit store.historyRead(store.historyReads.last().token, {{u"ok"_s, true}, {u"enabled"_s, false}});
+        QVERIFY(!page->offBanner()->isHidden());
+        QCOMPARE(page->emptyText(), u"No connections in this period."_s);
+        QVERIFY(page->totalText().isEmpty());
+        // the service does not answer
+        emit store.historyRead(store.historyReads.last().token,
+                               {{u"ok"_s, false}, {u"error"_s, u"the service is not running: no such file"_s}});
+        QVERIFY2(page->emptyText().startsWith(u"The history could not be read: "_s), qPrintable(page->emptyText()));
+        QVERIFY(page->offBanner()->isHidden());
+
+        // within a period, only what of a connection falls in it counts
+        HistoryPage::Record r;
+        r.connected = 100;
+        r.ended = 500;
+        r.drops = {{200, 250, {}}, {450, 0, {}}};
+        QCOMPARE(r.upWithin(0, 1000, 1000), 300);
+        QCOMPARE(r.upWithin(150, 300, 1000), 100);
+        QCOMPARE(r.upWithin(600, 700, 1000), 0);
+        r.ended = 0;
+        r.drops.removeLast();
+        QCOMPARE(r.upWithin(0, 1000, 800), 650);
+
+        // ---- how it is kept, in the settings
+        store.historySets.clear();
+        window.showSettings();
+        SettingsPage *settings = window.settings();
+        QCOMPARE(store.historySets.size(), 1);
+        QVERIFY(!store.historySets[0].first && !store.historySets[0].second);
+        emit store.historySet({{u"ok"_s, true}, {u"enabled"_s, true}, {u"keep_months"_s, 3}});
+        QVERIFY(settings->historySwitch()->isChecked());
+        QCOMPARE(settings->historyKeep()->current(), 0);
+        QVERIFY(settings->historyNote().isEmpty());
+        settings->historySwitch()->click();
+        QCOMPARE(store.historySets.last().first, std::optional<bool>(false));
+        QVERIFY(!store.historySets.last().second);
+        settings->historyKeep()->setCurrent(2);
+        QCOMPARE(store.historySets.last().second, std::optional<int>(12));
+        settings->historyKeep()->setCurrent(3);
+        QCOMPARE(store.historySets.last().second, std::optional<int>(0));
+        // a number of months set elsewhere: the choice that keeps no less
+        const qsizetype asked = store.historySets.size();
+        emit store.historySet({{u"ok"_s, true}, {u"enabled"_s, false}, {u"keep_months"_s, 5}});
+        QVERIFY(!settings->historySwitch()->isChecked());
+        QCOMPARE(settings->historyKeep()->current(), 1);
+        QVERIFY2(settings->historyNote().startsWith(u"Kept for 5 months"_s), qPrintable(settings->historyNote()));
+        // showing how it stands asks for nothing
+        QCOMPARE(store.historySets.size(), asked);
+        // erased only once confirmed
+        answerDestructive();
+        settings->historyEraseButton()->click();
+        QCOMPARE(store.historyClears, 1);
+        emit store.historyCleared({{u"ok"_s, true}});
+        QCOMPARE(settings->historyNote(), u"The history was erased."_s);
+        emit store.historySet({{u"ok"_s, false}, {u"error"_s, u"the service is not running: no such file"_s}});
+        QVERIFY(!settings->historySwitch()->isEnabled());
+        shot(&window, u"window-settings-history"_s);
     }
 
     void mainWindowMenus()

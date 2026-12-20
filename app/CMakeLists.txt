@@ -9,6 +9,7 @@ qt_add_library(app_core STATIC
   ConnectionPage.cpp ConnectionPage.h
   Describe.cpp Describe.h
   HealthPage.cpp HealthPage.h
+  HistoryPage.cpp HistoryPage.h
   KeepUp.cpp KeepUp.h
   KeepUpEditor.cpp KeepUpEditor.h
   LogView.cpp LogView.h

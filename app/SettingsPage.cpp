@@ -65,6 +65,9 @@ private:
     Tone m_tone = Tone::Idle;
 };
 
+// what each choice of "Keep for" asks of the service; 0: for ever
+constexpr int HistoryMonths[] = {3, 6, 12, 0};
+
 QScrollArea *scrolling(QWidget *inside)
 {
     auto *area = new QScrollArea;
@@ -317,6 +320,53 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     loginBox->addWidget(m_loginNote);
     loginBox->addWidget(m_loginOpen, 0, Qt::AlignLeft);
 
+    QVBoxLayout *historyBox = nullptr;
+    Ui::Card *history = group(Icons::Name::Clock, tr("History"),
+                              tr("TunnelDeck's service writes down every connection: when it came up, for how long, "
+                                 "and how it ended. Only an administrator of this computer can change what is "
+                                 "written, and none of it leaves the computer."),
+                              &historyBox);
+    m_historyOn = new Ui::Switch;
+    m_historyOn->setAccessibleName(tr("Write the connections down"));
+    connect(m_historyOn, &QAbstractButton::toggled, this, [this](bool on) { m_store->setHistory(on, std::nullopt); });
+    auto *historyOnWords = new QVBoxLayout;
+    historyOnWords->setSpacing(1);
+    historyOnWords->addWidget(new Ui::Text(tr("Write the connections down")));
+    auto *historyOnMore = new Ui::Text(tr("Switching it off keeps what is already written."), 0.88, QFont::Normal,
+                                       Ui::Text::Ink::Faint);
+    historyOnMore->setWordWrap(true);
+    historyOnWords->addWidget(historyOnMore);
+    auto *historyOnLine = new QHBoxLayout;
+    historyOnLine->setSpacing(12);
+    historyOnLine->addLayout(historyOnWords, 1);
+    historyOnLine->addWidget(m_historyOn, 0, Qt::AlignVCenter);
+    m_historyKeep = new Ui::Segmented({tr("3 Months"), tr("6 Months"), tr("1 Year"), tr("For Ever")});
+    m_historyKeep->setAccessibleDescription(tr("Keep for"));
+    connect(m_historyKeep, &Ui::Segmented::currentChanged, this,
+            [this](int index) { m_store->setHistory(std::nullopt, HistoryMonths[index]); });
+    auto *historyKeepLine = new QHBoxLayout;
+    historyKeepLine->setSpacing(12);
+    historyKeepLine->addWidget(new Ui::Text(tr("Keep for")), 1);
+    historyKeepLine->addWidget(m_historyKeep);
+    m_historyNote = new Ui::Text({}, 0.88, QFont::Normal, Ui::Text::Ink::Faint);
+    m_historyNote->setWordWrap(true);
+    m_historyNote->hide();
+    m_historyErase = new Ui::Button(tr("Erase History…"));
+    connect(m_historyErase, &QPushButton::clicked, this, &SettingsPage::eraseHistory);
+    historyBox->addLayout(historyOnLine);
+    historyBox->addLayout(historyKeepLine);
+    historyBox->addWidget(m_historyNote);
+    historyBox->addWidget(m_historyErase, 0, Qt::AlignLeft);
+    connect(m_store, &SettingsStore::historySet, this, &SettingsPage::fillHistory);
+    connect(m_store, &SettingsStore::historyCleared, this, [this](const QJsonObject &result) {
+        m_historyErase->setEnabled(true);
+        m_historyNote->setText(result[u"ok"_s].toBool()
+                                   ? tr("The history was erased.")
+                                   : tr("The history could not be erased: %1")
+                                         .arg(ServiceText::translate(result[u"error"_s].toString())));
+        m_historyNote->show();
+    });
+
     QVBoxLayout *box = nullptr;
     Ui::Card *card = group(Icons::Name::Globe, tr("Always on the Local Network"),
                            tr("Addresses that always leave through the local network, whatever routes a VPN brings: "
@@ -416,6 +466,7 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     layout->addWidget(icon);
     layout->addWidget(m_loginCard);
     layout->addWidget(notices);
+    layout->addWidget(history);
     layout->addWidget(card);
     layout->addWidget(m_licenseCard);
     layout->addStretch(1);
@@ -424,6 +475,68 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     outer->setContentsMargins(0, 0, 0, 0);
     m_scroll = scrolling(inside);
     outer->addWidget(m_scroll);
+}
+
+// ---- the history
+
+void SettingsPage::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    // how it stands is the service's to say
+    m_store->setHistory(std::nullopt, std::nullopt);
+}
+
+void SettingsPage::fillHistory(const QJsonObject &result)
+{
+    const bool ok = result[u"ok"_s].toBool();
+    for (QWidget *w : {static_cast<QWidget *>(m_historyOn), static_cast<QWidget *>(m_historyKeep),
+                       static_cast<QWidget *>(m_historyErase)})
+        w->setEnabled(ok);
+    if (!ok) {
+        m_historyNote->setText(tr("The service could not be asked: %1")
+                                   .arg(ServiceText::translate(result[u"error"_s].toString())));
+        m_historyNote->show();
+        return;
+    }
+    m_historyOn->setCheckedQuietly(result[u"enabled"_s].toBool());
+    const int months = result[u"keep_months"_s].toInt();
+    // the nearest choice that keeps no less
+    int index = 3;
+    for (int i = 0; i < 3 && months != 0; ++i) {
+        if (months <= HistoryMonths[i]) {
+            index = i;
+            break;
+        }
+    }
+    const bool exact = HistoryMonths[index] == months;
+    m_historyKeep->blockSignals(true);
+    m_historyKeep->setCurrent(index);
+    m_historyKeep->blockSignals(false);
+    m_historyNote->setText(exact ? QString() : tr("Kept for %n month(s), as set from the command line.", nullptr, months));
+    m_historyNote->setVisible(!exact);
+}
+
+void SettingsPage::eraseHistory()
+{
+    QMessageBox box(QMessageBox::Warning, window()->windowTitle(), tr("Erase the history of the connections?"),
+                    QMessageBox::Cancel, this);
+    box.setTextFormat(Qt::PlainText);
+    box.setInformativeText(tr("Every connection written down so far is erased, and cannot be brought back. Those "
+                              "still up stay in it."));
+    QPushButton *erase = box.addButton(tr("Erase"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    // a sheet on the window
+    box.setWindowModality(Qt::WindowModal);
+    box.exec();
+    if (box.clickedButton() != erase)
+        return;
+    m_historyErase->setEnabled(false);
+    m_store->clearHistory();
+}
+
+QString SettingsPage::historyNote() const
+{
+    return m_historyNote->isHidden() ? QString() : m_historyNote->text();
 }
 
 // ---- the license
