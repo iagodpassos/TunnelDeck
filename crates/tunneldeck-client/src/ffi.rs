@@ -20,7 +20,7 @@ use zeroize::Zeroize;
 use crate::saml::Login;
 use crate::service::{self, Endpoint, Status};
 use crate::vault::VaultError;
-use crate::{clean, collect, connect, credential, doctor, history, license, paths, settings, store, vault};
+use crate::{clean, collect, connect, credential, doctor, history, license, paths, settings, store, update, vault};
 
 #[derive(Serialize)]
 struct State {
@@ -211,6 +211,21 @@ pub extern "C" fn td_history_settings(enabled: i32, keep_months: i32) -> *mut c_
 pub extern "C" fn td_history_clear() -> *mut c_char {
     guarded(|| match history::clear(&Endpoint::from_environment()) {
         Ok(()) => json!({"ok": true}).to_string(),
+        Err(e) => failure(e),
+    })
+}
+
+/// Asks GitHub whether a newer TunnelDeck came out (see [`update`]). Blocks
+/// for up to a quarter of a minute: call it off the main thread, and no more
+/// often than the user would.
+///
+/// Returns `{"ok": true, "current": "0.2.0", "latest": "0.3.0", "newer": bool,
+/// "url": "..."}` or `{"ok": false, "error": "..."}`; release it with
+/// [`td_string_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn td_update_check() -> *mut c_char {
+    guarded(|| match update::check() {
+        Ok(found) => success(&found),
         Err(e) => failure(e),
     })
 }

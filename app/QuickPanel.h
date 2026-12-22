@@ -11,6 +11,7 @@
 
 class QScrollArea;
 class StarStrip;
+class UpdateStrip;
 class QVBoxLayout;
 
 // One connection in the quick panel: who, where it stands, and the one
@@ -90,6 +91,7 @@ public:
     ConnectionTile *primaryTile() const { return m_primary; }
     const QList<ConnectionTile *> &tiles() const { return m_tiles; }
     StarStrip *star() const { return m_star; }
+    UpdateStrip *update() const { return m_update; }
 
 public slots:
     void setState(const AppState &state);
@@ -148,5 +150,6 @@ private:
     Ui::Text *m_leftoversTitle;
     Ui::Text *m_leftoversText;
     StarStrip *m_star;
+    UpdateStrip *m_update;
     QWidget *m_footer;
 };

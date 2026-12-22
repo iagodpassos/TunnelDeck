@@ -2867,6 +2867,14 @@
             <source>could not read %1: %2</source>
             <translation type="unfinished" />
         </message>
+        <message>
+            <source>asking GitHub for the latest version: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>GitHub&apos;s answer has no version in it</source>
+            <translation type="unfinished" />
+        </message>
     </context>
     <context>
         <name>SettingsPage</name>
@@ -3307,6 +3315,50 @@
             <source>A license file could not be used: %1</source>
             <translation type="unfinished" />
         </message>
+        <message>
+            <source>New Versions</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A strip in the window and in the quick panel says when a newer TunnelDeck came out, and leads to its page. Nothing is downloaded or installed by itself.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Look for a new version once a day</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>It asks GitHub for the latest release. Nothing about you or your connections goes with the question.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Look Now</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>See What Is New</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Looking…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Could not look: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck %1 is available. This is TunnelDeck %2.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>This is TunnelDeck %1, the latest version. Last looked on %2.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>This is TunnelDeck %1.</source>
+            <translation type="unfinished" />
+        </message>
     </context>
     <context>
         <name>StarStrip</name>
@@ -3369,6 +3421,28 @@
         <message>
             <source>%1 (%2)</source>
             <comment>connection (interface)</comment>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
+        <name>UpdateCheck</name>
+        <message>
+            <source>GitHub&apos;s answer could not be read.</source>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
+        <name>UpdateStrip</name>
+        <message>
+            <source>TunnelDeck %1 is available.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>See What Is New</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Skip This Version</source>
             <translation type="unfinished" />
         </message>
     </context>

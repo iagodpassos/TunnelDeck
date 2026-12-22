@@ -68,6 +68,10 @@ public:
     // the history of the connections: whether they are written down, for
     // how long (0: 3 months, 1: 6, 2: a year, 3: for ever), and erasing it
     Ui::Switch *historySwitch() const { return m_historyOn; }
+    Ui::Switch *updateSwitch() const { return m_updateOn; }
+    Ui::Text *updateState() const { return m_updateState; }
+    Ui::Button *updateNowButton() const { return m_updateNow; }
+    Ui::Button *updatePageButton() const { return m_updatePage; }
     Ui::Segmented *historyKeep() const { return m_historyKeep; }
     Ui::Button *historyEraseButton() const { return m_historyErase; }
     // what it says when the service could not be asked, or of a number of
@@ -84,6 +88,7 @@ private:
     bool saveSettings(const QJsonObject &settings, Ui::Text *note);
     void fillOp();
     void fillLogin();
+    void fillUpdate();
     void saveOp();
     void chooseOp();
     void setOnePassword(bool on);
@@ -127,6 +132,10 @@ private:
     Ui::Text *m_vaultNote = nullptr;
     QList<Ui::Switch *> m_notify;
     QList<Ui::Segmented *> m_clicks;
+    Ui::Switch *m_updateOn = nullptr;
+    Ui::Text *m_updateState = nullptr;
+    Ui::Button *m_updateNow = nullptr;
+    Ui::Button *m_updatePage = nullptr;
     Ui::Card *m_loginCard = nullptr;
     Ui::Switch *m_login = nullptr;
     Ui::Text *m_loginNote = nullptr;

@@ -11,6 +11,7 @@
 #include "SettingsPage.h"
 #include "SettingsStore.h"
 #include "StarPrompt.h"
+#include "UpdateCheck.h"
 #include "VaultPrompt.h"
 #include "ui/Widgets.h"
 
@@ -421,6 +422,12 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     bannerRow->setContentsMargins(22, 14, 22, 0);
     bannerRow->addWidget(m_banner);
     mainLayout->addLayout(bannerRow);
+    // a newer version, when one came out: under what needs doing
+    m_update = new UpdateStrip(false);
+    auto *updateRow = new QHBoxLayout;
+    updateRow->setContentsMargins(22, 12, 22, 0);
+    updateRow->addWidget(m_update);
+    mainLayout->addLayout(updateRow);
     mainLayout->addWidget(m_stack, 1);
 
     auto *layout = new QHBoxLayout(this);

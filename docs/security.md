@@ -357,6 +357,26 @@ history can be switched off, which keeps what is written, and erased, in
 the settings or with `tunneldeckctl history`; both are written down in it
 as well. Removing the service leaves the history where it is.
 
+## Looking for a new version
+
+The app can say when a newer TunnelDeck came out. It is off until the user
+turns it on in the settings; `tunneldeckctl update` and the settings' **Look
+Now** ask once, when asked to.
+
+Turned on, the app asks GitHub's API for the project's latest release once a
+day (again within the hour when there was no answer). The question is an
+HTTPS `GET` with this version in its `User-Agent`, which the API requires,
+and nothing else of the user's: no identifier, no count, nothing about the
+profiles or the connections. GitHub sees the address it comes from, as any
+site would. The service never takes part: the question is the app's, as the
+user.
+
+Of the answer only the version is used, and only when it is two to four
+numbers; the address of the release's page is made from it, not taken from
+the answer, and redirections are not followed. Nothing is downloaded or
+installed: the strip leads to the page, and updating is done as it was
+installed (the disk image, Homebrew, a package).
+
 ## Reporting a problem
 
 Please do not open a public issue for a vulnerability: use GitHub's private

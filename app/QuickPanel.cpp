@@ -5,6 +5,7 @@
 #include "Platform.h"
 #include "ServiceInstaller.h"
 #include "StarPrompt.h"
+#include "UpdateCheck.h"
 
 #include <QCursor>
 #include <QDateTime>
@@ -329,6 +330,11 @@ QuickPanel::QuickPanel(QWidget *parent)
     leftovers->addLayout(leftWords, 1);
     leftovers->addWidget(review);
 
+    // ---- a newer version, when one came out
+    m_update = new UpdateStrip(true);
+    connect(m_update, &UpdateStrip::shownChanged, this, &QuickPanel::fit);
+    connect(m_update->button(), &QPushButton::clicked, this, &QWidget::hide);
+
     // ---- the one request, once all is quiet
     m_star = new StarStrip(true);
     connect(m_star, &StarStrip::shownChanged, this, &QuickPanel::fit);
@@ -371,6 +377,7 @@ QuickPanel::QuickPanel(QWidget *parent)
     layout->addWidget(m_sectionHeader);
     layout->addWidget(m_scroll);
     layout->addWidget(m_leftovers);
+    layout->addWidget(m_update);
     layout->addWidget(m_star);
     layout->addSpacing(2);
     layout->addWidget(m_footer);

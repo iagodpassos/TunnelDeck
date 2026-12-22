@@ -24,6 +24,7 @@ class QMenuBar;
 class QStackedWidget;
 class SettingsPage;
 class SettingsStore;
+class UpdateStrip;
 
 namespace Ui {
 class Button;
@@ -76,6 +77,7 @@ public:
     QMenuBar *menuBar() const { return m_menuBar; }
     // what the band over the pages says, when something needs doing
     QString banner() const;
+    UpdateStrip *update() const { return m_update; }
     // the Diagnostics item at the foot of the side: its words and its badge
     QString healthSummary() const;
     QString healthBadge() const;
@@ -157,6 +159,7 @@ private:
     Ui::Text *m_bannerText;
     Ui::Button *m_bannerButton;
     QString m_bannerAction;
+    UpdateStrip *m_update;
 
     QStackedWidget *m_stack;
     QWidget *m_empty;

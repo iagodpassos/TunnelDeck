@@ -5,6 +5,7 @@
 #include "Preferences.h"
 #include "ServiceText.h"
 #include "SettingsStore.h"
+#include "UpdateCheck.h"
 #include "VaultPrompt.h"
 #include "ui/Widgets.h"
 
@@ -320,6 +321,43 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     loginBox->addWidget(m_loginNote);
     loginBox->addWidget(m_loginOpen, 0, Qt::AlignLeft);
 
+    QVBoxLayout *updateBox = nullptr;
+    Ui::Card *update = group(Icons::Name::Refresh, tr("New Versions"),
+                             tr("A strip in the window and in the quick panel says when a newer TunnelDeck came out, "
+                                "and leads to its page. Nothing is downloaded or installed by itself."),
+                             &updateBox);
+    m_updateOn = new Ui::Switch;
+    m_updateOn->setAccessibleName(tr("Look for a new version once a day"));
+    connect(m_updateOn, &QAbstractButton::toggled, this, [](bool on) { UpdateCheck::instance()->setEnabled(on); });
+    auto *updateWords = new QVBoxLayout;
+    updateWords->setSpacing(1);
+    updateWords->addWidget(new Ui::Text(tr("Look for a new version once a day")));
+    auto *updateMore = new Ui::Text(tr("It asks GitHub for the latest release. Nothing about you or your connections "
+                                       "goes with the question."),
+                                    0.88, QFont::Normal, Ui::Text::Ink::Faint);
+    updateMore->setWordWrap(true);
+    updateWords->addWidget(updateMore);
+    auto *updateLine = new QHBoxLayout;
+    updateLine->setSpacing(12);
+    updateLine->addLayout(updateWords, 1);
+    updateLine->addWidget(m_updateOn, 0, Qt::AlignVCenter);
+    m_updateState = new Ui::Text({}, 0.92, QFont::Normal, Ui::Text::Ink::Secondary);
+    m_updateState->setWordWrap(true);
+    m_updateNow = new Ui::Button(tr("Look Now"));
+    connect(m_updateNow, &QPushButton::clicked, this, [] { UpdateCheck::instance()->checkNow(); });
+    m_updatePage = new Ui::Button(tr("See What Is New"), Ui::Button::Kind::Tinted);
+    connect(m_updatePage, &QPushButton::clicked, this, [] { UpdateCheck::instance()->openPage(); });
+    auto *updateButtons = new QHBoxLayout;
+    updateButtons->setSpacing(8);
+    updateButtons->addWidget(m_updateNow);
+    updateButtons->addWidget(m_updatePage);
+    updateButtons->addStretch(1);
+    updateBox->addLayout(updateLine);
+    updateBox->addWidget(m_updateState);
+    updateBox->addLayout(updateButtons);
+    connect(UpdateCheck::instance(), &UpdateCheck::changed, this, &SettingsPage::fillUpdate);
+    fillUpdate();
+
     QVBoxLayout *historyBox = nullptr;
     Ui::Card *history = group(Icons::Name::Clock, tr("History"),
                               tr("TunnelDeck's service writes down every connection: when it came up, for how long, "
@@ -466,6 +504,7 @@ SettingsPage::SettingsPage(SettingsStore *store, QWidget *parent)
     layout->addWidget(icon);
     layout->addWidget(m_loginCard);
     layout->addWidget(notices);
+    layout->addWidget(update);
     layout->addWidget(history);
     layout->addWidget(card);
     layout->addWidget(m_licenseCard);
@@ -682,6 +721,32 @@ void SettingsPage::setData(const QJsonObject &editable)
     for (int i = 0; i < m_clicks.size(); ++i)
         m_clicks[i]->setCurrent(Preferences::onClick(i == 1) == Preferences::Click::Panel ? 1 : 0);
     fillLogin();
+}
+
+void SettingsPage::fillUpdate()
+{
+    const UpdateCheck *check = UpdateCheck::instance();
+    m_updateOn->setCheckedQuietly(check->enabled());
+    const QString mine = check->current();
+    const QString latest = check->latest();
+    // skipped or not: this is where to find it again
+    const bool newer = check->isNewer();
+    QString text;
+    if (check->isChecking()) {
+        text = tr("Looking…");
+    } else if (!check->problem().isEmpty()) {
+        text = tr("Could not look: %1").arg(check->problem());
+    } else if (newer) {
+        text = tr("TunnelDeck %1 is available. This is TunnelDeck %2.").arg(latest, mine);
+    } else if (check->lastChecked().isValid()) {
+        text = tr("This is TunnelDeck %1, the latest version. Last looked on %2.")
+                   .arg(mine, QLocale().toString(check->lastChecked().toLocalTime(), QLocale::ShortFormat));
+    } else {
+        text = tr("This is TunnelDeck %1.").arg(mine);
+    }
+    m_updateState->setTextIfChanged(text);
+    m_updateNow->setEnabled(!check->isChecking());
+    m_updatePage->setVisible(newer && !check->isChecking());
 }
 
 void SettingsPage::fillLogin()

@@ -29,6 +29,7 @@ qt_add_library(app_core STATIC
   SettingsPage.cpp SettingsPage.h
   StaleFailures.cpp StaleFailures.h
   StarPrompt.cpp StarPrompt.h
+  UpdateCheck.cpp UpdateCheck.h
   TrayController.cpp TrayController.h
   Translations.cpp Translations.h
   TrayIcon.cpp TrayIcon.h

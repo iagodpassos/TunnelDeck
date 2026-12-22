@@ -19,6 +19,7 @@
 #include "ServiceText.h"
 #include "SettingsStore.h"
 #include "StarPrompt.h"
+#include "UpdateCheck.h"
 #include "SettingsPage.h"
 #include "Translations.h"
 #include "TrayController.h"
@@ -51,6 +52,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QSvgRenderer>
 #include <QTemporaryDir>
@@ -1340,6 +1342,160 @@ private slots:
         QVERIFY(item);
         item->trigger();
         QCOMPARE(opened.size(), 2);
+    }
+
+    void saysWhenANewerVersionCameOut()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        QFile::remove(dir + u"/preferences.ini"_s);
+        QDir().mkpath(dir);
+        UpdateCheck *check = UpdateCheck::instance();
+        QDateTime now(QDate(2026, 3, 2), QTime(9, 0), QTimeZone::UTC);
+        QList<UpdateCheck::Answer> asked;
+        QList<QUrl> opened;
+        check->setClock([&now] { return now; });
+        check->setCurrent(u"0.2.0"_s);
+        check->setFetcher([&asked](UpdateCheck::Answer answer) { asked.append(std::move(answer)); });
+        check->setOpener([&opened](const QUrl &url) { opened.append(url); });
+        check->reload();
+        const auto back = qScopeGuard([check, dir] {
+            check->setClock([] { return QDateTime::currentDateTimeUtc(); });
+            check->setCurrent({});
+            check->setFetcher([](UpdateCheck::Answer) {});
+            check->setOpener([](const QUrl &) {});
+            QFile::remove(dir + u"/preferences.ini"_s);
+            check->reload();
+            QStandardPaths::setTestModeEnabled(false);
+        });
+        const auto found = [&asked](const QString &latest) {
+            asked.takeLast()(QJsonObject{{u"ok"_s, true}, {u"latest"_s, latest}});
+        };
+
+        FakeStore store;
+        MainWindow window(&store);
+        QuickPanel panel;
+        SettingsPage *settings = window.settings();
+        // off until the user turns it on: nothing is asked
+        QVERIFY(!check->enabled() && !check->available());
+        QVERIFY(window.update()->isHidden() && panel.update()->isHidden());
+        QVERIFY(!settings->updateSwitch()->isChecked());
+        QCOMPARE(settings->updateState()->text(), u"This is TunnelDeck 0.2.0."_s);
+        check->tick();
+        now = now.addDays(2);
+        check->tick();
+        QVERIFY(asked.isEmpty());
+
+        // turned on: the first question, asked at once, and once
+        QTest::mouseClick(settings->updateSwitch(), Qt::LeftButton);
+        QVERIFY(check->enabled());
+        QCOMPARE(asked.size(), 1);
+        QVERIFY(check->isChecking() && !settings->updateNowButton()->isEnabled());
+        QCOMPARE(settings->updateState()->text(), u"Looking…"_s);
+        check->tick();
+        check->checkNow();
+        QCOMPARE(asked.size(), 1);
+        found(u"0.2.0"_s);
+        QVERIFY(!check->isChecking() && !check->available());
+        QCOMPARE(check->lastChecked(), now);
+        QVERIFY(settings->updateState()->text().startsWith(u"This is TunnelDeck 0.2.0, the latest version."_s));
+        QVERIFY(settings->updatePageButton()->isHidden());
+
+        // not again before a day went by
+        now = now.addSecs(23 * 60 * 60);
+        check->tick();
+        QVERIFY(asked.isEmpty());
+        now = now.addSecs(2 * 60 * 60);
+        check->tick();
+        QCOMPARE(asked.size(), 1);
+        found(u"0.3.0"_s);
+        QVERIFY(check->available());
+        QVERIFY(!window.update()->isHidden() && !panel.update()->isHidden());
+        QCOMPARE(window.update()->text(), u"TunnelDeck 0.3.0 is available."_s);
+        QCOMPARE(settings->updateState()->text(), u"TunnelDeck 0.3.0 is available. This is TunnelDeck 0.2.0."_s);
+        QVERIFY(!settings->updatePageButton()->isHidden());
+        window.resize(1000, 680);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        shot(&window, u"window-update"_s);
+        // the request for a star waits its turn
+        QVERIFY(!StarPrompt::instance()->due());
+
+        // the button leads to the release's page, and takes nothing away
+        QTest::mouseClick(panel.update()->button(), Qt::LeftButton);
+        QCOMPARE(opened, QList<QUrl>{QUrl(u"https://github.com/iagodpassos/TunnelDeck/releases/tag/v0.3.0"_s)});
+        QVERIFY(check->available());
+
+        // skipped on one strip: gone from both, and found again in Settings
+        QTest::mouseClick(window.update()->closeButton(), Qt::LeftButton);
+        QVERIFY(!check->available() && check->isNewer());
+        QVERIFY(window.update()->isHidden() && panel.update()->isHidden());
+        QVERIFY(!settings->updatePageButton()->isHidden());
+        // the same version, a day later, stays skipped; the next one does not
+        now = now.addDays(1);
+        check->tick();
+        found(u"0.3.0"_s);
+        QVERIFY(!check->available());
+        now = now.addDays(1);
+        check->tick();
+        found(u"0.3.1"_s);
+        QVERIFY(check->available());
+        QCOMPARE(panel.update()->text(), u"TunnelDeck 0.3.1 is available."_s);
+
+        // a question without an answer says so in Settings only, keeps what
+        // was known, and is asked again within the hour
+        now = now.addDays(1);
+        check->tick();
+        asked.takeLast()(QJsonObject{{u"ok"_s, false},
+                                    {u"error"_s, u"asking GitHub for the latest version: timeout: global"_s}});
+        QVERIFY(check->available());
+        QCOMPARE(settings->updateState()->text(), u"Could not look: asking GitHub for the latest version: timeout: global"_s);
+        check->tick();
+        QVERIFY(asked.isEmpty());
+        now = now.addSecs(UpdateCheck::Again + 1);
+        check->tick();
+        QCOMPARE(asked.size(), 1);
+        // nor is an answer that is no version taken
+        found(u"0.4.0<b>"_s);
+        QVERIFY(!check->problem().isEmpty());
+        QCOMPARE(check->latest(), u"0.3.1"_s);
+
+        // turned off: no strip and no question, but for the one the user asks
+        QTest::mouseClick(settings->updateSwitch(), Qt::LeftButton);
+        QVERIFY(!check->enabled() && !check->available());
+        QVERIFY(window.update()->isHidden() && panel.update()->isHidden());
+        now = now.addDays(3);
+        check->tick();
+        QVERIFY(asked.isEmpty());
+        QTest::mouseClick(settings->updateNowButton(), Qt::LeftButton);
+        QCOMPARE(asked.size(), 1);
+        found(u"0.3.1"_s);
+        QVERIFY(check->problem().isEmpty() && !check->available());
+        // turned on again, it asks only when a day went by
+        QTest::mouseClick(settings->updateSwitch(), Qt::LeftButton);
+        QVERIFY(check->enabled() && check->available() && asked.isEmpty());
+
+        // what a file someone edited holds is no version
+        {
+            QSettings prefs(Preferences::path(), QSettings::IniFormat);
+            prefs.setValue(u"update/latest"_s, u"9.9.9/../../evil"_s);
+        }
+        check->reload();
+        QVERIFY(!check->available() && check->latest().isEmpty());
+        QCOMPARE(check->page(), QUrl(u"https://github.com/iagodpassos/TunnelDeck/releases"_s));
+        {
+            QSettings prefs(Preferences::path(), QSettings::IniFormat);
+            prefs.setValue(u"update/latest"_s, u"0.3.1"_s);
+        }
+        // once this copy is that version, there is nothing to say
+        check->setCurrent(u"0.3.1"_s);
+        check->reload();
+        QVERIFY(!check->available() && !check->isNewer());
+        QVERIFY(window.update()->isHidden());
+        // nor to a copy ahead of the releases
+        check->setCurrent(u"0.4.0"_s);
+        check->reload();
+        QVERIFY(!check->available());
     }
 
     void quickPanel()
@@ -3254,6 +3410,10 @@ private slots:
         QCOMPARE(ServiceText::translate(u"cannot start openvpn: No such file"_s), u"não foi possível iniciar o openvpn: No such file"_s);
         QCOMPARE(ServiceText::translate(u"10.99.1.0/24 already goes through Acme HQ (utun9), and stays there"_s),
                  u"10.99.1.0/24 já passa por Acme HQ (utun9) e continua lá"_s);
+        QCOMPARE(ServiceText::translate(u"asking GitHub for the latest version: timeout: global"_s),
+                 u"ao perguntar ao GitHub pela versão mais recente: timeout: global"_s);
+        QCOMPARE(QCoreApplication::translate("UpdateStrip", "TunnelDeck %1 is available.").arg(u"0.3.0"_s),
+                 u"O TunnelDeck 0.3.0 está disponível."_s);
         QCOMPARE(ServiceText::translate(u"something new"_s), u"something new"_s);
         QCOMPARE(ServiceText::step(u"GET_CONFIG"_s), u"recebendo as configurações"_s);
         // read in Portuguese from the start

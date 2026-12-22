@@ -11,6 +11,7 @@
 #include "SettingsStore.h"
 #include "StaleFailures.h"
 #include "StarPrompt.h"
+#include "UpdateCheck.h"
 #include "Translations.h"
 #include "TrayController.h"
 #include "ui/Theme.h"
@@ -251,5 +252,7 @@ int main(int argc, char **argv)
     }
 
     backend.start();
+    // whether a newer version came out, once a day, if the user turned it on
+    UpdateCheck::instance()->start();
     return QApplication::exec();
 }

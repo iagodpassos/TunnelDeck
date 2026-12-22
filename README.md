@@ -189,11 +189,14 @@ you, and reach the clients without being written to disk.
 
 ## Privacy
 
-- No account, no telemetry and no update checks: TunnelDeck never calls
-  home.
+- No account and no telemetry: TunnelDeck never calls home.
 - Its only network traffic is the VPN clients talking to your gateways and,
   for Cisco Secure Access, the sign-in page of your identity provider. The
   1Password CLI, if you use it, talks to 1Password.
+- Looking for a new version is off until you turn it on in the settings.
+  Then, once a day, the app asks GitHub for the latest release, with nothing
+  about you or your connections in the question, and shows a strip when
+  there is one. Nothing is downloaded or installed by itself.
 - Licenses are checked offline, on the computer.
 - Profiles hold no passwords, and logs never show them.
 - The history of your connections stays on the computer, and can be
@@ -312,6 +315,7 @@ tunneldeckctl connect acme           # connect, typing a one-time code if asked
                                      # (Cisco: through the app, opened if needed)
 tunneldeckctl disconnect acme
 tunneldeckctl doctor                 # are the VPN clients installed?
+tunneldeckctl update                 # is there a newer TunnelDeck? (asks GitHub)
 tunneldeckctl fetch acme             # which credential fields are filled (never their values)
 tunneldeckctl secret acme            # save the password of a profile kept on this computer
 tunneldeckctl audit                  # leftovers of dead sessions

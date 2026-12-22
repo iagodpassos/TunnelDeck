@@ -155,6 +155,9 @@ const char *const Texts[] = {
     QT_TRANSLATE_NOOP("ServiceText", "could not save the license: %1"),
     QT_TRANSLATE_NOOP("ServiceText", "could not remove the license: %1"),
     QT_TRANSLATE_NOOP("ServiceText", "could not read %1: %2"),
+    // a newer version
+    QT_TRANSLATE_NOOP("ServiceText", "asking GitHub for the latest version: %1"),
+    QT_TRANSLATE_NOOP("ServiceText", "GitHub's answer has no version in it"),
 };
 
 struct Pattern

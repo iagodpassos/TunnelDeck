@@ -105,6 +105,13 @@ char *td_watch(uint64_t since);
  * {"ok": false, "error": "..."}. Release it with td_string_free. */
 char *td_history(uint64_t from, uint64_t to);
 
+/* Asks GitHub whether a newer TunnelDeck came out; nothing of the user's
+ * goes with the question. Blocks for up to a quarter of a minute: call it off
+ * the main thread. Returns {"ok": true, "current": "0.2.0", "latest":
+ * "0.3.0", "newer": bool, "url": "..."} or {"ok": false, "error": "..."}.
+ * Release it with td_string_free. */
+char *td_update_check(void);
+
 /* Switches the history on (enabled 1) or off (0) and sets for how many months
  * it is kept (0: for ever); a negative value leaves that one as it is.
  * Returns how it stands, {"ok": true, "enabled": bool, "keep_months": n}, or

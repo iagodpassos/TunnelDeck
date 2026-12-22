@@ -150,6 +150,8 @@ enum Cmd {
     },
     /// Check the programs TunnelDeck depends on
     Doctor,
+    /// Ask GitHub whether a newer TunnelDeck came out (nothing is installed)
+    Update,
     /// Show the license, or install or remove this user's
     #[command(subcommand)]
     License(LicenseCmd),
@@ -201,6 +203,7 @@ fn main() -> ExitCode {
             }
         }
         Cmd::Doctor => doctor(),
+        Cmd::Update => update(),
         Cmd::License(LicenseCmd::Status) => license_status(),
         Cmd::License(LicenseCmd::Install { file }) => license_install(&file),
         Cmd::License(LicenseCmd::Remove) => license_remove(),
@@ -878,6 +881,17 @@ fn saml_check(id: &str) -> anyhow::Result<bool> {
     outln!("Browser agent:   {}", ua.as_deref().unwrap_or("the browser's own"));
     if !s.message.is_empty() {
         outln!("Gateway says:    {}", s.message);
+    }
+    Ok(true)
+}
+
+fn update() -> anyhow::Result<bool> {
+    let found = tunneldeck_client::update::check()?;
+    if found.newer {
+        outln!("TunnelDeck {} is available; this is {}.", found.latest, found.current);
+        outln!("{}", found.url);
+    } else {
+        outln!("This is TunnelDeck {}; the latest release is {}.", found.current, found.latest);
     }
     Ok(true)
 }

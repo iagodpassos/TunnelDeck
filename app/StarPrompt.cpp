@@ -3,6 +3,7 @@
 #include "Describe.h"
 #include "HealthPage.h"
 #include "Preferences.h"
+#include "UpdateCheck.h"
 
 #include <QDesktopServices>
 #include <QHBoxLayout>
@@ -82,6 +83,10 @@ StarPrompt::StarPrompt()
     : m_clock([] { return QDate::currentDate(); })
     , m_opener([](const QUrl &url) { QDesktopServices::openUrl(url); })
 {
+    connect(UpdateCheck::instance(), &UpdateCheck::changed, this, [this] {
+        if (std::exchange(m_was, due()) != m_was)
+            emit changed();
+    });
 }
 
 QUrl StarPrompt::page()
@@ -155,7 +160,8 @@ void StarPrompt::setFailed()
 
 bool StarPrompt::due() const
 {
-    if (!m_quiet)
+    // one strip at a time: a newer version has more to say
+    if (!m_quiet || UpdateCheck::instance()->available())
         return false;
     const QSettings s = settings();
     if (s.value(Done).toBool())

@@ -2867,6 +2867,14 @@
             <source>could not read %1: %2</source>
             <translation>não foi possível ler %1: %2</translation>
         </message>
+        <message>
+            <source>asking GitHub for the latest version: %1</source>
+            <translation>ao perguntar ao GitHub pela versão mais recente: %1</translation>
+        </message>
+        <message>
+            <source>GitHub&apos;s answer has no version in it</source>
+            <translation>a resposta do GitHub não traz uma versão</translation>
+        </message>
     </context>
     <context>
         <name>SettingsPage</name>
@@ -3307,6 +3315,50 @@
             <source>A license file could not be used: %1</source>
             <translation>Um arquivo de licença não pôde ser usado: %1</translation>
         </message>
+        <message>
+            <source>New Versions</source>
+            <translation>Novas versões</translation>
+        </message>
+        <message>
+            <source>A strip in the window and in the quick panel says when a newer TunnelDeck came out, and leads to its page. Nothing is downloaded or installed by itself.</source>
+            <translation>Uma faixa na janela e no painel rápido avisa quando sai um TunnelDeck mais novo e leva à página dele. Nada é baixado nem instalado sozinho.</translation>
+        </message>
+        <message>
+            <source>Look for a new version once a day</source>
+            <translation>Procurar uma versão nova uma vez por dia</translation>
+        </message>
+        <message>
+            <source>It asks GitHub for the latest release. Nothing about you or your connections goes with the question.</source>
+            <translation>Pergunta ao GitHub qual é a última versão. Nada sobre você ou suas conexões vai junto com a pergunta.</translation>
+        </message>
+        <message>
+            <source>Look Now</source>
+            <translation>Procurar agora</translation>
+        </message>
+        <message>
+            <source>See What Is New</source>
+            <translation>Ver as novidades</translation>
+        </message>
+        <message>
+            <source>Looking…</source>
+            <translation>Procurando…</translation>
+        </message>
+        <message>
+            <source>Could not look: %1</source>
+            <translation>Não foi possível procurar: %1</translation>
+        </message>
+        <message>
+            <source>TunnelDeck %1 is available. This is TunnelDeck %2.</source>
+            <translation>O TunnelDeck %1 está disponível. Este é o TunnelDeck %2.</translation>
+        </message>
+        <message>
+            <source>This is TunnelDeck %1, the latest version. Last looked on %2.</source>
+            <translation>Este é o TunnelDeck %1, a versão mais recente. Última procura em %2.</translation>
+        </message>
+        <message>
+            <source>This is TunnelDeck %1.</source>
+            <translation>Este é o TunnelDeck %1.</translation>
+        </message>
     </context>
     <context>
         <name>StarStrip</name>
@@ -3370,6 +3422,28 @@
             <source>%1 (%2)</source>
             <comment>connection (interface)</comment>
             <translation>%1 (%2)</translation>
+        </message>
+    </context>
+    <context>
+        <name>UpdateCheck</name>
+        <message>
+            <source>GitHub&apos;s answer could not be read.</source>
+            <translation>Não foi possível ler a resposta do GitHub.</translation>
+        </message>
+    </context>
+    <context>
+        <name>UpdateStrip</name>
+        <message>
+            <source>TunnelDeck %1 is available.</source>
+            <translation>O TunnelDeck %1 está disponível.</translation>
+        </message>
+        <message>
+            <source>See What Is New</source>
+            <translation>Ver as novidades</translation>
+        </message>
+        <message>
+            <source>Skip This Version</source>
+            <translation>Pular esta versão</translation>
         </message>
     </context>
     <context>
