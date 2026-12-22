@@ -151,14 +151,17 @@ openfortivpn gets the same treatment, with differences of its own:
   itself, and pppd also hangs up if openfortivpn is killed, when the terminal
   between them closes. An orphan pppd would show in the audit.
 
-IPsec runs through a charon (strongSwan's daemon) of the service's own, one
-at a time, and never the one the scripts start:
+IPsec runs through a charon (strongSwan's daemon) of the service's own,
+never the one the scripts start. The system takes one charon at a time (its
+pid file, the IKE ports), so the IPsec sessions share it: the first one
+starts it and the last one to leave stops it. Each has a VICI connection and
+connection names of its own, and gets only the lines charon logs about them:
 
 - Its `strongswan.conf` is the service's, in a directory only root can
   enter, named with `STRONGSWAN_CONF`; the one in the Homebrew prefix, and
   the `strongswan.d` files beside it, belong to the user and are never read.
   On Linux it, the VICI socket and what charon logs are
-  `/run/charon.tunneldeck-<id>.*` (new files of mode 0600 in root's `/run`):
+  `/run/charon.tunneldeck.*` (new files of mode 0600 in root's `/run`):
   Debian's and Ubuntu's AppArmor profile for charon lets it in there and in
   no other place of the service's. The system's `/etc/strongswan.conf` is
   not read either.
@@ -174,11 +177,22 @@ at a time, and never the one the scripts start:
   user's password) go in over its VICI socket, in a directory only root can enter,
   and live in charon's memory alone: nothing is written to a file. The
   connection is built from checked fields (hosts, identities, networks,
-  proposals), never from text the client sends.
-- Routes are the service's (`install_routes = no`); charon only puts the
-  virtual address on an interface of its own. On Linux the service makes
-  that interface before charon starts, an XFRM interface (`tdipsec0`,
-  IPv4 only) whose id charon puts on the tunnel's SAs and policies
+  proposals), never from text the client sends. A session that ends takes
+  its connections and secrets out of charon. charon finds a secret by a
+  name (the identity for the pre-shared key, the user name for the
+  password), so the service refuses a session whose name is another
+  running session's with a different secret: one could otherwise log in
+  with the other's.
+- Logins go one at a time, the others waiting their turn: charon reads a
+  one-time code from one file, whoever asked for it, and a code must never
+  reach another gateway. A session that leaves while charon waits for its
+  code keeps the turn until charon has given up on it.
+- Routes are the service's (`install_routes = no`); on macOS charon only
+  puts each tunnel's virtual address on a utun of its own. On Linux the
+  service makes an XFRM interface for each tunnel (`tdipsec0`, `tdipsec1`
+  and so on, IPv4 only), gives it the address the gateway assigned
+  (`install_virtual_ip = no`: charon has one place for every address), and
+  has charon put that interface's id on the tunnel's SAs and policies
   (`if_id_in`, `if_id_out`): the policies then hold only for what the routes
   send into it, so a remote network of `0.0.0.0/0` takes nothing else. No
   routing rule either (`routing_table = 0`): one that a killed charon left

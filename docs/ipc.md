@@ -160,7 +160,8 @@ down (see [security.md](security.md#the-history-of-the-connections)):
   search list: only names in them go to the tunnel's DNS, a short name
   never does. The app sets it for Cisco profiles.
 - `state` is `starting`, `connecting` (with `step`, openvpn's name for it,
-  or the closest one for other stacks), `connected`, `reconnecting` (with
+  or the closest one for other stacks; `QUEUE` while an IPsec session waits
+  for another's login to finish), `connected`, `reconnecting` (with
   `reason`), `needs_code` (with `until`, in seconds since the epoch),
   `disconnecting`, `failed` or `expired` (both with `reason`). A failed or
   expired session stays listed until `disconnect` dismisses it or a new

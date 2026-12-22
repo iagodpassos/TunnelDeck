@@ -245,8 +245,10 @@ never takes a tunnel down.
 <details>
 <summary><b>How many connections can be up at once?</b></summary>
 
-Up to 16, of any kinds, but only one IPsec connection at a time: strongSwan
-needs the system's IKE ports to itself.
+Up to 16, of any kinds. The IPsec ones share one strongSwan, which needs the
+system's IKE ports to itself: they log in one after the other, and two that
+use the same user name with different passwords (or the same identity with
+different pre-shared keys) cannot be up together.
 </details>
 
 <details>
