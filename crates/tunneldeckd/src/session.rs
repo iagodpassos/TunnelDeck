@@ -34,6 +34,7 @@ use crate::journal::{Entry, Journal};
 use crate::launch::{self, Input, Io, Launcher, Output, Spec, program};
 use crate::layout::{Layout, private_dir};
 
+mod charon;
 mod cisco;
 mod ipsec;
 
@@ -80,6 +81,8 @@ pub struct Manager {
     journal: Journal,
     history: History,
     layout: Layout,
+    /// The charon the IPsec sessions share.
+    charon: charon::Charons,
     sessions: Mutex<BTreeMap<String, Handle>>,
     generation: AtomicU64,
     /// Counts what clients see change: a session's state, routes, warnings,
@@ -109,6 +112,7 @@ impl Manager {
             journal,
             history,
             layout,
+            charon: charon::Charons::new(),
             sessions: Mutex::new(BTreeMap::new()),
             generation: AtomicU64::new(0),
             changes: watch::channel(0).0,
@@ -211,8 +215,9 @@ impl Manager {
                 (Prepared::Forti(Zeroizing::new(text)), Stack::Forti, Vec::new(), Some(username), Some(password), (host, None))
             }
             StackRequest::Ipsec { gateway, username, password, psk } => {
-                let plan = ipsec::Plan::new(&id, &gateway, &username, &password, &psk).map_err(|e| refused(&e))?;
-                (Prepared::Ipsec(plan), Stack::Ipsec, Vec::new(), None, None, (Some(gateway.host), gateway.host_backup))
+                let hosts = (Some(gateway.host.clone()), gateway.host_backup.clone());
+                let plan = ipsec::Plan::new(&id, gateway, username, password, psk).map_err(|e| refused(&e))?;
+                (Prepared::Ipsec(Box::new(plan)), Stack::Ipsec, Vec::new(), None, None, hosts)
             }
             StackRequest::Cisco { gateway, cookie } => {
                 gateway.validate().map_err(|e| refused(&e))?;
@@ -229,17 +234,14 @@ impl Manager {
         {
             return Err(ConnectError::Busy(format!("{name} is already connected or busy")));
         }
-        if kind == Stack::Ipsec {
-            // one charon at a time: its pid file and the IKE ports are the system's
-            let other = sessions.values().map(|h| h.info.borrow()).find(|i| i.stack == Stack::Ipsec && !i.state.is_over());
-            if let Some(other) = other {
-                return Err(ConnectError::Busy(format!("{} is connected over IPsec: one IPsec connection at a time", other.name)));
-            }
-            if let Some(pid) = self.launcher.other_charon() {
-                return Err(ConnectError::Unavailable(format!(
-                    "another charon is running (pid {pid}), perhaps strongSwan started by a script: stop it first"
-                )));
-            }
+        // one charon at a time, the system's pid file and IKE ports being
+        // what they are: the service's own is shared by its IPsec sessions
+        if kind == Stack::Ipsec
+            && let Some(pid) = self.launcher.other_charon(&self.charon.ours())
+        {
+            return Err(ConnectError::Unavailable(format!(
+                "another charon is running (pid {pid}), perhaps strongSwan started by a script: stop it first"
+            )));
         }
         if kind == Stack::Cisco {
             let ours: Vec<u32> = sessions.values().filter_map(|h| h.info.borrow().pid).collect();
@@ -253,6 +255,15 @@ impl Manager {
         if live >= MAX_SESSIONS {
             return Err(ConnectError::Busy(format!("at most {MAX_SESSIONS} connections at once")));
         }
+        // last, once nothing else can turn the connection down: the place
+        // is let go when its session ends
+        let slot = match &prepared {
+            Prepared::Ipsec(plan) => {
+                let place = self.charon.reserve(&id, &name, plan.conns(), Some(plan.who()), None);
+                Some(place.map_err(ConnectError::Busy)?)
+            }
+            _ => None,
+        };
         let mut info = SessionInfo::new(&id, &name, kind);
         info.discovery = routing.is_discovery();
         info.dropped = dropped;
@@ -262,7 +273,7 @@ impl Manager {
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let socket = match kind {
             Stack::Forti | Stack::Cisco => self.layout.session_dir(&id).join("output"),
-            Stack::Ipsec => self.layout.charon(&id).vici,
+            Stack::Ipsec => self.layout.shared_charon().vici,
             _ => self.layout.socket(&id),
         };
         let at = tunneldeck_core::session::now();
@@ -279,6 +290,7 @@ impl Manager {
             applied: Default::default(),
             pushed: None,
             ipsec: None,
+            slot,
             nonce: None,
             history: self.history.begin(&attempt).then_some(mark),
         };
@@ -361,8 +373,23 @@ impl Manager {
     /// undoes what those that ended left behind.
     pub async fn recover(self: &Arc<Self>) {
         let mut taken = BTreeSet::new();
+        let shared = self.layout.shared_charon().vici;
         for entry in self.journal.load_all() {
-            let alive = matches!((entry.pid, entry.started), (Some(p), Some(s)) if self.launcher.alive(p, s));
+            let mut alive = matches!((entry.pid, entry.started), (Some(p), Some(s)) if self.launcher.alive(p, s));
+            if alive && entry.stack == Stack::Ipsec {
+                if entry.socket != shared {
+                    // from before the IPsec sessions shared one charon: it
+                    // holds the ports the shared one needs
+                    eprintln!("{}: its charon is a previous version's, ending the tunnel: connect again", entry.id);
+                    self.end_process(&entry).await;
+                    alive = false;
+                } else {
+                    let conns = vec![entry.id.clone(), format!("{}-bkp", entry.id)];
+                    if let Err(e) = self.charon.reserve(&entry.id, &entry.name, conns, None, entry.slot) {
+                        eprintln!("{}: {e}", entry.id);
+                    }
+                }
+            }
             if alive {
                 taken.extend(entry.history.clone());
                 eprintln!("{}: taking the running tunnel back", entry.id);
@@ -395,21 +422,27 @@ impl Manager {
     /// uninstalling, with the service stopped.
     pub async fn stop_all(self: &Arc<Self>) {
         for entry in self.journal.load_all() {
+            self.end_process(&entry).await;
             let mut session = Session::detached(self.clone(), entry);
-            if let (Some(pid), Some(started)) = (session.entry.pid, session.entry.started)
-                && self.launcher.alive(pid, started)
-            {
-                self.launcher.terminate(pid, started);
-                for _ in 0..50 {
-                    if !self.launcher.alive(pid, started) {
-                        break;
-                    }
-                    sleep(Duration::from_millis(100)).await;
-                }
-                self.launcher.kill(pid, started);
-            }
             session.finish().await;
         }
+        charon::Charons::remove_files(self);
+    }
+
+    /// Ends the program of a tunnel the journal knows of, when it runs.
+    async fn end_process(&self, entry: &Entry) {
+        let (Some(pid), Some(started)) = (entry.pid, entry.started) else { return };
+        if !self.launcher.alive(pid, started) {
+            return;
+        }
+        self.launcher.terminate(pid, started);
+        for _ in 0..50 {
+            if !self.launcher.alive(pid, started) {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        self.launcher.kill(pid, started);
     }
 
     /// Lets every session go without undoing anything, as a crash would.
@@ -435,7 +468,7 @@ enum Prepared {
     OpenVpn(Zeroizing<String>),
     Forti(Zeroizing<String>),
     /// What goes to charon over VICI once it runs.
-    Ipsec(ipsec::Plan),
+    Ipsec(Box<ipsec::Plan>),
     /// No file: what openconnect needs is on its command line, and the
     /// cookie goes on its standard input.
     Cisco { gateway: tunneldeck_core::openconnect::Gateway, cookie: Secret },
@@ -453,9 +486,10 @@ enum Running {
     /// Its standard input (none after a restart of the service) and what it
     /// prints.
     Forti { input: Option<Input>, output: Output },
-    /// Its VICI socket, reached once it is open, and what it logs. What it
-    /// is to load, unless it was taken back after a restart.
-    Ipsec { output: Output, plan: Option<ipsec::Plan> },
+    /// The shared charon's VICI socket, reached once it is open, and what
+    /// charon logs about this session. What it is to load, unless it was
+    /// taken back after a restart.
+    Ipsec { output: Output, plan: Option<Box<ipsec::Plan>> },
     /// What it prints, its hook's lines among it, and the cookie to give it
     /// (none once taken back).
     Cisco { input: Option<Input>, cookie: Option<Secret>, output: Output },
@@ -673,20 +707,17 @@ impl Session {
     async fn begin(&mut self, start: Start) -> Result<(oneshot::Receiver<String>, Running), String> {
         let id = self.entry.id.clone();
         match start {
+            // charon is not this session's alone
+            Start::Fresh(Prepared::Ipsec(plan)) => self.begin_ipsec(Some(plan)).await,
+            Start::Adopt if self.entry.stack == Stack::Ipsec => self.begin_ipsec(None).await,
             Start::Fresh(prepared) => {
                 let dir = self.mgr.layout.session_dir(&id);
                 let _ = fs::remove_dir_all(&dir);
                 private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                let charon = self.mgr.layout.charon(&id);
                 let config = match &prepared {
                     Prepared::OpenVpn(c) => Some((dir.join("config.ovpn"), c.clone())),
                     Prepared::Forti(c) => Some((dir.join("config"), c.clone())),
-                    Prepared::Ipsec(_) => {
-                        let conf = tunneldeck_core::ipsec::config::strongswan_conf(&self.entry.socket, ipsec::platform())
-                            .map_err(|e| e.to_string())?;
-                        Some((charon.conf.clone(), Zeroizing::new(conf)))
-                    }
-                    Prepared::Cisco { .. } => None,
+                    Prepared::Ipsec(_) | Prepared::Cisco { .. } => None,
                 };
                 let path = match config {
                     Some((path, config)) => {
@@ -703,9 +734,6 @@ impl Session {
                 let _ = fs::remove_file(&self.entry.socket);
                 // the journal knows of it before anything exists
                 self.save().map_err(|e| format!("journal: {e}"))?;
-                if let Prepared::Ipsec(_) = prepared {
-                    self.make_xfrm().await?;
-                }
                 let log = self.mgr.layout.log(&id);
                 let spec = Spec {
                     dir: &dir,
@@ -713,7 +741,7 @@ impl Session {
                     socket: &self.entry.socket,
                     log: &log,
                     log_owner: self.mgr.layout.log_owner,
-                    output: &charon.output,
+                    output: &dir,
                 };
                 let cannot = |e: io::Error| format!("cannot start {}: {e}", self.program());
                 let (launched, running) = match prepared {
@@ -722,11 +750,7 @@ impl Session {
                         let t = self.mgr.launcher.launch_forti(&spec).map_err(cannot)?;
                         (t.launched, Running::Forti { input: Some(t.input), output: t.output })
                     }
-                    Prepared::Ipsec(plan) => {
-                        let otp = self.mgr.launcher.otp_file(&self.mgr.layout);
-                        let l = self.mgr.launcher.launch_charon(&spec, &otp).map_err(cannot)?;
-                        (l.launched, Running::Ipsec { output: l.output, plan: Some(plan) })
-                    }
+                    Prepared::Ipsec(_) => unreachable!("begun with the shared charon"),
                     Prepared::Cisco { gateway, cookie } => {
                         let args = self.openconnect_args(&gateway)?;
                         let t = self.mgr.launcher.launch_openconnect(&spec, &args).map_err(cannot)?;
@@ -757,7 +781,6 @@ impl Session {
                 let running = match self.entry.stack {
                     Stack::Forti => Running::Forti { input: None, output: follow(&self.entry.socket) },
                     Stack::Cisco => Running::Cisco { input: None, cookie: None, output: follow(&self.entry.socket) },
-                    Stack::Ipsec => Running::Ipsec { output: follow(&layout.charon(&id).output), plan: None },
                     _ => Running::OpenVpn,
                 };
                 Ok((launch::watch(self.mgr.clone(), pid, started, self.program()), running))
@@ -1065,19 +1088,31 @@ impl Session {
     async fn finish(&mut self) {
         self.connected = false;
         self.teardown().await;
+        let id = self.entry.id.clone();
+        if self.entry.stack == Stack::Ipsec {
+            // one of a service from before the sessions shared a charon
+            let old = self.mgr.layout.old_charon(&id);
+            if self.entry.socket == old.vici {
+                self.entry.slot.get_or_insert(0);
+                for path in [old.conf, old.output, old.vici] {
+                    let _ = fs::remove_file(path);
+                }
+            }
+            // its place, when it did not get to leave by itself
+            if let Some((pid, started)) = self.mgr.charon.release(&id) {
+                charon::Charons::stop(&self.mgr, pid, started).await;
+            }
+        }
         if let Some(kernel) = self.entry.ipsec.take() {
             self.forget_ipsec(kernel).await;
         }
         if self.entry.stack == Stack::Ipsec {
             self.drop_xfrm().await;
         }
-        let id = self.entry.id.clone();
         let _ = fs::remove_dir_all(self.mgr.layout.session_dir(&id));
-        let _ = fs::remove_file(&self.entry.socket);
-        if self.entry.stack == Stack::Ipsec {
-            let charon = self.mgr.layout.charon(&id);
-            let _ = fs::remove_file(charon.conf);
-            let _ = fs::remove_file(charon.output);
+        // the shared charon's socket is not this session's to remove
+        if self.entry.stack != Stack::Ipsec {
+            let _ = fs::remove_file(&self.entry.socket);
         }
         let kept = if self.entry.applied.is_empty() {
             self.mgr.journal.remove(&id)

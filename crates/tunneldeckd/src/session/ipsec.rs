@@ -1,6 +1,8 @@
-//! IPsec: the session's own charon, driven over VICI.
+//! IPsec: the charon the IPsec sessions share (see `charon`), driven over
+//! a VICI connection of the session's own.
 //!
-//! The connection and its secrets go in over the socket; `initiate` comes
+//! The connection and its secrets go in over the socket, once it is the
+//! session's turn to log in; `initiate` comes
 //! back at once, and what follows is told by charon's events and log. The
 //! log says when the gateway asks for a one-time code (charon, patched,
 //! then reads it from a file) and when it never answered (the backup
@@ -12,14 +14,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use tunneldeck_core::ipsec::config::{self as ipsec_config, Gateway, Platform};
-use tunneldeck_core::ipsec::{XFRM_IF_ID, XFRM_IFACE};
+use tunneldeck_core::ipsec::config::{self as ipsec_config, Gateway, IkeVersion, Platform};
 use tunneldeck_core::ipsec::kernel::Kernel;
+use tunneldeck_core::ipsec::xfrm;
 use tunneldeck_core::ipsec::output::{self as ipsec_out, Line as IpsecLine};
 use tunneldeck_core::ipsec::sa::{self, Sa};
 use tunneldeck_core::validate::Invalid;
 use tunneldeck_core::vici::Message;
 
+use super::charon::{Charons, Login, platform};
 use super::*;
 use crate::vici::Client;
 
@@ -34,31 +37,49 @@ const QUIET: Duration = Duration::from_secs(2);
 /// For a tunnel that went down to come back on its own.
 const BACK: Duration = Duration::from_secs(30);
 
-/// How this system's charon reaches the kernel: on Linux, through the XFRM
-/// interface the session makes.
-pub(super) fn platform() -> Platform<'static> {
-    Platform::here(XFRM_IFACE, XFRM_IF_ID)
-}
+/// What the tunnel's interface carries at most (Linux): what charon's utun
+/// has on macOS.
+const XFRM_MTU: u16 = 1400;
 
-/// What goes to charon: the connections in the order they are tried
-/// (`<id>`, then `<id>-bkp`), and the secrets.
+/// The connections, by name, and the secrets, as charon is given them.
+type Messages = (Vec<(String, Message)>, Vec<Message>);
+
+/// What a session asks of charon: checked when it comes, made into
+/// messages once the session has its place and its turn.
 pub(super) struct Plan {
-    conns: Vec<(String, Message)>,
-    shared: Vec<Message>,
+    id: String,
+    pub(super) gateway: Gateway,
+    pub(super) username: Secret,
+    pub(super) password: Secret,
+    pub(super) psk: Secret,
 }
 
 impl Plan {
-    pub(super) fn new(id: &str, gateway: &Gateway, username: &Secret, password: &Secret, psk: &Secret) -> Result<Self, Invalid> {
-        ipsec_config::secret("password", password.expose())?;
-        ipsec_config::secret("psk", psk.expose())?;
-        let user = username.expose();
-        let conns = gateway
-            .hosts(id)
+    pub(super) fn new(id: &str, gateway: Gateway, username: Secret, password: Secret, psk: Secret) -> Result<Self, Invalid> {
+        let plan = Self { id: id.to_owned(), gateway, username, password, psk };
+        plan.messages(0)?;
+        Ok(plan)
+    }
+
+    /// The names of its connections in charon, in the order they are tried:
+    /// `<id>`, then `<id>-bkp`.
+    pub(super) fn conns(&self) -> Vec<String> {
+        self.gateway.hosts(&self.id).into_iter().map(|(name, _)| name).collect()
+    }
+
+    /// The connections and the secrets, for the tunnel in this place.
+    fn messages(&self, slot: u8) -> Result<Messages, Invalid> {
+        ipsec_config::secret("password", self.password.expose())?;
+        ipsec_config::secret("psk", self.psk.expose())?;
+        let user = self.username.expose();
+        let conns = self
+            .gateway
+            .hosts(&self.id)
             .into_iter()
-            .map(|(name, host)| gateway.conn(&name, &host, user, platform()).map(|m| (name, m)))
+            .map(|(name, host)| self.gateway.conn(&name, &host, user, platform(slot)).map(|m| (name, m)))
             .collect::<Result<_, _>>()?;
-        let login = ipsec_config::login(id, gateway.ike_version, user, password);
-        Ok(Self { conns, shared: vec![ipsec_config::psk(id, psk), login] })
+        let login = ipsec_config::login(&self.id, self.gateway.ike_version, user, &self.password);
+        Ok((conns, vec![ipsec_config::psk(&self.id, self.gateway.identity(user), &self.psk), login]))
     }
 }
 
@@ -88,6 +109,10 @@ struct Ipsec {
     /// Since when the tunnel is down, while it may come back.
     down_since: Option<Instant>,
     reconciled: Option<Instant>,
+    /// The turn to log in, held until the tunnel is up or the attempt over.
+    login: Option<Login>,
+    /// The address the service gave the tunnel's interface (Linux).
+    addressed: Option<Ipv4Addr>,
 }
 
 /// The code, for charon alone: `/etc` is root's, and the file is new.
@@ -102,7 +127,7 @@ impl Session {
     pub(super) async fn converse_ipsec(
         &mut self,
         mut output: Output,
-        plan: Option<Plan>,
+        plan: Option<Box<Plan>>,
         exited: &mut oneshot::Receiver<String>,
     ) -> End {
         let id = self.entry.id.clone();
@@ -110,14 +135,17 @@ impl Session {
         let io = match self.reach(exited).await {
             Ok(io) => io,
             Err(End::Stop) => {
-                self.stop_program(None, exited).await;
+                self.leave_charon(None, &mut st).await;
                 return End::Stop;
             }
             Err(end) => return end,
         };
         let mut vici = Client::new(io);
         let begun = match plan {
-            Some(plan) => self.load(&mut vici, plan, &mut st).await,
+            Some(plan) => match self.take_turn(&mut st, exited).await {
+                Ok(()) => self.load(&mut vici, plan, &mut st).await,
+                Err(end) => return self.end_ipsec(end, &mut output, &mut vici, &mut st, exited).await,
+            },
             None => self.take_back(&mut vici, &mut st).await,
         };
         if !begun {
@@ -166,6 +194,22 @@ impl Session {
         self.end_ipsec(end, &mut output, &mut vici, &mut st, exited).await
     }
 
+    /// Waits for the session's turn to log in: charon reads a one-time code
+    /// from one file, whoever it is for.
+    async fn take_turn(&mut self, st: &mut Ipsec, exited: &mut oneshot::Receiver<String>) -> Result<(), End> {
+        if self.mgr.charon.busy() {
+            self.set_state(SessionState::Connecting { step: "QUEUE".into() });
+        }
+        tokio::select! {
+            login = Charons::login(&self.mgr, &self.entry.id) => {
+                st.login = Some(login);
+                Ok(())
+            }
+            why = &mut *exited => Err(End::Exited(why.unwrap_or_else(|_| "charon ended".into()))),
+            _ = self.stop.changed() => Err(End::Stop),
+        }
+    }
+
     async fn initiate(&mut self, vici: &mut Client, st: &mut Ipsec) -> bool {
         let name = st.names[st.attempt].clone();
         let request = Message::new().with("child", name.as_str()).with("ike", name.as_str()).with("timeout", "-1");
@@ -186,14 +230,21 @@ impl Session {
     }
 
     /// `false` to stop.
-    async fn load(&mut self, vici: &mut Client, plan: Plan, st: &mut Ipsec) -> bool {
+    async fn load(&mut self, vici: &mut Client, plan: Box<Plan>, st: &mut Ipsec) -> bool {
         for event in ["ike-updown", "child-updown", "list-sa"] {
             if let Err(e) = vici.register(event).await {
                 self.fail(e);
                 return false;
             }
         }
-        let Plan { conns, shared } = plan;
+        let (conns, shared) = match plan.messages(self.entry.slot.unwrap_or(0)) {
+            Ok(messages) => messages,
+            Err(e) => {
+                self.fail(e.to_string());
+                return false;
+            }
+        };
+        drop(plan);
         for secret in shared {
             if let Err(e) = vici.command("load-shared", secret).await {
                 self.fail(format!("charon refused a secret: {e}"));
@@ -243,10 +294,38 @@ impl Session {
         st.down_since = None;
         st.last_error = None;
         st.refused = false;
+        // logged in: the next one may
+        st.login = None;
         if let Some(ip) = sa.vips.first() {
             st.local = Some(*ip);
         }
-        let kernel = Kernel::of(sa);
+        let slot = self.entry.slot.unwrap_or(0);
+        if let (Platform::Linux { if_id }, Some(vip)) = (platform(slot), sa.vips.first().copied()) {
+            // charon has one place for every address: the service gives
+            // each tunnel's interface its own
+            let (name, net) = (xfrm(slot).0, self.mgr.net.clone());
+            let again = st.addressed.is_some_and(|old| old != vip);
+            let iface = name.clone();
+            let done = blocking(move || {
+                if again {
+                    // a new address after a new login: the old one goes
+                    net.add_xfrm(&iface, if_id)?;
+                }
+                net.set_address(&iface, vip, XFRM_MTU)
+            })
+            .await;
+            if let Err(e) = done {
+                self.fail(format!("cannot give the tunnel its address: {e}"));
+                return false;
+            }
+            st.addressed = Some(vip);
+            self.device = Some(name);
+        }
+        let if_id = match platform(slot) {
+            Platform::Linux { if_id } => if_id,
+            Platform::MacOs => 0,
+        };
+        let kernel = Kernel::of(sa).map(|k| Kernel { if_id, ..k });
         if kernel.is_some() && kernel != self.entry.ipsec {
             self.entry.ipsec = kernel;
             if let Err(e) = self.save() {
@@ -453,14 +532,14 @@ impl Session {
     ) -> End {
         let end = match end {
             End::Stop => {
-                self.stop_charon(vici, st, exited).await;
+                self.leave_charon(Some(vici), st).await;
                 End::Stop
             }
             End::Lost => match timeout(Duration::from_secs(5), &mut *exited).await {
                 Ok(why) => End::Exited(why.unwrap_or_else(|_| "charon ended".into())),
                 Err(_) => {
                     self.fail("lost track of charon");
-                    self.stop_charon(vici, st, exited).await;
+                    self.leave_charon(Some(vici), st).await;
                     End::Stop
                 }
             },
@@ -490,6 +569,7 @@ impl Session {
         if let Some(path) = st.code_file.take() {
             let _ = fs::remove_file(path);
         }
+        st.login = None;
         end
     }
 
@@ -501,10 +581,10 @@ impl Session {
         if let (Some(pid), Some(started)) = (self.entry.pid, self.entry.started)
             && self.mgr.launcher.alive(pid, started)
         {
-            eprintln!("{id}: charon is still running, its SAs are left to it");
+            // the other sessions' charon: this one's SAs went when it left
             return;
         }
-        if let Some(pid) = self.mgr.launcher.other_charon() {
+        if let Some(pid) = self.mgr.launcher.other_charon(&[]) {
             eprintln!("{id}: another charon (pid {pid}) is running, the kernel's SAs are left alone");
             return;
         }
@@ -514,41 +594,100 @@ impl Session {
         }
     }
 
-    /// The XFRM interface, made before charon starts (Linux).
-    pub(super) async fn make_xfrm(&mut self) -> Result<(), String> {
-        let Platform::Linux { xfrm, if_id } = platform() else { return Ok(()) };
-        let net = self.mgr.net.clone();
-        blocking(move || net.add_xfrm(xfrm, if_id)).await.map_err(|e| format!("cannot make the IPsec interface: {e}"))
+    /// Up to a charon the session can talk to: the shared one, started if
+    /// none runs, or (after a restart of the service) the one that ran.
+    pub(super) async fn begin_ipsec(&mut self, plan: Option<Box<Plan>>) -> Result<(oneshot::Receiver<String>, Running), String> {
+        let id = self.entry.id.clone();
+        let (path, owner) = (self.mgr.layout.log(&id), self.mgr.layout.log_owner);
+        let joined = match (&plan, self.entry.pid, self.entry.started) {
+            (Some(_), ..) => {
+                // the journal knows of it before anything exists
+                self.save().map_err(|e| format!("journal: {e}"))?;
+                self.make_xfrm().await?;
+                let log = self.mgr.launcher.session_log(&path, owner, false).map_err(|e| format!("{}: {e}", path.display()))?;
+                Charons::join(&self.mgr, &id, Some(log)).await?
+            }
+            (None, Some(pid), Some(started)) => {
+                // the tunnel matters more than its log
+                let log = self.mgr.launcher.session_log(&path, owner, true).ok();
+                Charons::adopt(&self.mgr, &id, pid, started, log)?
+            }
+            (None, ..) => return Err("nothing to take back".into()),
+        };
+        self.entry.pid = Some(joined.pid);
+        self.entry.started = Some(joined.started);
+        self.update(|i| i.pid = Some(joined.pid));
+        if let Err(e) = self.save() {
+            eprintln!("{id}: journal: {e}");
+        }
+        Ok((joined.exited, Running::Ipsec { output: joined.output, plan }))
     }
 
-    /// And taken away once charon is gone, which leaves it (Linux).
+    /// The tunnel's XFRM interface, made before anything goes through it
+    /// (Linux).
+    pub(super) async fn make_xfrm(&mut self) -> Result<(), String> {
+        let slot = self.entry.slot.unwrap_or(0);
+        let Platform::Linux { if_id } = platform(slot) else { return Ok(()) };
+        let (name, net) = (xfrm(slot).0, self.mgr.net.clone());
+        blocking(move || net.add_xfrm(&name, if_id)).await.map_err(|e| format!("cannot make the IPsec interface: {e}"))
+    }
+
+    /// And taken away once the session is over: charon leaves it (Linux).
     pub(super) async fn drop_xfrm(&mut self) {
-        let Platform::Linux { xfrm, .. } = platform() else { return };
-        if let (Some(pid), Some(started)) = (self.entry.pid, self.entry.started)
-            && self.mgr.launcher.alive(pid, started)
-        {
-            return;
-        }
-        let net = self.mgr.net.clone();
-        if let Err(e) = blocking(move || net.delete_xfrm(xfrm)).await {
+        let Some(slot) = self.entry.slot else { return };
+        let Platform::Linux { .. } = platform(slot) else { return };
+        let (name, net) = (xfrm(slot).0, self.mgr.net.clone());
+        if let Err(e) = blocking(move || net.delete_xfrm(&name)).await {
             eprintln!("{}: {e}", self.entry.id);
         }
     }
 
-    /// The routes first, then the SAs through VICI (the gateway hears of
-    /// it), then charon itself, which takes its interface with it.
-    async fn stop_charon(&mut self, vici: &mut Client, st: &Ipsec, exited: &mut oneshot::Receiver<String>) {
+    /// The routes first, then the session's SAs through VICI (the gateway
+    /// hears of it), its connections and its secrets; then its place, and
+    /// charon itself when no other session is left on it.
+    async fn leave_charon(&mut self, vici: Option<&mut Client>, st: &mut Ipsec) {
         self.stopping = true;
         self.set_state(SessionState::Disconnecting);
         self.teardown().await;
-        // while it waits for a code, charon would not answer before it gave up
-        if st.code_until.is_none() {
+        // charon holds the SA while it waits for a code, and until it reads
+        // the file: it would not answer before it gave up
+        let waiting = st.code_until.is_some() || st.code_file.as_deref().is_some_and(Path::exists);
+        if let Some(path) = st.code_file.take() {
+            let _ = fs::remove_file(path);
+        }
+        let id = self.entry.id.clone();
+        if let Some(vici) = vici {
+            if !waiting {
+                for name in &st.names {
+                    let request = Message::new().with("ike", name.as_str()).with("timeout", "3000");
+                    let _ = vici.command("terminate", request).await;
+                }
+            }
             for name in &st.names {
-                let request = Message::new().with("ike", name.as_str()).with("timeout", "3000");
-                let _ = vici.command("terminate", request).await;
+                let _ = vici.command("unload-conn", Message::new().with("name", name.as_str())).await;
+            }
+            // whichever IKE it was: one taken back does not know
+            let [psk, xauth] = ipsec_config::shared_ids(&id, IkeVersion::V1);
+            let [_, eap] = ipsec_config::shared_ids(&id, IkeVersion::V2);
+            for shared in [psk, xauth, eap] {
+                let _ = vici.command("unload-shared", Message::new().with("id", shared.as_str())).await;
             }
         }
-        self.stop_program(None, exited).await;
+        match self.mgr.charon.release(&id) {
+            Some((pid, started)) => {
+                st.login = None;
+                Charons::stop(&self.mgr, pid, started).await;
+            }
+            // charon goes on waiting for the code, and would take the next
+            // session's for this one's
+            None if waiting => {
+                if let Some(login) = st.login.take() {
+                    let left = st.code_until.map_or(0, |until| until.saturating_sub(tunneldeck_core::session::now()));
+                    Charons::hold(&self.mgr, login, st.names.clone(), Duration::from_secs(left + 10));
+                }
+            }
+            None => st.login = None,
+        }
     }
 }
 
@@ -608,27 +747,29 @@ mod tests {
         let s = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
         assert_eq!(s.stack, Stack::Ipsec);
         let iface = s.iface.clone().unwrap();
+        let charon = f.mgr.layout.shared_charon();
         // on Linux, the interface the session made, which the policies are of
-        match platform() {
-            Platform::Linux { xfrm, if_id } => {
-                assert_eq!((iface.as_str(), f.net.state().xfrm_made), (xfrm, 1));
-                let conf = fs::read_to_string(f.mgr.layout.charon("acme").conf).unwrap();
-                assert!(conf.contains(&format!("install_virtual_ip_on = {xfrm}\n")));
+        match platform(0) {
+            Platform::Linux { if_id } => {
+                assert_eq!((iface.as_str(), f.net.state().xfrm_made), ("tdipsec0", 1));
+                // the service gave it the address, not charon
+                let conf = fs::read_to_string(&charon.conf).unwrap();
+                assert!(conf.contains("install_virtual_ip = no\n"));
                 // where Debian's AppArmor profile lets charon in
-                let name = f.mgr.layout.charon("acme").conf.file_name().unwrap().to_owned();
-                assert_eq!(name, "charon.tunneldeck-acme.conf");
+                assert_eq!(charon.conf.file_name().unwrap(), "charon.tunneldeck.conf");
                 assert!(if_id != 0);
+                assert_eq!(f.mgr.journal.load_all()[0].ipsec.as_ref().unwrap().if_id, if_id);
             }
             Platform::MacOs => assert!(iface.starts_with("utun"), "{iface}"),
         }
         assert_eq!(s.routes, ["10.50.0.0/16".parse().unwrap(), "10.60.0.53/32".parse().unwrap()]);
         assert_eq!(f.net.state().dns["tunneldeck-acme"].servers, [Ipv4Addr::new(10, 60, 0, 53)]);
         assert_eq!(s.pushed.unwrap().routes, ["10.50.0.0/16".parse().unwrap()]);
-        let conf = fs::read_to_string(f.mgr.layout.charon("acme").conf).unwrap();
-        assert!(conf.contains(&format!("unix://{}", f.mgr.layout.charon("acme").vici.display())));
-        // one IPsec connection at a time
-        let second = f.mgr.connect("beta".into(), "Beta".into(), routing(), ipsec_request("vpn.example.org", None, "pw"));
-        assert!(matches!(second, Err(ConnectError::Busy(_))), "{second:?}");
+        let conf = fs::read_to_string(&charon.conf).unwrap();
+        assert!(conf.contains(&format!("unix://{}", charon.vici.display())));
+        // its lines in its own log, each naming the connection
+        let log = fs::read_to_string(f.mgr.layout.log("acme")).unwrap();
+        assert!(log.contains("<acme|") && log.contains("installing new virtual IP") || cfg!(target_os = "linux"), "{log}");
 
         f.mgr.disconnect("acme").unwrap();
         until(&f.mgr, "acme", |s| s.is_none()).await;
@@ -637,8 +778,198 @@ mod tests {
         assert!(!f.net.state().interfaces.iter().any(|i| i.name == iface));
         assert!(f.mgr.journal.load_all().is_empty());
         assert!(!f.mgr.layout.session_dir("acme").exists());
-        let charon = f.mgr.layout.charon("acme");
-        assert!(![charon.conf, charon.vici, charon.output].iter().any(|p| p.exists()));
+        // the last one out stops charon and takes its files away
+        assert!(![&charon.conf, &charon.vici, &charon.output, &charon.dir].iter().any(|p| p.exists()));
+        assert_eq!(f.mgr.charon.pid(), None);
+    }
+
+    fn other_request(password: &str) -> StackRequest {
+        let StackRequest::Ipsec { gateway, psk, .. } = ipsec_request("vpn.example.org", None, "") else { unreachable!() };
+        StackRequest::Ipsec { gateway, username: Secret::new("bruno"), password: Secret::new(password), psk }
+    }
+
+    fn other_routing() -> Routing {
+        Routing { routes: vec!["10.70.0.0/16".parse().unwrap()], ..routing() }
+    }
+
+    #[tokio::test]
+    async fn two_at_once_share_one_charon() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), with_dns(), ipsec_request("vpn.example.com", None, "pw")).unwrap();
+        f.mgr.connect("beta".into(), "Beta".into(), other_routing(), other_request("pw")).unwrap();
+        let a = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        let b = until(&f.mgr, "beta", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        // one charon, a tunnel each: its interface, its address, its routes
+        assert_eq!(a.pid, b.pid);
+        assert_ne!(a.iface, b.iface);
+        assert_eq!(b.routes, ["10.70.0.0/16".parse().unwrap()]);
+        let (ia, ib) = (a.iface.clone().unwrap(), b.iface.clone().unwrap());
+        {
+            let net = f.net.state();
+            let address = |name: &str| net.interfaces.iter().find(|i| i.name == name).unwrap().ipv4.clone();
+            assert_eq!((address(&ia).len(), address(&ib).len()), (1, 1));
+            assert_ne!(address(&ia), address(&ib));
+            assert!(net.table.routes.iter().any(|r| r.iface == ib && r.dest == "10.70.0.0/16".parse().unwrap()));
+        }
+        if let Platform::Linux { .. } = platform(0) {
+            assert_eq!((ia.as_str(), ib.as_str()), ("tdipsec0", "tdipsec1"));
+            let entries = f.mgr.journal.load_all();
+            assert_eq!((entries[0].slot, entries[1].slot), (Some(0), Some(1)));
+            assert_ne!(entries[0].ipsec.as_ref().unwrap().if_id, entries[1].ipsec.as_ref().unwrap().if_id);
+        }
+        // each log has its own lines alone
+        let (la, lb) = (fs::read_to_string(f.mgr.layout.log("acme")).unwrap(), fs::read_to_string(f.mgr.layout.log("beta")).unwrap());
+        assert!(la.contains("<acme|") && !la.contains("<beta|"), "{la}");
+        assert!(lb.contains("<beta|") && !lb.contains("<acme|"), "{lb}");
+
+        // one leaves: the other stays as it was, on the same charon
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+        assert!(!f.net.state().interfaces.iter().any(|i| i.name == ia));
+        assert!(f.net.state().dns.is_empty());
+        // what charon says of the one that left is not the other's
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (la, lb) = (fs::read_to_string(f.mgr.layout.log("acme")).unwrap(), fs::read_to_string(f.mgr.layout.log("beta")).unwrap());
+        assert!(la.contains("added vici connection: acme"), "{la}");
+        assert!(lb.contains("added vici connection: beta") && !lb.contains("acme"), "{lb}");
+        let still = f.mgr.sessions().into_iter().find(|s| s.id == "beta").unwrap();
+        assert_eq!((still.state, still.pid, still.routes.len()), (SessionState::Connected, b.pid, 1));
+        assert!(f.net.state().table.routes.iter().any(|r| r.iface == ib));
+        assert_eq!(f.mgr.charon.pid(), b.pid);
+        assert!(f.mgr.layout.shared_charon().conf.exists());
+        // and comes back next to it
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "pw")).unwrap();
+        let again = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert_eq!(again.pid, b.pid);
+
+        for id in ["beta", "acme"] {
+            f.mgr.disconnect(id).unwrap();
+            until(&f.mgr, id, |s| s.is_none()).await;
+        }
+        assert_eq!(f.mgr.charon.pid(), None);
+        assert!(f.mgr.journal.load_all().is_empty());
+        assert!(!f.net.state().interfaces.iter().any(|i| i.name == ib));
+        assert!(!f.mgr.layout.shared_charon().conf.exists());
+        // a new charon for the next one
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "pw")).unwrap();
+        let fresh = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert_ne!(fresh.pid, b.pid);
+    }
+
+    #[tokio::test]
+    async fn logins_go_one_at_a_time() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "code")).unwrap();
+        until(&f.mgr, "acme", |s| matches!(state(s), Some(SessionState::NeedsCode { .. }))).await;
+        // charon reads the code from one file: the next login waits
+        f.mgr.connect("beta".into(), "Beta".into(), other_routing(), other_request("pw")).unwrap();
+        let queued = SessionState::Connecting { step: "QUEUE".into() };
+        until(&f.mgr, "beta", |s| state(s) == Some(&queued)).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(f.mgr.sessions().into_iter().find(|s| s.id == "beta").unwrap().state, queued);
+        f.mgr.answer("acme", Secret::new("123456")).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        until(&f.mgr, "beta", |s| state(s) == Some(&SessionState::Connected)).await;
+
+        // one that fails lets the next one in too
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "wrong")).unwrap();
+        until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await;
+        f.mgr.disconnect("acme").unwrap();
+        assert!(!f.mgr.charon.busy());
+        // and one that stops waiting for its turn was never in the way
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "code")).unwrap();
+        until(&f.mgr, "acme", |s| matches!(state(s), Some(SessionState::NeedsCode { .. }))).await;
+        f.mgr.connect("gama".into(), "Gama".into(), routing(), other_request("pw")).unwrap();
+        until(&f.mgr, "gama", |s| state(s) == Some(&queued)).await;
+        f.mgr.disconnect("gama").unwrap();
+        until(&f.mgr, "gama", |s| s.is_none()).await;
+        let beta = f.mgr.sessions().into_iter().find(|s| s.id == "beta").unwrap();
+        assert_eq!(beta.state, SessionState::Connected);
+        f.mgr.answer("acme", Secret::new("123456")).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+    }
+
+    #[tokio::test]
+    async fn one_that_leaves_while_charon_waits_for_its_code_keeps_its_turn() {
+        let f = fixture();
+        f.mgr.connect("beta".into(), "Beta".into(), other_routing(), other_request("pw")).unwrap();
+        until(&f.mgr, "beta", |s| state(s) == Some(&SessionState::Connected)).await;
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "code")).unwrap();
+        until(&f.mgr, "acme", |s| matches!(state(s), Some(SessionState::NeedsCode { .. }))).await;
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+        // charon still reads the code's file, for whoever comes next
+        assert!(f.mgr.charon.busy());
+        let code = ipsec_request("vpn.example.net", None, "code");
+        let StackRequest::Ipsec { gateway, password, psk, .. } = code else { unreachable!() };
+        let code = StackRequest::Ipsec { gateway, username: Secret::new("carla"), password, psk };
+        f.mgr.connect("gama".into(), "Gama".into(), routing(), code).unwrap();
+        let queued = SessionState::Connecting { step: "QUEUE".into() };
+        until(&f.mgr, "gama", |s| state(s) == Some(&queued)).await;
+        // until it gives up on the one that left: then the next one's code
+        // is the next one's
+        until(&f.mgr, "gama", |s| matches!(state(s), Some(SessionState::NeedsCode { .. }))).await;
+        f.mgr.answer("gama", Secret::new("123456")).unwrap();
+        until(&f.mgr, "gama", |s| state(s) == Some(&SessionState::Connected)).await;
+        assert_eq!(f.mgr.sessions().into_iter().filter(|s| s.state == SessionState::Connected).count(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_charon_that_dies_takes_every_tunnel_with_it() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "pw")).unwrap();
+        f.mgr.connect("beta".into(), "Beta".into(), other_routing(), other_request("pw")).unwrap();
+        let a = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        until(&f.mgr, "beta", |s| state(s) == Some(&SessionState::Connected)).await;
+        let entry = f.mgr.journal.load_all().remove(0);
+        // kill -9
+        f.mgr.launcher.kill(entry.pid.unwrap(), entry.started.unwrap());
+        for id in ["acme", "beta"] {
+            let s = until(&f.mgr, id, |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
+            assert!(matches!(s.state, SessionState::Failed { .. }), "{:?}", s.state);
+            f.mgr.disconnect(id).unwrap();
+        }
+        // what each left in the kernel, and nothing else of them
+        assert_eq!(f.net.state().ipsec_forgotten.len(), 2);
+        assert!(f.mgr.journal.load_all().is_empty());
+        assert!(f.net.state().table.routes.iter().all(|r| Some(&r.iface) != a.iface.as_ref()));
+        assert_eq!(f.mgr.charon.pid(), None);
+        // the next one starts another
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "pw")).unwrap();
+        let again = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert_ne!(again.pid, a.pid);
+    }
+
+    #[tokio::test]
+    async fn keeps_apart_what_charon_could_not_tell_apart() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "pw")).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        let busy = |r: Result<(), ConnectError>, what: &str| {
+            assert!(matches!(&r, Err(ConnectError::Busy(e)) if e.contains(what) && e.contains("Acme")), "{r:?}");
+        };
+        // the same user name with another password
+        let other = ipsec_request("vpn.example.org", None, "other");
+        busy(f.mgr.connect("beta".into(), "Beta".into(), other_routing(), other), "same user name");
+        // the same identity with another key
+        let StackRequest::Ipsec { gateway, password, .. } = ipsec_request("vpn.example.org", None, "pw") else { unreachable!() };
+        let rekeyed = StackRequest::Ipsec { gateway, username: Secret::new("ana"), password, psk: Secret::new("0ther") };
+        busy(f.mgr.connect("beta".into(), "Beta".into(), other_routing(), rekeyed), "same identity");
+        // a name the backup of the other would have
+        let backed = ipsec_request("vpn.example.org", Some("vpn2.example.org"), "pw");
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), backed).unwrap();
+        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
+        busy(f.mgr.connect("acme-bkp".into(), "Beta".into(), other_routing(), other_request("pw")), "under a name");
+        // nothing of the refused ones was left
+        assert_eq!(f.mgr.sessions().len(), 1);
+        assert_eq!(f.mgr.journal.load_all().len(), 1);
+        // the same secrets are no trouble: either one's will do
+        f.mgr.connect("beta".into(), "Beta".into(), other_routing(), ipsec_request("vpn.example.org", None, "pw")).unwrap();
+        until(&f.mgr, "beta", |s| state(s) == Some(&SessionState::Connected)).await;
     }
 
     #[tokio::test]
@@ -810,5 +1141,72 @@ mod tests {
         until(&again, "acme", |s| s.is_none()).await;
         assert!(again.journal.load_all().is_empty());
         assert!(f.net.state().table.routes.iter().all(|r| r.dest != dest));
+    }
+
+    #[tokio::test]
+    async fn takes_two_running_ones_back() {
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "pw")).unwrap();
+        f.mgr.connect("beta".into(), "Beta".into(), other_routing(), other_request("pw")).unwrap();
+        let a = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        let b = until(&f.mgr, "beta", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        f.mgr.abandon_all();
+        let Launcher::Sim(sim) = &f.mgr.launcher else { unreachable!() };
+        let again = Manager::new(f.net.clone(), Launcher::Sim(sim.clone()), f.mgr.layout.clone()).unwrap();
+        again.recover().await;
+        let a2 = until(&again, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        let b2 = until(&again, "beta", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert_eq!((&a2.iface, a2.pid, &b2.iface, b2.pid), (&a.iface, a.pid, &b.iface, a.pid));
+        assert_eq!(again.charon.pid(), a.pid);
+        // a third takes a place of its own next to them
+        let third = ipsec_request("vpn.example.net", None, "pw");
+        let StackRequest::Ipsec { gateway, password, psk, .. } = third else { unreachable!() };
+        let third = StackRequest::Ipsec { gateway, username: Secret::new("carla"), password, psk };
+        again.connect("gama".into(), "Gama".into(), Routing { routes: vec!["10.80.0.0/16".parse().unwrap()], ..routing() }, third).unwrap();
+        let c = until(&again, "gama", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert_eq!(c.pid, a.pid);
+        assert!(c.iface != a2.iface && c.iface != b.iface);
+        // one taken back leaves as any other, and charon with the last one
+        again.disconnect("acme").unwrap();
+        until(&again, "acme", |s| s.is_none()).await;
+        assert_eq!(again.sessions().into_iter().filter(|s| s.state == SessionState::Connected).count(), 2);
+        for id in ["beta", "gama"] {
+            again.disconnect(id).unwrap();
+            until(&again, id, |s| s.is_none()).await;
+        }
+        assert_eq!(again.charon.pid(), None);
+        assert!(again.journal.load_all().is_empty());
+        assert!(!sim_alive(&again, a.pid.unwrap()));
+    }
+
+    fn sim_alive(mgr: &Manager, pid: u32) -> bool {
+        mgr.launcher.alive(pid, 1)
+    }
+
+    #[tokio::test]
+    async fn ends_a_tunnel_of_a_charon_of_its_own() {
+        // as a service from before the IPsec sessions shared one left it
+        let f = fixture();
+        f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "pw")).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        f.mgr.abandon_all();
+        let old = f.mgr.layout.old_charon("acme");
+        let mut entry = f.mgr.journal.load_all().remove(0);
+        entry.socket = old.vici.clone();
+        entry.slot = None;
+        f.mgr.journal.write(&entry).unwrap();
+        fs::create_dir_all(old.conf.parent().unwrap()).unwrap();
+        fs::write(&old.conf, "x").unwrap();
+        let Launcher::Sim(sim) = &f.mgr.launcher else { unreachable!() };
+        let again = Manager::new(f.net.clone(), Launcher::Sim(sim.clone()), f.mgr.layout.clone()).unwrap();
+        again.recover().await;
+        assert!(again.sessions().is_empty());
+        assert!(again.journal.load_all().is_empty());
+        assert!(!sim_alive(&again, s.pid.unwrap()));
+        assert!(!old.conf.exists());
+        assert!(f.net.state().table.routes.iter().all(|r| Some(&r.iface) != s.iface.as_ref()));
+        // and the shared one starts in its place
+        again.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "pw")).unwrap();
+        until(&again, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
     }
 }

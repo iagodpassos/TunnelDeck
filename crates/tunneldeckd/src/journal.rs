@@ -37,6 +37,10 @@ pub struct Entry {
     /// What charon put in the kernel, to remove should it be killed.
     #[serde(default)]
     pub ipsec: Option<Kernel>,
+    /// Its place among the IPsec sessions, which share one charon: on
+    /// Linux, the number of its interface.
+    #[serde(default)]
+    pub slot: Option<u8>,
     /// What marks the lines of the hook openconnect runs, to know them
     /// again after a restart.
     #[serde(default)]
@@ -117,6 +121,7 @@ mod tests {
             applied: Applied { iface: Some("utun9".into()), ..Default::default() },
             pushed: None,
             ipsec: None,
+            slot: None,
             nonce: None,
             history: None,
         }

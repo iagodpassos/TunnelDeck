@@ -153,12 +153,12 @@ impl Launcher {
     }
 
     /// charon, its configuration named by `STRONGSWAN_CONF`, its VICI socket
-    /// at `spec.socket`.
+    /// at `spec.socket`. The service has none running by then.
     pub fn launch_charon(&self, spec: &Spec, otp: &Path) -> io::Result<Logging> {
         match self {
             Launcher::Real(_) => match self.tool(Stack::Ipsec) {
                 Some(tool) => {
-                    if self.other_charon().is_none() {
+                    if self.other_charon(&[]).is_none() {
                         let _ = fs::remove_file(CHARON_PID);
                     }
                     spawn_charon(tool, spec)
@@ -177,14 +177,15 @@ impl Launcher {
         }
     }
 
-    /// A charon the service did not start: the system takes one at a time
-    /// (its pid file, the IKE ports).
-    pub fn other_charon(&self) -> Option<u32> {
+    /// A charon the service did not start (`ours` are those it did): the
+    /// system takes one at a time (its pid file, the IKE ports).
+    pub fn other_charon(&self, ours: &[u32]) -> Option<u32> {
         match self {
             Launcher::Real(_) => {
                 // on Linux the system's may be systemd's
                 let charon = |name: &str| name == "charon" || name == "charon-systemd";
-                tunneldeck_sys::processes().ok()?.into_iter().find(|p| charon(&p.name)).map(|p| p.pid)
+                let all = tunneldeck_sys::processes().ok()?;
+                all.into_iter().find(|p| charon(&p.name) && !ours.contains(&p.pid)).map(|p| p.pid)
             }
             Launcher::Sim(sim) => match sim.foreign_charon.load(Ordering::Relaxed) {
                 0 => None,
@@ -217,6 +218,20 @@ impl Launcher {
             // a simulation does not outlive the service
             Launcher::Sim(_) => Ok(silent()),
         }
+    }
+
+    /// What a charon taken back after a restart logs from now on. Its
+    /// sessions' logs are written by who hands the lines out.
+    pub fn follow_charon(&self, output: &Path) -> io::Result<Output> {
+        match self {
+            Launcher::Real(_) => follow(output, true, None),
+            Launcher::Sim(_) => Ok(silent()),
+        }
+    }
+
+    /// A session's log, anew or (taken back after a restart) carried on.
+    pub fn session_log(&self, log: &Path, log_owner: Option<u32>, carry_on: bool) -> io::Result<fs::File> {
+        if carry_on { append_log(log, log_owner) } else { open_log(log, log_owner) }
     }
 
     pub async fn connect(&self, socket: &Path) -> io::Result<Box<dyn Io>> {
@@ -412,11 +427,11 @@ fn spawn_talking(tool: &Tool, spec: &Spec, args: Vec<OsString>, name: &'static s
     Ok(Talking { launched: reap(child, name)?, input: Box::new(input), output })
 }
 
-/// What it logs goes to a file only root reads, as openfortivpn's does. The
+/// What it logs goes to a file only root reads, as openfortivpn's does:
+/// each session's lines are copied to its log by who hands them out. The
 /// configuration names no other file of the user's: only the plugins it
 /// lists are loaded, and nothing is included.
 fn spawn_charon(tool: &Tool, spec: &Spec) -> io::Result<Logging> {
-    let log = open_log(spec.log, spec.log_owner)?;
     let path = spec.output;
     // one a crash left, when it is not in the session's folder
     let _ = fs::remove_file(path);
@@ -432,7 +447,7 @@ fn spawn_charon(tool: &Tool, spec: &Spec) -> io::Result<Logging> {
         .stdout(output.try_clone()?)
         .stderr(output)
         .spawn()?;
-    let output = follow(path, false, Some(log))?;
+    let output = follow(path, false, None)?;
     Ok(Logging { launched: reap(child, "charon")?, output })
 }
 
@@ -557,6 +572,8 @@ struct SimHandle {
     management: Option<(PathBuf, mpsc::Sender<DuplexStream>)>,
     task: tokio::task::JoinHandle<()>,
     iface: String,
+    /// The interfaces a charon made, one for each tunnel.
+    made: Arc<Mutex<Vec<String>>>,
 }
 
 impl Sim {
@@ -593,7 +610,7 @@ impl Sim {
             me.end(pid);
             let _ = tx.send(why);
         });
-        self.lock().insert(pid, SimHandle { management: Some((socket.to_owned(), clients)), task, iface });
+        self.lock().insert(pid, SimHandle { management: Some((socket.to_owned(), clients)), task, iface, made: Arc::default() });
         Launched { pid, started: 1, exited }
     }
 
@@ -611,7 +628,7 @@ impl Sim {
             me.end(pid);
             let _ = tx.send(why);
         });
-        self.lock().insert(pid, SimHandle { management: None, task, iface });
+        self.lock().insert(pid, SimHandle { management: None, task, iface, made: Arc::default() });
         Talking { launched: Launched { pid, started: 1, exited }, input: Box::new(ours), output }
     }
 
@@ -633,29 +650,29 @@ impl Sim {
             me.end(pid);
             let _ = tx.send(why);
         });
-        self.lock().insert(pid, SimHandle { management: None, task, iface });
+        self.lock().insert(pid, SimHandle { management: None, task, iface, made: Arc::default() });
         Talking { launched: Launched { pid, started: 1, exited }, input: Box::new(ours), output }
     }
 
-    /// On Linux the configuration names the interface for the address.
+    /// On Linux the configuration leaves the tunnels' addresses to the
+    /// service.
     fn launch_charon(self: &Arc<Self>, socket: &Path, config: &Path, otp: &Path) -> Logging {
         let (pid, n, _) = self.next();
         let conf = fs::read_to_string(config).unwrap_or_default();
-        let on = conf.lines().find_map(|l| l.trim().strip_prefix("install_virtual_ip_on = ")).map(str::to_owned);
-        let xfrm = on.is_some();
-        let iface = on.unwrap_or_else(|| format!("utun{}", 100 + n % 900));
-        let local = std::net::Ipv4Addr::new(10, 97, (n % 250) as u8, 2);
-        let (clients, rx) = mpsc::channel(1);
+        let xfrm = conf.lines().any(|l| l.trim() == "install_virtual_ip = no");
+        let made = Arc::new(Mutex::new(Vec::new()));
+        let (clients, rx) = mpsc::channel(4);
         let (out, output) = mpsc::channel(64);
         let (tx, exited) = oneshot::channel();
-        let charon = crate::simcharon::Charon::new(out, self.net.clone(), &iface, xfrm, local, otp);
+        let charon = crate::simcharon::Charon::new(out, self.net.clone(), xfrm, n, otp, made.clone());
         let me = self.clone();
         let task = tokio::spawn(async move {
             let why = charon.run(rx).await;
             me.end(pid);
             let _ = tx.send(why);
         });
-        self.lock().insert(pid, SimHandle { management: Some((socket.to_owned(), clients)), task, iface });
+        let handle = SimHandle { management: Some((socket.to_owned(), clients)), task, iface: String::new(), made };
+        self.lock().insert(pid, handle);
         Logging { launched: Launched { pid, started: 1, exited }, output }
     }
 
@@ -674,8 +691,10 @@ impl Sim {
     fn end(&self, pid: u32) {
         if let Some(h) = self.lock().remove(&pid) {
             let mut state = self.net.state();
-            state.interfaces.retain(|i| i.name != h.iface);
-            state.table.routes.retain(|r| r.iface != h.iface);
+            let made = std::mem::take(&mut *h.made.lock().unwrap_or_else(|e| e.into_inner()));
+            let gone = |name: &String| *name == h.iface || made.contains(name);
+            state.interfaces.retain(|i| !gone(&i.name));
+            state.table.routes.retain(|r| !gone(&r.iface));
         }
     }
 

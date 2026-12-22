@@ -19,11 +19,14 @@ pub struct Kernel {
     pub remote: Ipv4Addr,
     pub vip: Ipv4Addr,
     pub remote_ts: Vec<Ipv4Cidr>,
+    /// The id of the tunnel's interface, which its policies carry (Linux).
+    #[serde(default)]
+    pub if_id: u32,
 }
 
 impl Kernel {
     pub fn of(sa: &Sa) -> Option<Self> {
-        Some(Self { local: sa.local_host?, remote: sa.remote_host?, vip: *sa.vips.first()?, remote_ts: sa.remote_ts.clone() })
+        Some(Self { local: sa.local_host?, remote: sa.remote_host?, vip: *sa.vips.first()?, remote_ts: sa.remote_ts.clone(), if_id: 0 })
     }
 
     /// For `setkey -c`. A policy is found by its selector and direction, and
@@ -41,8 +44,8 @@ impl Kernel {
     /// For `ip xfrm` (Linux), one command each: the SAs both ways, and the
     /// policies, out, in and forward, of this id. A policy is found by its
     /// selector, direction and id.
-    pub fn ip_xfrm(&self, if_id: u32) -> Vec<Vec<String>> {
-        let Self { local, remote, vip, .. } = self;
+    pub fn ip_xfrm(&self) -> Vec<Vec<String>> {
+        let Self { local, remote, vip, if_id, .. } = self;
         let words = |line: String| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
         let mut out = vec![
             words(format!("state deleteall src {local} dst {remote} proto esp")),
@@ -82,6 +85,7 @@ mod tests {
             remote: "198.51.100.1".parse().unwrap(),
             vip: "10.9.0.5".parse().unwrap(),
             remote_ts: vec!["0.0.0.0/0".parse().unwrap(), "10.20.0.0/16".parse().unwrap()],
+            if_id: 7,
         }
     }
 
@@ -110,7 +114,7 @@ mod tests {
 
     #[test]
     fn commands_for_ip_xfrm() {
-        let lines: Vec<String> = kernel().ip_xfrm(7).iter().map(|c| c.join(" ")).collect();
+        let lines: Vec<String> = kernel().ip_xfrm().iter().map(|c| c.join(" ")).collect();
         assert_eq!(
             lines,
             [
@@ -143,5 +147,8 @@ mod tests {
         assert_eq!(Kernel::of(&sa).unwrap().vip, "10.9.0.5".parse::<Ipv4Addr>().unwrap());
         assert!(Kernel::of(&Sa { vips: vec![], ..sa.clone() }).is_none());
         assert!(Kernel::of(&Sa { remote_host: None, ..sa }).is_none());
+        // one written down before each tunnel had an interface of its own
+        let old = r#"{"local":"192.0.2.10","remote":"198.51.100.1","vip":"10.9.0.5","remote_ts":[]}"#;
+        assert_eq!(serde_json::from_str::<Kernel>(old).unwrap().if_id, 0);
     }
 }

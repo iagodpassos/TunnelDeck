@@ -24,6 +24,8 @@ pub struct Layout {
 
 /// What charon reads, listens on and writes.
 pub struct CharonFiles {
+    /// Where it runs.
+    pub dir: PathBuf,
     pub conf: PathBuf,
     pub vici: PathBuf,
     /// What it logs, which only root reads.
@@ -73,22 +75,42 @@ impl Layout {
         self.run.join("s").join(format!("{id}.sock"))
     }
 
-    /// charon's files: in the session's folder, the socket next to the
-    /// management sockets. On Linux, Debian's and Ubuntu's AppArmor profile
-    /// for charon (`usr.lib.ipsec.charon`) lets it read a configuration and
-    /// make a socket in `/run/charon.*` alone, besides the system's, and
-    /// closes any other file it is handed: there, by the session's name.
-    pub fn charon(&self, id: &str) -> CharonFiles {
+    /// The files of the charon every IPsec session shares: in a folder of
+    /// its own. On Linux, Debian's and Ubuntu's AppArmor profile for charon
+    /// (`usr.lib.ipsec.charon`) lets it read a configuration and make a
+    /// socket in `/run/charon.*` alone, besides the system's, and closes any
+    /// other file it is handed: there, by the service's name.
+    pub fn shared_charon(&self) -> CharonFiles {
+        let dir = self.run.join("charon");
         match &self.charon {
-            Some(dir) => {
-                let file = |ext: &str| dir.join(format!("charon.tunneldeck-{id}.{ext}"));
-                CharonFiles { conf: file("conf"), vici: file("vici"), output: file("output") }
+            Some(run) => {
+                let file = |ext: &str| run.join(format!("charon.tunneldeck.{ext}"));
+                CharonFiles { conf: file("conf"), vici: file("vici"), output: file("output"), dir }
             }
             None => CharonFiles {
-                conf: self.session_dir(id).join("strongswan.conf"),
-                // as short as the management socket
+                conf: dir.join("strongswan.conf"),
+                // short, as a socket's path must be
+                vici: dir.join("vici"),
+                output: dir.join("output"),
+                dir,
+            },
+        }
+    }
+
+    /// Where the files were while each IPsec session had a charon of its
+    /// own, to remove those a service of then left.
+    pub fn old_charon(&self, id: &str) -> CharonFiles {
+        let dir = self.session_dir(id);
+        match &self.charon {
+            Some(run) => {
+                let file = |ext: &str| run.join(format!("charon.tunneldeck-{id}.{ext}"));
+                CharonFiles { conf: file("conf"), vici: file("vici"), output: file("output"), dir }
+            }
+            None => CharonFiles {
+                conf: dir.join("strongswan.conf"),
                 vici: self.run.join("s").join(format!("{id}.vici")),
-                output: self.session_dir(id).join("output"),
+                output: dir.join("output"),
+                dir,
             },
         }
     }
@@ -118,7 +140,7 @@ mod tests {
     #[test]
     fn socket_paths_fit() {
         let id = "a".repeat(64);
-        for path in [Layout::service().socket(&id), Layout::service().charon(&id).vici] {
+        for path in [Layout::service().socket(&id), Layout::service().shared_charon().vici] {
             assert!(path.as_os_str().len() < 104, "{}", path.display());
         }
     }

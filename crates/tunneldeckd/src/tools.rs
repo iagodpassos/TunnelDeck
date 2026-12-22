@@ -397,8 +397,8 @@ fn openssl_legacy(plugin: &Path) -> Option<PathBuf> {
 fn describe_charon(program: &Path) -> Result<Tool, String> {
     let real = fs::canonicalize(program).map_err(|e| format!("{}: {e}", program.display()))?;
     let dir = charon_plugins(&real)?;
-    use tunneldeck_core::ipsec::{XFRM_IF_ID, XFRM_IFACE, config::Platform};
-    let names = Platform::here(XFRM_IFACE, XFRM_IF_ID).plugins();
+    use tunneldeck_core::ipsec::{XFRM_IF_ID, config::Platform};
+    let names = Platform::here(XFRM_IF_ID).plugins();
     let mut plugins: Vec<PathBuf> = names.iter().map(|p| dir.join(format!("libstrongswan-{p}.so"))).collect();
     if let Some(missing) = plugins.iter().find(|p| !p.exists()) {
         // Debian puts them in several packages; Arch and Fedora build

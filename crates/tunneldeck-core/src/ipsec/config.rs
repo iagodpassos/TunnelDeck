@@ -57,22 +57,23 @@ impl TryFrom<u8> for IkeVersion {
 
 /// Where charon runs: how it reaches the kernel differs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Platform<'a> {
+pub enum Platform {
     /// PF_KEY for the SAs and policies, the routing socket for addresses:
     /// charon makes a utun for the virtual address, and the policies leave
     /// from it, so the routes decide what goes in.
     MacOs,
     /// XFRM over netlink. The SAs and policies carry `if_id`, and so hold
     /// only for what is routed into the interface of that id, which the
-    /// service makes for the tunnel and where charon puts the virtual
-    /// address: there too the routes decide, whatever the selectors.
-    Linux { xfrm: &'a str, if_id: u32 },
+    /// service makes for the tunnel and where it puts the virtual address
+    /// (charon has one place for all of them, and each tunnel needs its
+    /// own): there too the routes decide, whatever the selectors.
+    Linux { if_id: u32 },
 }
 
-impl Platform<'_> {
-    /// This system's; `xfrm` and `if_id` are the tunnel's interface on Linux.
-    pub fn here(xfrm: &str, if_id: u32) -> Platform<'_> {
-        if cfg!(target_os = "linux") { Platform::Linux { xfrm, if_id } } else { Platform::MacOs }
+impl Platform {
+    /// This system's; `if_id` is that of the tunnel's interface on Linux.
+    pub fn here(if_id: u32) -> Platform {
+        if cfg!(target_os = "linux") { Platform::Linux { if_id } } else { Platform::MacOs }
     }
 
     /// The plugins, in the order charon loads them. On Linux OpenSSL does
@@ -175,12 +176,18 @@ impl Gateway {
         out
     }
 
+    /// Who this side says it is in the first round, which its pre-shared
+    /// key goes by.
+    pub fn identity<'a>(&'a self, username: &'a str) -> &'a str {
+        self.local_id.as_deref().unwrap_or(username)
+    }
+
     /// `load-conn` for one gateway. The CHILD_SA has the connection's name.
     /// Lifetimes and DPD are those the scripts used.
     pub fn conn(&self, name: &str, host: &str, username: &str, platform: Platform) -> Result<Message, Invalid> {
         self.validate()?;
         identity("username", username)?;
-        let id = self.local_id.as_deref().unwrap_or(username);
+        let id = self.identity(username);
         let mut child = Message::new();
         if let Some(if_id) = platform.if_id() {
             child = child.with("if_id_in", if_id.to_string()).with("if_id_out", if_id.to_string());
@@ -219,19 +226,34 @@ impl Gateway {
     }
 }
 
-/// `load-shared` for the pre-shared key, whoever the peers.
-pub fn psk(id: &str, psk: &Secret) -> Message {
-    Message::new().with("id", format!("{id}-psk")).with("type", "IKE").with("data", psk.expose())
+/// `load-shared` for the pre-shared key, which is this identity's (the one
+/// of the first round): charon serves several gateways, and tells their
+/// keys apart by it.
+pub fn psk(id: &str, identity: &str, psk: &Secret) -> Message {
+    Message::new()
+        .with("id", shared_ids(id, IkeVersion::V1)[0].as_str())
+        .with("type", "IKE")
+        .with("data", psk.expose())
+        .list("owners", [identity])
+}
+
+/// The names of what `psk` and `login` load, to unload them by.
+pub fn shared_ids(id: &str, version: IkeVersion) -> [String; 2] {
+    let login = match version {
+        IkeVersion::V1 => "xauth",
+        IkeVersion::V2 => "eap",
+    };
+    [format!("{id}-psk"), format!("{id}-{login}")]
 }
 
 /// `load-shared` for the user's password.
 pub fn login(id: &str, version: IkeVersion, username: &str, password: &Secret) -> Message {
-    let (name, kind) = match version {
-        IkeVersion::V1 => ("xauth", "XAUTH"),
-        IkeVersion::V2 => ("eap", "EAP"),
+    let kind = match version {
+        IkeVersion::V1 => "XAUTH",
+        IkeVersion::V2 => "EAP",
     };
     Message::new()
-        .with("id", format!("{id}-{name}"))
+        .with("id", shared_ids(id, version)[1].as_str())
         .with("type", kind)
         .with("data", password.expose())
         .list("owners", [username])
@@ -239,33 +261,32 @@ pub fn login(id: &str, version: IkeVersion, username: &str, password: &Secret) -
 
 /// charon's `strongswan.conf`, written by the service where only root can
 /// reach, and named with `STRONGSWAN_CONF`: the one in the Homebrew prefix
-/// belongs to the user. Its log goes to standard error, level 1.
+/// belongs to the user. Its log goes to standard error, level 1, each line
+/// with the name of the connection it is about: one charon serves them all.
 /// It gives up on a silent gateway after about 47 s (three retransmissions)
 /// rather than 165 s, so that the backup is tried sooner.
 pub fn strongswan_conf(vici: &Path, platform: Platform) -> Result<String, Invalid> {
     let plain = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b));
     let socket = vici.to_str().filter(|s| plain(s));
     let Some(socket) = socket else { return invalid("vici socket", format!("{}", vici.display())) };
-    let on = match platform {
-        Platform::MacOs => String::new(),
-        // no routing rule either: with no routes of its own it would be
-        // for nothing, and one that is killed leaves it behind
-        Platform::Linux { xfrm, .. } if plain(xfrm) && !xfrm.contains('/') => {
-            format!("    install_virtual_ip_on = {xfrm}\n    routing_table = 0\n")
-        }
-        Platform::Linux { xfrm, .. } => return invalid("XFRM interface", xfrm.to_owned()),
+    let address = match platform {
+        Platform::MacOs => "    install_virtual_ip = yes\n",
+        // the service puts it on the tunnel's interface. No routing rule
+        // either: with no routes of its own it would be for nothing, and
+        // one that is killed leaves it behind
+        Platform::Linux { .. } => "    install_virtual_ip = no\n    routing_table = 0\n",
     };
     Ok(format!(
         "charon {{\n\
          \x20   install_routes = no\n\
-         \x20   install_virtual_ip = yes\n\
-         {on}\
+         {address}\
          \x20   retransmit_tries = 3\n\
          \x20   load = {plugins}\n\
          \x20   filelog {{\n\
          \x20       stderr {{\n\
          \x20           default = 1\n\
          \x20           flush_line = yes\n\
+         \x20           ike_name = yes\n\
          \x20           time_format = %b %e %T\n\
          \x20       }}\n\
          \x20   }}\n\
@@ -323,7 +344,7 @@ mod tests {
         assert_eq!(child.text("start_action"), Some("none"));
         assert!(child.get("if_id_in").is_none());
         // on Linux, the SAs and policies are the XFRM interface's
-        let linux = Platform::Linux { xfrm: "tdipsec0", if_id: 7 };
+        let linux = Platform::Linux { if_id: 7 };
         let m = g.conn("acme", "vpn.example.com", "ana.souza", linux).unwrap();
         let child = m.section_of("acme").unwrap().section_of("children").unwrap().section_of("acme").unwrap();
         assert_eq!((child.text("if_id_in"), child.text("if_id_out")), (Some("7"), Some("7")));
@@ -398,22 +419,30 @@ mod tests {
 
     #[test]
     fn secrets_and_charons_configuration() {
-        let s = psk("acme", &Secret::new("k3y"));
+        // the key is the identity's: charon holds those of other gateways too
+        let g = gateway();
+        assert_eq!(g.identity("ana"), "BRANCH_ID");
+        assert_eq!(Gateway { local_id: None, ..g }.identity("ana"), "ana");
+        let s = psk("acme", "BRANCH_ID", &Secret::new("k3y"));
         assert_eq!((s.text("type"), s.text("data"), s.text("id")), (Some("IKE"), Some("k3y"), Some("acme-psk")));
-        assert!(s.get("owners").is_none());
-        for (version, kind) in [(IkeVersion::V1, "XAUTH"), (IkeVersion::V2, "EAP")] {
+        assert_eq!(s.texts("owners"), ["BRANCH_ID"]);
+        for (version, kind, name) in [(IkeVersion::V1, "XAUTH", "acme-xauth"), (IkeVersion::V2, "EAP", "acme-eap")] {
             let l = login("acme", version, "ana", &Secret::new("pw"));
             assert_eq!((l.text("type"), l.texts("owners")), (Some(kind), vec!["ana"]));
             assert_eq!(l.text("data"), Some("pw"));
+            assert_eq!(shared_ids("acme", version), ["acme-psk".to_owned(), name.to_owned()]);
+            assert_eq!(l.text("id"), Some(name));
         }
 
         let vici = Path::new("/var/run/tunneldeck/s/acme.vici");
-        let linux = Platform::Linux { xfrm: "tdipsec0", if_id: 7 };
+        let linux = Platform::Linux { if_id: 7 };
         for platform in [Platform::MacOs, linux] {
             let conf = strongswan_conf(vici, platform).unwrap();
             assert!(conf.contains("socket = unix:///var/run/tunneldeck/s/acme.vici\n"));
             assert!(conf.contains("install_routes = no\n"));
             assert!(conf.contains("retransmit_tries = 3\n"));
+            // each line names its connection
+            assert!(conf.contains("ike_name = yes\n"));
             let load: Vec<&str> = conf.lines().find_map(|l| l.trim().strip_prefix("load = ")).unwrap().split(' ').collect();
             for absent in ["stroke", "updown", "osx-attr", "resolve", "curl"] {
                 assert!(!load.contains(&absent), "{absent}");
@@ -425,13 +454,11 @@ mod tests {
             assert!(strongswan_conf(Path::new("/tmp/a b\n}"), platform).is_err());
         }
         let mac = strongswan_conf(vici, Platform::MacOs).unwrap();
-        assert!(mac.contains(" kernel-pfkey kernel-pfroute ") && !mac.contains("install_virtual_ip_on"));
+        assert!(mac.contains(" kernel-pfkey kernel-pfroute ") && mac.contains("\n    install_virtual_ip = yes\n"));
         assert!(!mac.contains("routing_table"));
         let conf = strongswan_conf(vici, linux).unwrap();
         assert!(conf.contains(" kernel-netlink ") && !conf.contains("pfkey"));
-        assert!(conf.contains("\n    install_virtual_ip_on = tdipsec0\n    routing_table = 0\n"));
-        for bad in ["", "td ipsec", "x\n}", "../x"] {
-            assert!(strongswan_conf(vici, Platform::Linux { xfrm: bad, if_id: 7 }).is_err(), "{bad:?}");
-        }
+        // the service gives each tunnel its address, on its own interface
+        assert!(conf.contains("\n    install_virtual_ip = no\n    routing_table = 0\n"));
     }
 }

@@ -117,7 +117,9 @@ pub fn forget_ipsec(kernel: &Kernel) -> Result<()> {
             .output()
             .map_err(|source| Error::Io { what: IP, source })
     };
-    for args in kernel.ip_xfrm(XFRM_IF_ID) {
+    // one written down before each tunnel had an interface of its own
+    let kernel = &Kernel { if_id: if kernel.if_id == 0 { XFRM_IF_ID } else { kernel.if_id }, ..kernel.clone() };
+    for args in kernel.ip_xfrm() {
         ip(&args)?;
     }
     let listed = ip(&["policy".to_owned(), "list".to_owned()])?;
@@ -231,25 +233,26 @@ mod tests {
     fn xfrm_in_a_namespace_of_its_own() {
         let found: Vec<String> = crate::interfaces().unwrap().into_iter().map(|i| i.name).collect();
         assert_eq!(found, ["lo"], "not a new network namespace");
-        let id = XFRM_IF_ID;
+        // the second IPsec tunnel's: each has its own
+        let id = XFRM_IF_ID + 1;
 
-        add_xfrm("tdipsec0", id).unwrap();
-        let link = ip_out("-d -o link show tdipsec0");
+        add_xfrm("tdipsec1", id).unwrap();
+        let link = ip_out("-d -o link show tdipsec1");
         assert!(link.contains(",UP") && link.contains(" mtu 1400 "), "{link}");
         assert!(link.contains(&format!("xfrm if_id {id:#x}")), "{link}");
-        let ipv6 = std::fs::read_to_string("/proc/sys/net/ipv6/conf/tdipsec0/disable_ipv6").unwrap();
+        let ipv6 = std::fs::read_to_string("/proc/sys/net/ipv6/conf/tdipsec1/disable_ipv6").unwrap();
         assert_eq!(ipv6, "1\n");
-        assert!(!ip_out("-6 -o addr show dev tdipsec0").contains("inet6"));
+        assert!(!ip_out("-6 -o addr show dev tdipsec1").contains("inet6"));
         // again, as after a service that was killed: still one
-        add_xfrm("tdipsec0", id).unwrap();
-        assert_eq!(ip_out("-o link show").matches("tdipsec0").count(), 1);
-        delete_xfrm("tdipsec0").unwrap();
-        delete_xfrm("tdipsec0").unwrap();
-        assert!(!ip_out("-o link show").contains("tdipsec0"));
+        add_xfrm("tdipsec1", id).unwrap();
+        assert_eq!(ip_out("-o link show").matches("tdipsec1").count(), 1);
+        delete_xfrm("tdipsec1").unwrap();
+        delete_xfrm("tdipsec1").unwrap();
+        assert!(!ip_out("-o link show").contains("tdipsec1"));
         // one of that name that is not an XFRM interface is left alone
-        ip("link add tdipsec0 type dummy");
-        assert!(delete_xfrm("tdipsec0").is_err());
-        ip("link del tdipsec0");
+        ip("link add tdipsec1 type dummy");
+        assert!(delete_xfrm("tdipsec1").is_err());
+        ip("link del tdipsec1");
 
         // what charon puts in, and another program's with the same selector
         let (local, remote, vip) = ("192.0.2.10", "198.51.100.1", "10.9.0.5");
@@ -269,6 +272,7 @@ mod tests {
             remote: remote.parse().unwrap(),
             vip: vip.parse().unwrap(),
             remote_ts: vec!["0.0.0.0/0".parse().unwrap(), "10.20.0.0/16".parse().unwrap()],
+            if_id: id,
         };
         let other = forget_ipsec(&kernel).unwrap_err().to_string();
         assert!(other.contains("still there"), "{other}");
