@@ -42,9 +42,10 @@ long it has been up">
 It is for people who need several VPNs, often at the same time: one for
 each client, office or lab.
 
-- **Several at once**: each connection gets only its own networks, and is
-  refused if they collide with another one's. Addresses that must stay on
-  the local network (the DNS server at home, a printer) stay there.
+- **Several at once**: each connection gets only its own networks, and a
+  network that two of them have stays with the one that was up first.
+  Addresses that must stay on the local network (the DNS server at home, a
+  printer) stay there.
 - **Split DNS**: each connection's name servers only answer for its own
   domains, and never become the system's.
 - **One click, or none**: from the menu bar, the window or the command line;
@@ -249,6 +250,18 @@ Up to 16, of any kinds. The IPsec ones share one strongSwan, which needs the
 system's IKE ports to itself: they log in one after the other, and two that
 use the same user name with different passwords (or the same identity with
 different pre-shared keys) cannot be up together.
+</details>
+
+<details>
+<summary><b>What if two connections have the same network?</b></summary>
+
+Both connect. A network that is exactly the same in the two (192.168.0.0/24
+in both, say) stays with the one that was up first; the other one works for
+the rest of its networks and shows a warning that names the connection the
+network stayed with. To reach it through the other one, disconnect the first
+and connect the other one again. A network inside a broader one (a /24
+inside another connection's /16) is no clash: the narrower one wins for its
+own addresses.
 </details>
 
 <details>

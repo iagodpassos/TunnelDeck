@@ -47,6 +47,17 @@ pub struct SessionInfo {
     pub refused: bool,
 }
 
+impl SessionInfo {
+    /// Its warnings for people, naming the other connection of `all` that
+    /// has a network this one asked for.
+    pub fn warnings_told(&self, all: &[SessionInfo]) -> Vec<String> {
+        let other = |iface: &str| {
+            all.iter().find(|s| s.id != self.id && s.iface.as_deref() == Some(iface)).map(|s| s.name.clone())
+        };
+        self.warnings.iter().map(|w| w.told(other)).collect()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum SessionState {

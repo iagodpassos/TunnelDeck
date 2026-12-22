@@ -689,7 +689,7 @@ fn connect_profile(id: &str, wait: bool, endpoint: &Endpoint) -> anyhow::Result<
         }
         match s.state {
             SessionState::Connected => {
-                for w in &s.warnings {
+                for w in s.warnings_told(&sessions) {
                     eprintln!("warning: {w}");
                 }
                 return Ok(true);
@@ -851,7 +851,7 @@ fn sessions(json: bool, endpoint: &Endpoint) -> anyhow::Result<bool> {
                 outln!("  offered all traffic (ignored)");
             }
         }
-        for w in &s.warnings {
+        for w in s.warnings_told(&sessions) {
             outln!("  warning {w}");
         }
         for d in &s.dropped {

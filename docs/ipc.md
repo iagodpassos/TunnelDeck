@@ -200,7 +200,8 @@ a complete example: it is checked by the tests of both sides, and
 - `profiles`: the primary first, then by name. `state` is `disconnected`,
   `external` (connected by something other than TunnelDeck) or `managed` (a
   connection of the service, in any state: `session` has it as `sessions`
-  returns it, and `warnings` its warnings written for people).
+  returns it, and `warnings` its warnings written for people, with the name
+  of the connection behind an interface when a network stayed with it).
 - `unmatched`: running VPNs that no profile accounts for.
 - `dirt`: leftovers of dead sessions. Connecting on top of the `blocking`
   ones is likely to misbehave. Those with a `remedy` are TunnelDeck's to

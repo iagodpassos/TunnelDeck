@@ -193,6 +193,21 @@ impl std::fmt::Display for Action {
     }
 }
 
+impl Warning {
+    /// For people. `connection` gives the name of the connection behind an
+    /// interface, when there is one: "utun6" alone says little to someone
+    /// with two clients on the same network.
+    pub fn told(&self, connection: impl Fn(&str) -> Option<String>) -> String {
+        match self {
+            Warning::Taken { dest, owner } => match connection(owner) {
+                Some(name) => format!("{dest} already goes through {name} ({owner}), and stays there"),
+                None => self.to_string(),
+            },
+            _ => self.to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for Warning {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

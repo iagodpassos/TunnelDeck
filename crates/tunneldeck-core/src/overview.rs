@@ -86,6 +86,17 @@ pub fn build(set: &ProfileSet, report: Report, sessions: &[SessionInfo]) -> Over
         let external = External { stack: s.stack, conn: Some(s.name.clone()), iface: s.iface.clone(), pid: s.pid };
         unmatched.push((&external).into());
     }
+    // Who has each tunnel, to name the connection a network stays with.
+    let owners: Vec<(&str, &str, &str)> = sessions
+        .iter()
+        .filter_map(|s| Some((s.id.as_str(), s.name.as_str(), s.iface.as_deref()?)))
+        .chain(
+            profiles
+                .iter()
+                .zip(&running)
+                .filter_map(|(p, ext)| Some((p.id.as_str(), p.name.as_str(), (*ext)?.iface.as_deref()?))),
+        )
+        .collect();
     let profiles = profiles
         .into_iter()
         .zip(running)
@@ -97,7 +108,10 @@ pub fn build(set: &ProfileSet, report: Report, sessions: &[SessionInfo]) -> Over
                 (None, None) => State::Disconnected,
             };
             let iface = session.as_ref().and_then(|s| s.iface.clone()).or_else(|| ext.and_then(|e| e.iface.clone()));
-            let warnings = session.iter().flat_map(|s| &s.warnings).map(ToString::to_string).collect();
+            let other = |iface: &str| {
+                owners.iter().find(|(id, _, of)| *id != p.id && *of == iface).map(|(_, name, _)| name.to_string())
+            };
+            let warnings = session.iter().flat_map(|s| &s.warnings).map(|w| w.told(other)).collect();
             Row {
                 id: p.id.clone(),
                 name: p.name.clone(),
@@ -117,6 +131,7 @@ pub fn build(set: &ProfileSet, report: Report, sessions: &[SessionInfo]) -> Over
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apply::Warning;
 
     fn set() -> ProfileSet {
         let profile = |id: &str, rest: &str| {
@@ -179,6 +194,24 @@ mod tests {
             [("hq", State::Disconnected), ("alpha", State::Managed), ("beta", State::Disconnected)]);
         assert_eq!(o.profiles[1].iface.as_deref(), Some("utun9"));
         assert_eq!(o.unmatched[0].external.conn.as_deref(), Some("Deleted"));
+
+        // a network that stayed with another connection names it
+        let taken = |iface: &str| Warning::Taken { dest: "10.99.1.0/24".parse().unwrap(), owner: iface.into() };
+        let mut alpha = SessionInfo::new("alpha", "Alpha", Stack::OpenVpn);
+        alpha.iface = Some("utun9".into());
+        let mut beta = SessionInfo::new("beta", "beta", Stack::OpenVpn);
+        beta.iface = Some("utun10".into());
+        beta.warnings = vec![taken("utun9"), taken("utun7"), taken("en0"), taken("utun10")];
+        let external = vec![ext(Stack::Cisco, None, Some("utun7"))];
+        let o = build(&set(), Report { external, dirt: vec![] }, &[alpha, beta.clone()]);
+        assert_eq!(o.profiles[2].warnings, [
+            "10.99.1.0/24 already goes through Alpha (utun9), and stays there",
+            "10.99.1.0/24 already goes through hq (utun7), and stays there",
+            "10.99.1.0/24 already goes through en0, and stays there",
+            "10.99.1.0/24 already goes through utun10, and stays there",
+        ]);
+        let alone = beta.warnings_told(std::slice::from_ref(&beta));
+        assert_eq!(alone[0], "10.99.1.0/24 already goes through utun9, and stays there");
 
         // another tunnel of the same stack is someone else's
         let hq = SessionInfo::new("hq", "hq", Stack::Cisco);

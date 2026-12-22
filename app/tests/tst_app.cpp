@@ -3252,6 +3252,8 @@ private slots:
                  u"a licença tem um campo inválido: fim das atualizações"_s);
         QCOMPARE(ServiceText::translate(u"openvpn stopped: openvpn was killed"_s), u"o openvpn parou: o openvpn foi encerrado à força"_s);
         QCOMPARE(ServiceText::translate(u"cannot start openvpn: No such file"_s), u"não foi possível iniciar o openvpn: No such file"_s);
+        QCOMPARE(ServiceText::translate(u"10.99.1.0/24 already goes through Acme HQ (utun9), and stays there"_s),
+                 u"10.99.1.0/24 já passa por Acme HQ (utun9) e continua lá"_s);
         QCOMPARE(ServiceText::translate(u"something new"_s), u"something new"_s);
         QCOMPARE(ServiceText::step(u"GET_CONFIG"_s), u"recebendo as configurações"_s);
         // read in Portuguese from the start
