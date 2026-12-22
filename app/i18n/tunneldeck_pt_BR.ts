@@ -2484,8 +2484,20 @@
             <translation>outro openconnect está rodando (pid %1), talvez iniciado por um script: pare-o antes</translation>
         </message>
         <message>
-            <source>%1 is connected over IPsec: one IPsec connection at a time</source>
-            <translation>%1 está conectada por IPsec: uma conexão IPsec por vez</translation>
+            <source>%1 is connected over IPsec under a name this connection would take too: one of the two at a time</source>
+            <translation>%1 está conectada por IPsec com um nome que esta conexão também usaria: uma das duas por vez</translation>
+        </message>
+        <message>
+            <source>%1 is connected over IPsec with the same identity and another pre-shared key: one of the two at a time</source>
+            <translation>%1 está conectada por IPsec com a mesma identidade e outra chave pré-compartilhada: uma das duas por vez</translation>
+        </message>
+        <message>
+            <source>%1 is connected over IPsec with the same user name and another password: one of the two at a time</source>
+            <translation>%1 está conectada por IPsec com o mesmo usuário e outra senha: uma das duas por vez</translation>
+        </message>
+        <message>
+            <source>cannot give the tunnel its address: %1</source>
+            <translation>não foi possível dar ao túnel o seu endereço: %1</translation>
         </message>
         <message>
             <source>at most %1 connections at once</source>
@@ -2750,6 +2762,10 @@
         <message>
             <source>waiting for the server</source>
             <translation>aguardando o servidor</translation>
+        </message>
+        <message>
+            <source>waiting for another IPsec sign-in to finish</source>
+            <translation>aguardando outro login IPsec terminar</translation>
         </message>
         <message>
             <source>signing in</source>

@@ -3235,6 +3235,9 @@ private slots:
                  u"o servidor recusou o usuário ou a senha"_s);
         QCOMPARE(ServiceText::translate(u"a resolver is bound to utun9, which is gone"_s),
                  u"um resolvedor está ligado a utun9, que não existe mais"_s);
+        QCOMPARE(ServiceText::translate(
+                     u"Acme is connected over IPsec with the same user name and another password: one of the two at a time"_s),
+                 u"Acme está conectada por IPsec com o mesmo usuário e outra senha: uma das duas por vez"_s);
         // the license, the months in the same language
         QCOMPARE(Describe::license(m_state.license), u"Licenciado para Ana Example."_s);
         LicenseInfo trial;

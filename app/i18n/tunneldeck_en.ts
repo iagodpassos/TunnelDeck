@@ -2484,7 +2484,19 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>%1 is connected over IPsec: one IPsec connection at a time</source>
+            <source>%1 is connected over IPsec under a name this connection would take too: one of the two at a time</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 is connected over IPsec with the same identity and another pre-shared key: one of the two at a time</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 is connected over IPsec with the same user name and another password: one of the two at a time</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>cannot give the tunnel its address: %1</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -2749,6 +2761,10 @@
         </message>
         <message>
             <source>waiting for the server</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>waiting for another IPsec sign-in to finish</source>
             <translation type="unfinished" />
         </message>
         <message>
