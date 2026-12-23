@@ -26,6 +26,12 @@ public:
     virtual QJsonObject putProfile(const QJsonObject &profile, const QString &replacing);
     virtual QJsonObject removeProfile(const QString &id);
     virtual QJsonObject putSettings(const QJsonObject &settings);
+    // An OpenVPN configuration someone was handed: what it is (its name,
+    // its server, whether it asks for a user name, what is wrong with it),
+    // and a copy of it, with the files beside it inline, for a profile's
+    // ovpn_file. The copy goes when its profile is removed.
+    virtual QJsonObject inspectOvpn(const QString &path);
+    virtual QJsonObject adoptOvpn(const QString &path);
     // answered by checked(), with the same token
     virtual void check(int token, const QJsonObject &profile);
     // answered by toolsRead()

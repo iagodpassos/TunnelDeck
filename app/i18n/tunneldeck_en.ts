@@ -3397,6 +3397,296 @@
         </message>
     </context>
     <context>
+        <name>SetupAssistant</name>
+        <message>
+            <source>I have a configuration file</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Drop it here. It usually ends in .ovpn and came by e-mail or from a download page.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Choose File…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>I have an address, a user name and a password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Pick the program you were told to install. TunnelDeck takes its place.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Set Up Manually…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Every field, for someone who knows the networks and the proposals</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Automatic</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Everything</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Only Some Networks</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>What goes through the VPN</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Networks</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>What the server says: most often only the company's own addresses, and the rest of what you do stays on your network. Right for almost everyone.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>All you do on the internet goes through the VPN while it is connected, as when a company wants to see or protect everything.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Only the networks you list, whatever the server says. For someone who was given the list.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Install in Terminal…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Copy the Command</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Check Again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Add It Anyway</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The connection is saved, and connects once the program is there</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Cancel</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Back</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Continue</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Add</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>How did you get your VPN?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Whoever takes care of the network gave you one of these two.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Your configuration</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Your account</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>You sign in on your company's page, in a window of TunnelDeck. With the account here, it fills the page in for you.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>As they were given to you. The password is kept in this computer's keychain.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>What goes through the VPN?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>You can change it later, in the connection's Configuration.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>One more program</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck drives the VPN programs that already exist. This computer lacks the one this connection needs.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Name</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Work</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>What you want to call it.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>User name</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Address</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The server's, as it was given to you. A port goes after a colon: vpn.example.com:10443.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The server's, with the part after the slash.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Account</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The one you sign in to work with.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Optional: without it you type it on the sign-in page.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Shared key</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Also called pre-shared key or PSK: the same for everyone.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Choose the Configuration</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>OpenVPN configurations (*.ovpn *.conf);;All files (*)</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>This file could not be read: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>It connects to %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>%n file(s) that came with it were taken in too.</source>
+            <translation>
+                <numerusform>%n file that came with it was taken in too.</numerusform>
+                <numerusform>%n files that came with it were taken in too.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>The user name and password written in it are not used: type them here.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>This configuration needs other files that came with it: %1. Put them in the same folder as it and choose it again.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>TunnelDeck cannot use this configuration: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Give the connection a name.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>There is a connection called %1 already.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The server's address is needed.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The address needs the part after the slash, as in vpn.example.com/STAFF.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Only the server's name or address, with nothing after it.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The account is needed.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The user name is needed.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The password is needed.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The shared key is needed.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>List at least one network, such as 10.1.0.0/16.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>It is called %1, and it is free. The button opens the Terminal with the command that installs it (and Homebrew, which brings it, if you do not have it). It asks for your password there. When it says it is done, come back and check again.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>It is called %1, and it is free. Install it with your system's package manager, then check again.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 is not there yet.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The Terminal could not be opened. Copy the command and run it there.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The configuration could not be kept: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Not added: %1</source>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
         <name>StarStrip</name>
         <message>
             <source>Enjoying TunnelDeck? A star on GitHub helps other people find it.</source>

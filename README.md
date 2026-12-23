@@ -236,6 +236,30 @@ vulnerability reporting on the repository.
 ## FAQ
 
 <details>
+<summary><b>I was only given a file, or an address and a password. Is
+that enough?</b></summary>
+
+Yes. **New Connection** asks one question at a time: drop the `.ovpn` you
+were sent (or open it from the Finder), or pick the program you were told
+to install and type the address, the user name and the password. The
+password goes to the keychain. If the VPN program is not on the computer
+yet, TunnelDeck says which one and opens the Terminal with the command
+that installs it. **Set Up Manually…** is the form with every field.
+</details>
+
+<details>
+<summary><b>Which networks go through the VPN, if I list none?</b></summary>
+
+A connection made by **New Connection** is automatic: it takes the
+networks, and the DNS for its domains, that the server offers. When the
+server asks for all the traffic, all of it goes through the tunnel, but the
+local network; IPv6 is not carried, so what your network reaches over IPv6
+stays outside. A connection can also be set to send everything, or only the
+networks you list, whatever the server says. See
+[what a server may ask for](docs/security.md#what-a-server-may-ask-for).
+</details>
+
+<details>
 <summary><b>Is it free?</b></summary>
 
 Built from source, by a person, yes, also for their work. Official builds

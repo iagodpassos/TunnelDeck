@@ -3397,6 +3397,296 @@
         </message>
     </context>
     <context>
+        <name>SetupAssistant</name>
+        <message>
+            <source>I have a configuration file</source>
+            <translation>Tenho um arquivo de configuração</translation>
+        </message>
+        <message>
+            <source>Drop it here. It usually ends in .ovpn and came by e-mail or from a download page.</source>
+            <translation>Solte-o aqui. Ele costuma terminar em .ovpn e veio por e-mail ou de uma página de download.</translation>
+        </message>
+        <message>
+            <source>Choose File…</source>
+            <translation>Escolher Arquivo…</translation>
+        </message>
+        <message>
+            <source>I have an address, a user name and a password</source>
+            <translation>Tenho um endereço, um usuário e uma senha</translation>
+        </message>
+        <message>
+            <source>Pick the program you were told to install. TunnelDeck takes its place.</source>
+            <translation>Escolha o programa que pediram para você instalar. O TunnelDeck faz o papel dele.</translation>
+        </message>
+        <message>
+            <source>Set Up Manually…</source>
+            <translation>Configurar Manualmente…</translation>
+        </message>
+        <message>
+            <source>Every field, for someone who knows the networks and the proposals</source>
+            <translation>Todos os campos, para quem conhece as redes e as propostas</translation>
+        </message>
+        <message>
+            <source>Automatic</source>
+            <translation>Automático</translation>
+        </message>
+        <message>
+            <source>Everything</source>
+            <translation>Tudo</translation>
+        </message>
+        <message>
+            <source>Only Some Networks</source>
+            <translation>Só Algumas Redes</translation>
+        </message>
+        <message>
+            <source>What goes through the VPN</source>
+            <translation>O que passa pela VPN</translation>
+        </message>
+        <message>
+            <source>Networks</source>
+            <translation>Redes</translation>
+        </message>
+        <message>
+            <source>What the server says: most often only the company's own addresses, and the rest of what you do stays on your network. Right for almost everyone.</source>
+            <translation>O que o servidor indicar: quase sempre só os endereços da empresa, e o resto do que você faz continua na sua rede. Serve para quase todo mundo.</translation>
+        </message>
+        <message>
+            <source>All you do on the internet goes through the VPN while it is connected, as when a company wants to see or protect everything.</source>
+            <translation>Tudo o que você faz na internet passa pela VPN enquanto ela está conectada, como quando a empresa quer ver ou proteger tudo.</translation>
+        </message>
+        <message>
+            <source>Only the networks you list, whatever the server says. For someone who was given the list.</source>
+            <translation>Só as redes que você listar, diga o servidor o que disser. Para quem recebeu a lista.</translation>
+        </message>
+        <message>
+            <source>Install in Terminal…</source>
+            <translation>Instalar pelo Terminal…</translation>
+        </message>
+        <message>
+            <source>Copy the Command</source>
+            <translation>Copiar o Comando</translation>
+        </message>
+        <message>
+            <source>Check Again</source>
+            <translation>Conferir de Novo</translation>
+        </message>
+        <message>
+            <source>Add It Anyway</source>
+            <translation>Adicionar Mesmo Assim</translation>
+        </message>
+        <message>
+            <source>The connection is saved, and connects once the program is there</source>
+            <translation>A conexão fica salva e conecta quando o programa estiver instalado</translation>
+        </message>
+        <message>
+            <source>Cancel</source>
+            <translation>Cancelar</translation>
+        </message>
+        <message>
+            <source>Back</source>
+            <translation>Voltar</translation>
+        </message>
+        <message>
+            <source>Continue</source>
+            <translation>Continuar</translation>
+        </message>
+        <message>
+            <source>Add</source>
+            <translation>Adicionar</translation>
+        </message>
+        <message>
+            <source>How did you get your VPN?</source>
+            <translation>Como você recebeu sua VPN?</translation>
+        </message>
+        <message>
+            <source>Whoever takes care of the network gave you one of these two.</source>
+            <translation>Quem cuida da rede passou para você uma destas duas coisas.</translation>
+        </message>
+        <message>
+            <source>Your configuration</source>
+            <translation>Sua configuração</translation>
+        </message>
+        <message>
+            <source>Your account</source>
+            <translation>Sua conta</translation>
+        </message>
+        <message>
+            <source>You sign in on your company's page, in a window of TunnelDeck. With the account here, it fills the page in for you.</source>
+            <translation>Você entra pela página da sua empresa, numa janela do TunnelDeck. Com a conta aqui, ele preenche a página para você.</translation>
+        </message>
+        <message>
+            <source>As they were given to you. The password is kept in this computer's keychain.</source>
+            <translation>Como foram passados para você. A senha fica guardada nas chaves deste computador.</translation>
+        </message>
+        <message>
+            <source>What goes through the VPN?</source>
+            <translation>O que passa pela VPN?</translation>
+        </message>
+        <message>
+            <source>You can change it later, in the connection's Configuration.</source>
+            <translation>Dá para mudar depois, na Configuração da conexão.</translation>
+        </message>
+        <message>
+            <source>One more program</source>
+            <translation>Mais um programa</translation>
+        </message>
+        <message>
+            <source>TunnelDeck drives the VPN programs that already exist. This computer lacks the one this connection needs.</source>
+            <translation>O TunnelDeck comanda os programas de VPN que já existem. Falta neste computador o que esta conexão usa.</translation>
+        </message>
+        <message>
+            <source>Name</source>
+            <translation>Nome</translation>
+        </message>
+        <message>
+            <source>Work</source>
+            <translation>Trabalho</translation>
+        </message>
+        <message>
+            <source>What you want to call it.</source>
+            <translation>Como você quer chamá-la.</translation>
+        </message>
+        <message>
+            <source>User name</source>
+            <translation>Usuário</translation>
+        </message>
+        <message>
+            <source>Password</source>
+            <translation>Senha</translation>
+        </message>
+        <message>
+            <source>Address</source>
+            <translation>Endereço</translation>
+        </message>
+        <message>
+            <source>The server's, as it was given to you. A port goes after a colon: vpn.example.com:10443.</source>
+            <translation>O do servidor, como foi passado para você. A porta vai depois de dois-pontos: vpn.example.com:10443.</translation>
+        </message>
+        <message>
+            <source>The server's, with the part after the slash.</source>
+            <translation>O do servidor, com a parte depois da barra.</translation>
+        </message>
+        <message>
+            <source>Account</source>
+            <translation>Conta</translation>
+        </message>
+        <message>
+            <source>The one you sign in to work with.</source>
+            <translation>A que você usa para entrar no trabalho.</translation>
+        </message>
+        <message>
+            <source>Optional: without it you type it on the sign-in page.</source>
+            <translation>Opcional: sem ela, você digita na página de login.</translation>
+        </message>
+        <message>
+            <source>Shared key</source>
+            <translation>Chave compartilhada</translation>
+        </message>
+        <message>
+            <source>Also called pre-shared key or PSK: the same for everyone.</source>
+            <translation>Também chamada de chave pré-compartilhada ou PSK: a mesma para todo mundo.</translation>
+        </message>
+        <message>
+            <source>Choose the Configuration</source>
+            <translation>Escolher a Configuração</translation>
+        </message>
+        <message>
+            <source>OpenVPN configurations (*.ovpn *.conf);;All files (*)</source>
+            <translation>Configurações do OpenVPN (*.ovpn *.conf);;Todos os arquivos (*)</translation>
+        </message>
+        <message>
+            <source>This file could not be read: %1</source>
+            <translation>Não foi possível ler este arquivo: %1</translation>
+        </message>
+        <message>
+            <source>It connects to %1.</source>
+            <translation>Ela conecta em %1.</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n file(s) that came with it were taken in too.</source>
+            <translation>
+                <numerusform>%n arquivo que veio com ela também foi incluído.</numerusform>
+                <numerusform>%n arquivos que vieram com ela também foram incluídos.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>The user name and password written in it are not used: type them here.</source>
+            <translation>O usuário e a senha escritos nele não são usados: digite-os aqui.</translation>
+        </message>
+        <message>
+            <source>This configuration needs other files that came with it: %1. Put them in the same folder as it and choose it again.</source>
+            <translation>Esta configuração precisa de outros arquivos que vieram com ela: %1. Ponha-os na mesma pasta que ela e escolha-a de novo.</translation>
+        </message>
+        <message>
+            <source>TunnelDeck cannot use this configuration: %1</source>
+            <translation>O TunnelDeck não consegue usar esta configuração: %1</translation>
+        </message>
+        <message>
+            <source>Give the connection a name.</source>
+            <translation>Dê um nome à conexão.</translation>
+        </message>
+        <message>
+            <source>There is a connection called %1 already.</source>
+            <translation>Já existe uma conexão chamada %1.</translation>
+        </message>
+        <message>
+            <source>The server's address is needed.</source>
+            <translation>Falta o endereço do servidor.</translation>
+        </message>
+        <message>
+            <source>The address needs the part after the slash, as in vpn.example.com/STAFF.</source>
+            <translation>O endereço precisa da parte depois da barra, como em vpn.example.com/STAFF.</translation>
+        </message>
+        <message>
+            <source>Only the server's name or address, with nothing after it.</source>
+            <translation>Só o nome ou o endereço do servidor, sem nada depois.</translation>
+        </message>
+        <message>
+            <source>The account is needed.</source>
+            <translation>Falta a conta.</translation>
+        </message>
+        <message>
+            <source>The user name is needed.</source>
+            <translation>Falta o usuário.</translation>
+        </message>
+        <message>
+            <source>The password is needed.</source>
+            <translation>Falta a senha.</translation>
+        </message>
+        <message>
+            <source>The shared key is needed.</source>
+            <translation>Falta a chave compartilhada.</translation>
+        </message>
+        <message>
+            <source>List at least one network, such as 10.1.0.0/16.</source>
+            <translation>Liste pelo menos uma rede, como 10.1.0.0/16.</translation>
+        </message>
+        <message>
+            <source>It is called %1, and it is free. The button opens the Terminal with the command that installs it (and Homebrew, which brings it, if you do not have it). It asks for your password there. When it says it is done, come back and check again.</source>
+            <translation>Ele se chama %1 e é gratuito. O botão abre o Terminal com o comando que o instala (e o Homebrew, que o traz, se você não tiver). Ele pede a sua senha lá. Quando disser que terminou, volte e confira de novo.</translation>
+        </message>
+        <message>
+            <source>It is called %1, and it is free. Install it with your system's package manager, then check again.</source>
+            <translation>Ele se chama %1 e é gratuito. Instale-o pelo gerenciador de pacotes do seu sistema e confira de novo.</translation>
+        </message>
+        <message>
+            <source>%1 is not there yet.</source>
+            <translation>O %1 ainda não está instalado.</translation>
+        </message>
+        <message>
+            <source>The Terminal could not be opened. Copy the command and run it there.</source>
+            <translation>Não foi possível abrir o Terminal. Copie o comando e rode-o lá.</translation>
+        </message>
+        <message>
+            <source>The configuration could not be kept: %1</source>
+            <translation>Não foi possível guardar a configuração: %1</translation>
+        </message>
+        <message>
+            <source>Not added: %1</source>
+            <translation>Não adicionada: %1</translation>
+        </message>
+    </context>
+    <context>
         <name>StarStrip</name>
         <message>
             <source>Enjoying TunnelDeck? A star on GitHub helps other people find it.</source>

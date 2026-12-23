@@ -53,6 +53,18 @@ QJsonObject SettingsStore::removeProfile(const QString &id)
     return out;
 }
 
+QJsonObject SettingsStore::inspectOvpn(const QString &path)
+{
+    const QByteArray raw = path.toUtf8();
+    return take(td_ovpn_inspect(raw.constData()));
+}
+
+QJsonObject SettingsStore::adoptOvpn(const QString &path)
+{
+    const QByteArray raw = path.toUtf8();
+    return take(td_ovpn_adopt(raw.constData()));
+}
+
 QJsonObject SettingsStore::putSettings(const QJsonObject &settings)
 {
     const QByteArray json = compact(settings);

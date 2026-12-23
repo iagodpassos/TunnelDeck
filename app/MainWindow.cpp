@@ -10,6 +10,7 @@
 #include "ServiceText.h"
 #include "SettingsPage.h"
 #include "SettingsStore.h"
+#include "SetupAssistant.h"
 #include "StarPrompt.h"
 #include "UpdateCheck.h"
 #include "VaultPrompt.h"
@@ -20,6 +21,8 @@
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QDateTime>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
@@ -293,7 +296,7 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     connect(m_historyItem, &QAbstractButton::clicked, this, &MainWindow::showHistory);
     connect(m_healthItem, &QAbstractButton::clicked, this, &MainWindow::showHealth);
     connect(m_settingsItem, &QAbstractButton::clicked, this, &MainWindow::showSettings);
-    connect(m_newItem, &QAbstractButton::clicked, this, &MainWindow::showNew);
+    connect(m_newItem, &QAbstractButton::clicked, this, &MainWindow::showAssistant);
 
     auto *sideLayout = new QVBoxLayout(side);
     sideLayout->setContentsMargins(0, 14, 0, 10);
@@ -390,6 +393,24 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
         render();
     });
 
+    m_assistant = new SetupAssistant(store);
+    connect(m_assistant, &SetupAssistant::finished, this, [this](const QString &id, bool connectNow) {
+        m_pendingSelect = id;
+        m_page->showTab(ConnectionPage::Overview);
+        reloadSettings();
+        render();
+        // the last step of adding one: seeing it work
+        if (connectNow)
+            QMetaObject::invokeMethod(this, [this, id] { emit connectRequested(id); }, Qt::QueuedConnection);
+    });
+    connect(m_assistant, &SetupAssistant::cancelled, this, [this] {
+        setView(m_shownKey.isEmpty() ? View::Empty : View::Connection);
+        render();
+    });
+    connect(m_assistant, &SetupAssistant::manualRequested, this, &MainWindow::showNew);
+    // the service runs copies of the programs it was told of when installed
+    connect(m_assistant, &SetupAssistant::toolFound, this, &MainWindow::installService);
+
     m_empty = new QWidget;
     m_emptyText = new Ui::Text(tr("Reading the state…"), 1.1, QFont::Normal, Ui::Text::Ink::Secondary);
     m_emptyText->setAlignment(Qt::AlignCenter);
@@ -397,7 +418,7 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     m_emptyAdd = new Ui::Button(tr("New Connection"), Ui::Button::Kind::Tinted);
     m_emptyAdd->setGlyph(Icons::Name::Plus);
     m_emptyAdd->hide();
-    connect(m_emptyAdd, &QPushButton::clicked, this, &MainWindow::showNew);
+    connect(m_emptyAdd, &QPushButton::clicked, this, &MainWindow::showAssistant);
     auto *emptyLayout = new QVBoxLayout(m_empty);
     emptyLayout->addStretch(1);
     emptyLayout->addWidget(m_emptyText);
@@ -413,6 +434,8 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     m_stack->addWidget(padded(m_settings));
     m_stack->addWidget(padded(m_new));
     m_stack->addWidget(padded(m_history));
+    m_stack->addWidget(padded(m_assistant));
+    setAcceptDrops(true);
 
     auto *main = new Surface;
     auto *mainLayout = new QVBoxLayout(main);
@@ -463,7 +486,7 @@ void MainWindow::buildMenus()
     };
 
     QMenu *file = m_menuBar->addMenu(tr("File"));
-    item(file, tr("New Connection", "menu"), QKeySequence::New, [this] { showNew(); });
+    item(file, tr("New Connection", "menu"), QKeySequence::New, [this] { showAssistant(); });
     file->addSeparator();
     item(file, tr("Close Window"), QKeySequence::Close, [this] { close(); });
     file->addSeparator();
@@ -703,7 +726,7 @@ void MainWindow::setView(View view)
     m_historyItem->setChecked(view == View::History);
     m_healthItem->setChecked(view == View::Health);
     m_settingsItem->setChecked(view == View::Settings);
-    m_newItem->setChecked(view == View::New);
+    m_newItem->setChecked(view == View::New || view == View::Assistant);
     if (view != View::Connection) {
         const QSignalBlocker blocker(m_list);
         m_list->clearSelection();
@@ -810,6 +833,42 @@ void MainWindow::showNew()
     if (!m_new->isDrafting())
         m_new->startNew();
     setView(View::New);
+}
+
+void MainWindow::showAssistant()
+{
+    if (m_view == View::Assistant || !leave()) {
+        setView(m_view);
+        return;
+    }
+    ensureData();
+    m_assistant->restart();
+    setView(View::Assistant);
+}
+
+void MainWindow::openFile(const QString &path)
+{
+    if (m_view != View::Assistant && !leave())
+        return;
+    ensureData();
+    setView(View::Assistant);
+    m_assistant->offerFile(path);
+    present();
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (!SetupAssistant::configurationIn(event->mimeData()).isEmpty())
+        event->acceptProposedAction();
+}
+
+void MainWindow::dropEvent(QDropEvent *event)
+{
+    const QString path = SetupAssistant::configurationIn(event->mimeData());
+    if (path.isEmpty())
+        return;
+    event->acceptProposedAction();
+    openFile(path);
 }
 
 void MainWindow::setState(const AppState &state)
@@ -1117,6 +1176,7 @@ void MainWindow::reloadSettings()
     m_settings->setData(data);
     m_configuration->setData(data);
     m_new->setData(data);
+    m_assistant->setData(data);
     fillBanner();
 }
 

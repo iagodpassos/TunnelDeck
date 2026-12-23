@@ -24,6 +24,7 @@ class QMenuBar;
 class QStackedWidget;
 class SettingsPage;
 class SettingsStore;
+class SetupAssistant;
 class UpdateStrip;
 
 namespace Ui {
@@ -44,7 +45,7 @@ class MainWindow : public QWidget
     Q_OBJECT
 
 public:
-    enum class View { Empty, Connection, Health, Settings, New, History };
+    enum class View { Empty, Connection, Health, Settings, New, History, Assistant };
 
     explicit MainWindow(SettingsStore *store, QWidget *parent = nullptr);
 
@@ -56,6 +57,10 @@ public:
     void showHistory();
     void showSettings();
     void showNew();
+    // one question at a time; showNew() is the form with every field
+    void showAssistant();
+    // an OpenVPN configuration dropped on the window or opened from outside
+    void openFile(const QString &path);
     // the connection waiting for a code, in front, with the field ready
     void showCode(const QString &profileId);
     // the passwords file needs its master password (or to be made) before
@@ -74,6 +79,7 @@ public:
     // the Configuration tab's, and the new connection's
     ProfileForm *configuration() const { return m_configuration; }
     ProfileForm *newConnection() const { return m_new; }
+    SetupAssistant *assistant() const { return m_assistant; }
     QMenuBar *menuBar() const { return m_menuBar; }
     // what the band over the pages says, when something needs doing
     QString banner() const;
@@ -103,6 +109,8 @@ signals:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
 
@@ -171,6 +179,7 @@ private:
     HistoryPage *m_history;
     SettingsPage *m_settings;
     ProfileForm *m_new;
+    SetupAssistant *m_assistant;
 
     QMenuBar *m_menuBar;
     QMenu *m_connectionsMenu;

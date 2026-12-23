@@ -18,6 +18,7 @@
 #include "SamlLogin.h"
 #include "ServiceText.h"
 #include "SettingsStore.h"
+#include "SetupAssistant.h"
 #include "StarPrompt.h"
 #include "UpdateCheck.h"
 #include "SettingsPage.h"
@@ -188,6 +189,16 @@ public:
         historySets.append({enabled, keepMonths});
     }
     void clearHistory() override { ++historyClears; }
+
+    // what a configuration read gives, and the files asked to be kept
+    QJsonObject inspection;
+    QStringList adopted;
+    QJsonObject inspectOvpn(const QString &) override { return inspection; }
+    QJsonObject adoptOvpn(const QString &path) override
+    {
+        adopted.append(path);
+        return {{u"ok"_s, true}, {u"path"_s, u"/kept/0a1b.ovpn"_s}};
+    }
 
     void check(int token, const QJsonObject &profile) override { checks.append({token, profile}); }
     void readTools() override { ++toolReads; }
@@ -2269,6 +2280,182 @@ private slots:
         QVERIFY(main.banner().contains(u"open it again"_s));
     }
 
+    void assistantAddsAConnectionOneQuestionAtATime()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        const QJsonObject tools = FakeStore::fixture(u"tools"_s);
+        SetupAssistant a(&store);
+        a.resize(720, 620);
+        a.setData(store.data);
+        a.show();
+        using Step = SetupAssistant::Step;
+        QCOMPARE(a.step(), Step::Start);
+        QVERIFY(!a.isDirty() && !a.backButton()->isVisible() && !a.continueButton()->isVisible());
+        shot(&a, u"assistant-start"_s);
+
+        // an address and a password: the least a FortiGate needs
+        a.kindButton(u"forti"_s)->click();
+        QCOMPARE(a.step(), Step::Details);
+        QVERIFY(a.isDirty() && !a.field(u"psk"_s));
+        a.next();
+        QCOMPARE(a.step(), Step::Details);
+        QCOMPARE(a.problem(), u"Give the connection a name."_s);
+        QVERIFY(a.field(u"name"_s)->hasProblem());
+        a.field(u"name"_s)->setText(u"Warehouse"_s);
+        a.field(u"address"_s)->setText(u"https://vpn.example.com:10443"_s);
+        a.field(u"username"_s)->setText(u"ana"_s);
+        a.next();
+        QCOMPARE(a.problem(), u"The password is needed."_s);
+        a.field(u"password"_s)->setText(u"s3cret"_s);
+        shot(&a, u"assistant-details"_s);
+        a.next();
+        QCOMPARE(a.step(), Step::Traffic);
+        QCOMPARE(a.traffic()->current(), 0);
+        shot(&a, u"assistant-traffic"_s);
+        // back keeps what was typed
+        a.back();
+        QCOMPARE(a.field(u"address"_s)->text(), u"vpn.example.com:10443"_s);
+        a.next();
+        a.next();
+        QCOMPARE(store.toolReads, 1);
+        QVERIFY(store.puts.isEmpty());
+
+        // the program is not there: said before anything is saved
+        const auto with = [&tools](const QJsonValue &path) {
+            QJsonArray list = tools[u"tools"_s].toArray();
+            list.append(QJsonObject{{u"name"_s, u"openfortivpn"_s}, {u"stack"_s, u"forti"_s}, {u"path"_s, path}});
+            QJsonObject out = tools;
+            out[u"tools"_s] = list;
+            return out;
+        };
+        const QJsonObject none = with(QJsonValue::Null);
+        emit store.toolsRead(none);
+        QCOMPARE(a.step(), Step::Prepare);
+        QVERIFY(store.puts.isEmpty());
+        QVERIFY(SetupAssistant::installScript(u"forti"_s).contains(u"install openfortivpn"_s));
+        shot(&a, u"assistant-prepare"_s);
+        QSignalSpy found(&a, &SetupAssistant::toolFound);
+        QSignalSpy finished(&a, &SetupAssistant::finished);
+        a.againButton()->click();
+        emit store.toolsRead(none);
+        QCOMPARE(a.problem(), u"openfortivpn is not there yet."_s);
+        a.againButton()->click();
+        emit store.toolsRead(with(u"/opt/homebrew/bin/openfortivpn"_s));
+        QCOMPARE(found.size(), 1);
+
+        QCOMPARE(store.puts.size(), 1);
+        const QJsonObject sent = store.puts[0].first;
+        QCOMPARE(sent[u"name"_s].toString(), u"Warehouse"_s);
+        QCOMPARE(sent[u"stack"_s].toString(), u"forti"_s);
+        QCOMPARE(sent[u"routing"_s].toString(), u"automatic"_s);
+        const QJsonObject fields = sent[u"credential"_s][u"fields"_s].toObject();
+        QCOMPARE(sent[u"credential"_s][u"source"_s].toString(), u"local"_s);
+        QCOMPARE(fields, (QJsonObject{{u"host"_s, u"vpn.example.com"_s}, {u"port"_s, u"10443"_s},
+                                      {u"username"_s, u"ana"_s}}));
+        // the password never goes in the profile
+        QCOMPARE(store.secretPuts.size(), 1);
+        QCOMPARE(store.secretPuts[0].id, u"warehouse"_s);
+        QCOMPARE(store.secretPuts[0].secrets, (QJsonObject{{u"password"_s, u"s3cret"_s}}));
+        QVERIFY(finished.isEmpty());
+        emit store.secretsSaved(store.secretPuts[0].token, {{u"ok"_s, true}});
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished[0][0].toString(), u"warehouse"_s);
+        // its program was only now installed: the service is told first
+        QVERIFY(!finished[0][1].toBool());
+        QCOMPARE(a.step(), Step::Start);
+
+        // a name taken, and an address that lacks its group
+        a.setData(store.data);
+        a.choose(u"cisco"_s);
+        a.field(u"name"_s)->setText(u"warehouse"_s);
+        a.field(u"address"_s)->setText(u"vpn.example.com"_s);
+        a.field(u"username"_s)->setText(u"ana@example.com"_s);
+        a.next();
+        QCOMPARE(a.problem(), u"There is a connection called warehouse already."_s);
+        a.field(u"name"_s)->setText(u"Office"_s);
+        a.next();
+        QVERIFY(a.problem().contains(u"after the slash"_s));
+        a.field(u"address"_s)->setText(u"vpn.example.com/STAFF"_s);
+        a.next();
+        QCOMPARE(a.step(), Step::Traffic);
+        a.traffic()->setCurrent(1);
+        a.next();
+        emit store.toolsRead(tools);
+        const QJsonObject cisco = store.puts.last().first;
+        QCOMPARE(cisco[u"server"_s].toString(), u"vpn.example.com"_s);
+        QCOMPARE(cisco[u"usergroup"_s].toString(), u"STAFF"_s);
+        QCOMPARE(cisco[u"routing"_s].toString(), u"all"_s);
+        // no password: nothing to keep, and it connects right away
+        QCOMPARE(store.secretPuts.size(), 1);
+        QCOMPARE(finished.size(), 2);
+        QVERIFY(finished[1][1].toBool());
+    }
+
+    void assistantTakesInAConfiguration()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        SetupAssistant a(&store);
+        a.resize(720, 620);
+        a.setData(store.data);
+        a.show();
+        using Step = SetupAssistant::Step;
+
+        // one that lacks a file it names goes no further
+        store.inspection = {{u"ok"_s, true}, {u"name"_s, u"Office"_s}, {u"server"_s, u"vpn.example.com"_s},
+                            {u"missing"_s, QJsonArray{u"ca.crt"_s}},
+                            {u"problem"_s, u"line 4: ca is not allowed: files are not read"_s}};
+        a.offerFile(u"/tmp/office.ovpn"_s);
+        QCOMPARE(a.step(), Step::Details);
+        QVERIFY(a.problem().contains(u"ca.crt"_s));
+        QVERIFY(!a.continueButton()->isEnabled());
+        a.next();
+        QCOMPARE(a.step(), Step::Details);
+        a.back();
+        QCOMPARE(a.step(), Step::Start);
+
+        store.inspection = {{u"ok"_s, true}, {u"name"_s, u"Office"_s}, {u"server"_s, u"vpn.example.com"_s},
+                            {u"needs_auth"_s, true}, {u"has_credentials"_s, true},
+                            {u"embedded"_s, QJsonArray{u"ca.crt"_s}}, {u"missing"_s, QJsonArray{}}};
+        a.offerFile(u"/tmp/office.ovpn"_s);
+        QCOMPARE(a.kind(), u"openvpn"_s);
+        QCOMPARE(a.field(u"name"_s)->text(), u"Office"_s);
+        QVERIFY(a.note().contains(u"vpn.example.com"_s) && a.note().contains(u"not used"_s));
+        QVERIFY(a.problem().isEmpty() && a.continueButton()->isEnabled());
+        shot(&a, u"assistant-ovpn"_s);
+        a.field(u"username"_s)->setText(u"ana"_s);
+        a.field(u"password"_s)->setText(u"pw"_s);
+        a.next();
+        // only some networks: they have to be listed
+        a.traffic()->setCurrent(2);
+        a.next();
+        QVERIFY(a.problem().contains(u"at least one network"_s));
+        QCOMPARE(store.toolReads, 0);
+        a.traffic()->setCurrent(0);
+        a.next();
+        emit store.toolsRead(FakeStore::fixture(u"tools"_s));
+        QCOMPARE(store.adopted, QStringList{u"/tmp/office.ovpn"_s});
+        const QJsonObject sent = store.puts.last().first;
+        QCOMPARE(sent[u"stack"_s].toString(), u"openvpn"_s);
+        // the copy TunnelDeck keeps, not the file that was dropped
+        QCOMPARE(sent[u"ovpn_file"_s].toString(), u"/kept/0a1b.ovpn"_s);
+        QCOMPARE(sent[u"routing"_s].toString(), u"automatic"_s);
+        QCOMPARE(sent[u"credential"_s][u"fields"_s].toObject(), (QJsonObject{{u"username"_s, u"ana"_s}}));
+
+        // the window: Command-N is the assistant, which leads to the form
+        MainWindow window(&store);
+        window.resize(1000, 700);
+        window.show();
+        window.showAssistant();
+        QCOMPARE(window.view(), MainWindow::View::Assistant);
+        window.assistant()->manualButton()->click();
+        QCOMPARE(window.view(), MainWindow::View::New);
+        window.openFile(u"/tmp/office.ovpn"_s);
+        QCOMPARE(window.view(), MainWindow::View::Assistant);
+        QCOMPARE(window.assistant()->step(), Step::Details);
+    }
+
     void profileFormEdits()
     {
         FakeStore store;
@@ -3416,6 +3603,12 @@ private slots:
         QCOMPARE(ServiceText::translate(u"cannot start openvpn: No such file"_s), u"não foi possível iniciar o openvpn: No such file"_s);
         QCOMPARE(ServiceText::translate(u"10.99.1.0/24 already goes through Acme HQ (utun9), and stays there"_s),
                  u"10.99.1.0/24 já passa por Acme HQ (utun9) e continua lá"_s);
+        QCOMPARE(ServiceText::translate(u"the server offered more than 256 networks: 3 were left out"_s),
+                 u"o servidor ofereceu mais de 256 redes: 3 ficaram de fora"_s);
+        QCOMPARE(QCoreApplication::translate("SetupAssistant", "How did you get your VPN?"),
+                 u"Como você recebeu sua VPN?"_s);
+        QCOMPARE(QCoreApplication::translate("SetupAssistant", "%n file(s) that came with it were taken in too.", nullptr, 2),
+                 u"2 arquivos que vieram com ela também foram incluídos."_s);
         QCOMPARE(ServiceText::translate(u"asking GitHub for the latest version: timeout: global"_s),
                  u"ao perguntar ao GitHub pela versão mais recente: timeout: global"_s);
         QCOMPARE(QCoreApplication::translate("UpdateStrip", "TunnelDeck %1 is available.").arg(u"0.3.0"_s),

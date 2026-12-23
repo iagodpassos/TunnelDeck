@@ -17,6 +17,7 @@
 #include "ui/Theme.h"
 
 #include <QApplication>
+#include <QFileOpenEvent>
 #include <QIcon>
 #include <QDir>
 #include <QJsonArray>
@@ -24,6 +25,8 @@
 #include <QMessageBox>
 #include <QPalette>
 #include <QStandardPaths>
+
+#include <functional>
 
 #include <optional>
 
@@ -55,6 +58,28 @@ QHash<QString, KeepUpHours> keptUp(SettingsStore &store)
     }
     return hours;
 }
+
+// The files the system hands the app to open.
+class FileOpener : public QObject
+{
+public:
+    explicit FileOpener(std::function<void(const QString &)> open) : m_open(std::move(open)) {}
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::FileOpen) {
+            const QString path = static_cast<QFileOpenEvent *>(event)->file();
+            if (!path.isEmpty())
+                m_open(path);
+            return true;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    std::function<void(const QString &)> m_open;
+};
 
 } // namespace
 
@@ -100,6 +125,9 @@ int main(int argc, char **argv)
     Backend backend;
     SettingsStore store;
     MainWindow panel(&store);
+    // a configuration opened from the Finder, or dropped on the Dock icon
+    FileOpener opener([&panel](const QString &path) { panel.openFile(path); });
+    app.installEventFilter(&opener);
     TrayController tray;
     SamlLogin signIn;
     Notices notices;

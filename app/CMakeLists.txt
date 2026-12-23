@@ -19,6 +19,7 @@ qt_add_library(app_core STATIC
   Platform.h
   Preferences.cpp Preferences.h
   ProfileForm.cpp ProfileForm.h
+  SetupAssistant.cpp SetupAssistant.h
   QuickPanel.cpp QuickPanel.h
   Reopen.cpp Reopen.h
   SamlBrowser.cpp SamlBrowser.h
