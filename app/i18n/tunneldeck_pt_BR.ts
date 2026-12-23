@@ -1439,6 +1439,30 @@
             <source>License…</source>
             <translation>Licença…</translation>
         </message>
+        <message>
+            <source>Trust the server of %1?</source>
+            <translation>Confiar no servidor de %1?</translation>
+        </message>
+        <message>
+            <source>It did not show a certificate that this computer knows, which is common with company VPNs. If you were given a fingerprint, it should be this one:
+
+%1
+
+Trust it only if you are sure of the address. TunnelDeck asks again if the server ever shows another certificate.</source>
+            <translation>Ele não apresentou um certificado que este computador conheça, o que é comum em VPNs de empresa. Se passaram uma impressão digital para você, ela deve ser esta:
+
+%1
+
+Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o servidor apresentar outro certificado.</translation>
+        </message>
+        <message>
+            <source>Trust and Connect</source>
+            <translation>Confiar e Conectar</translation>
+        </message>
+        <message>
+            <source>Do Not Trust</source>
+            <translation>Não Confiar</translation>
+        </message>
     </context>
     <context>
         <name>Notices</name>

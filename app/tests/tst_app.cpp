@@ -2392,6 +2392,55 @@ private slots:
         QVERIFY(finished[1][1].toBool());
     }
 
+    void asksBeforeTrustingAServersCertificate()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
+        window.resize(1000, 700);
+        window.show();
+        QSignalSpy connects(&window, &MainWindow::connectRequested);
+        const QString digest = u"0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9"_s;
+        const auto failedWith = [&digest, this](const QString &id) {
+            AppState s = m_state;
+            ConnectionRow row;
+            row.id = id;
+            row.name = id;
+            row.managed = true;
+            row.session = u"failed"_s;
+            row.detail = u"the gateway's certificate is not trusted: if this is the right gateway, put %1 in the "
+                         "item's trusted_cert field"_s.arg(digest);
+            s.profiles.append(row);
+            return s;
+        };
+        // one whose fields are in 1Password is changed there, not here
+        window.setState(failedWith(u"acme"_s));
+        QVERIFY(window.untrustedCertificate(u"acme"_s).isEmpty());
+        QVERIFY(!window.findChild<QMessageBox *>(u"trustQuestion"_s));
+
+        window.setState(failedWith(u"depot"_s));
+        QCOMPARE(window.untrustedCertificate(u"depot"_s), digest);
+        auto *box = window.findChild<QMessageBox *>(u"trustQuestion"_s);
+        QVERIFY(box);
+        QVERIFY(box->informativeText().contains(u"0A1B 2C3D"_s));
+        shot(box, u"trust-question"_s);
+        QVERIFY(store.puts.isEmpty());
+        // the same failure seen again asks nothing more
+        window.setState(failedWith(u"depot"_s));
+        QCOMPARE(window.findChildren<QMessageBox *>(u"trustQuestion"_s).size(), 1);
+        for (QAbstractButton *b : box->buttons()) {
+            if (b->text() == u"Trust and Connect")
+                b->click();
+        }
+        QCOMPARE(store.puts.size(), 1);
+        QCOMPARE(store.puts[0].second, u"depot"_s);
+        const QJsonObject fields = store.puts[0].first[u"credential"_s][u"fields"_s].toObject();
+        QCOMPARE(fields[u"trusted_cert"_s].toString(), digest);
+        QCOMPARE(fields[u"host"_s].toString(), u"vpn.depot.example"_s);
+        QCOMPARE(connects.size(), 1);
+        QCOMPARE(connects[0][0].toString(), u"depot"_s);
+    }
+
     void assistantTakesInAConfiguration()
     {
         FakeStore store;
@@ -3605,6 +3654,14 @@ private slots:
                  u"10.99.1.0/24 já passa por Acme HQ (utun9) e continua lá"_s);
         QCOMPARE(ServiceText::translate(u"the server offered more than 256 networks: 3 were left out"_s),
                  u"o servidor ofereceu mais de 256 redes: 3 ficaram de fora"_s);
+        QCOMPARE(QCoreApplication::translate("MainWindow", "Trust the server of %1?").arg(u"Depot"_s),
+                 u"Confiar no servidor de Depot?"_s);
+        QVERIFY(QCoreApplication::translate(
+                    "MainWindow",
+                    "It did not show a certificate that this computer knows, which is common with company VPNs. If "
+                    "you were given a fingerprint, it should be this one:\n\n%1\n\nTrust it only if you are sure of "
+                    "the address. TunnelDeck asks again if the server ever shows another certificate.")
+                    .startsWith(u"Ele não apresentou"_s));
         QCOMPARE(QCoreApplication::translate("SetupAssistant", "How did you get your VPN?"),
                  u"Como você recebeu sua VPN?"_s);
         QCOMPARE(QCoreApplication::translate("SetupAssistant", "%n file(s) that came with it were taken in too.", nullptr, 2),

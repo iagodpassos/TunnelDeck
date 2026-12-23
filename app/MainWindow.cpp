@@ -31,6 +31,8 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPushButton>
+#include <QRegularExpression>
 #include <QStackedWidget>
 #include <QSvgRenderer>
 #include <QVBoxLayout>
@@ -878,6 +880,82 @@ void MainWindow::setState(const AppState &state)
     m_activity.record(state, now());
     render();
     offerCodes();
+    offerTrust();
+}
+
+QString MainWindow::untrustedCertificate(const QString &profileId) const
+{
+    if (!m_state)
+        return {};
+    static const QRegularExpression said(u"certificate is not trusted: .*\\b([0-9a-f]{64})\\b"_s);
+    for (const ConnectionRow &row : m_state->profiles) {
+        if (row.id != profileId || row.session != u"failed")
+            continue;
+        const auto match = said.match(row.detail);
+        if (!match.hasMatch())
+            return {};
+        for (const QJsonValue &p : m_data[u"profiles"_s].toArray()) {
+            if (p[u"id"_s].toString() == profileId && p[u"credential"_s][u"source"_s].toString() == u"local")
+                return match.captured(1);
+        }
+    }
+    return {};
+}
+
+void MainWindow::trustCertificate(const QString &profileId, const QString &digest)
+{
+    for (const QJsonValue &v : m_data[u"profiles"_s].toArray()) {
+        if (v[u"id"_s].toString() != profileId)
+            continue;
+        QJsonObject profile = v.toObject();
+        QJsonObject credential = profile.value(u"credential"_s).toObject();
+        QJsonObject fields = credential.value(u"fields"_s).toObject();
+        const QString known = fields.value(u"trusted_cert"_s).toString().trimmed();
+        fields[u"trusted_cert"_s] = known.isEmpty() ? digest : known + u' ' + digest;
+        credential[u"fields"_s] = fields;
+        profile[u"credential"_s] = credential;
+        if (m_store->putProfile(profile, profileId)[u"ok"_s].toBool()) {
+            reloadSettings();
+            emit connectRequested(profileId);
+        }
+        return;
+    }
+}
+
+// A server whose certificate no authority vouches for, as most FortiGates
+// are: asked once for each certificate, in words, in place of a field to
+// fill in.
+void MainWindow::offerTrust()
+{
+    for (const ConnectionRow &row : m_state->profiles) {
+        if (row.session != u"failed" || !row.detail.contains(u"certificate is not trusted"))
+            continue;
+        ensureData();
+        const QString digest = untrustedCertificate(row.id);
+        if (digest.isEmpty() || m_trustAsked.value(row.id) == digest)
+            continue;
+        m_trustAsked[row.id] = digest;
+        QString shown;
+        for (int i = 0; i < digest.size(); i += 4)
+            shown += (i == 0 ? u""_s : i % 32 == 0 ? u"\n"_s : u" "_s) + digest.mid(i, 4).toUpper();
+        auto *box = new QMessageBox(QMessageBox::Question, windowTitle(), tr("Trust the server of %1?").arg(row.name),
+                                    QMessageBox::NoButton, this);
+        box->setObjectName(u"trustQuestion"_s);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setInformativeText(
+            tr("It did not show a certificate that this computer knows, which is common with company VPNs. If you "
+               "were given a fingerprint, it should be this one:\n\n%1\n\nTrust it only if you are sure of the "
+               "address. TunnelDeck asks again if the server ever shows another certificate.")
+                .arg(shown));
+        QPushButton *trust = box->addButton(tr("Trust and Connect"), QMessageBox::AcceptRole);
+        box->addButton(tr("Do Not Trust"), QMessageBox::RejectRole);
+        box->setDefaultButton(qobject_cast<QPushButton *>(box->buttons().constLast()));
+        const QString id = row.id;
+        connect(trust, &QPushButton::clicked, this, [this, id, digest] { trustCertificate(id, digest); });
+        present();
+        box->open();
+        return;
+    }
 }
 
 void MainWindow::offerCodes()

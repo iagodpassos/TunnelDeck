@@ -91,6 +91,11 @@ public:
 public slots:
     void setState(const AppState &state);
     void setFailed();
+    // the digest of the certificate a failure says is not trusted, if the
+    // profile keeps its own fields and so can be told to trust it
+    QString untrustedCertificate(const QString &profileId) const;
+    // writes it in the profile and connects again
+    void trustCertificate(const QString &profileId, const QString &digest);
     void installService();
     // profiles.json again, for the settings and the forms
     void reloadSettings();
@@ -180,6 +185,9 @@ private:
     SettingsPage *m_settings;
     ProfileForm *m_new;
     SetupAssistant *m_assistant;
+    // the certificates asked about already, by profile
+    QHash<QString, QString> m_trustAsked;
+    void offerTrust();
 
     QMenuBar *m_menuBar;
     QMenu *m_connectionsMenu;

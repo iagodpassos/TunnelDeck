@@ -1439,6 +1439,26 @@
             <source>License…</source>
             <translation type="unfinished" />
         </message>
+        <message>
+            <source>Trust the server of %1?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>It did not show a certificate that this computer knows, which is common with company VPNs. If you were given a fingerprint, it should be this one:
+
+%1
+
+Trust it only if you are sure of the address. TunnelDeck asks again if the server ever shows another certificate.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Trust and Connect</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Do Not Trust</source>
+            <translation type="unfinished" />
+        </message>
     </context>
     <context>
         <name>Notices</name>
