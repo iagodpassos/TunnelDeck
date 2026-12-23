@@ -66,6 +66,7 @@
 #include <unistd.h>
 #include <QTest>
 #include <QTimeEdit>
+#include <QTimeZone>
 
 #ifdef Q_OS_LINUX
 #include <QDBusConnection>
@@ -1351,7 +1352,7 @@ private slots:
         QFile::remove(dir + u"/preferences.ini"_s);
         QDir().mkpath(dir);
         UpdateCheck *check = UpdateCheck::instance();
-        QDateTime now(QDate(2026, 3, 2), QTime(9, 0), QTimeZone::UTC);
+        QDateTime now(QDate(2026, 3, 2), QTime(9, 0), QTimeZone::utc());
         QList<UpdateCheck::Answer> asked;
         QList<QUrl> opened;
         check->setClock([&now] { return now; });
