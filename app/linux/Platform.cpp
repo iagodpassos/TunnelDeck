@@ -262,4 +262,9 @@ QString Platform::setLoginItem(bool)
 
 void Platform::showLoginItems() {}
 
+bool Platform::reducesMotion()
+{
+    return false;
+}
+
 #include "Platform.moc"

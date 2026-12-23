@@ -1,6 +1,8 @@
 #include "Widgets.h"
 
+#include <QClipboard>
 #include <QEvent>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -8,6 +10,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyle>
+#include <QTextLayout>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -1061,4 +1065,391 @@ void Ui::clear(QLayout *layout)
             clear(l);
         delete item;
     }
+}
+
+// ---- Badge
+
+Ui::Badge::Badge(Icons::Name icon, const QColor &from, const QColor &to, int size, QWidget *parent)
+    : QWidget(parent)
+    , m_icon(icon)
+    , m_from(from)
+    , m_to(to)
+    , m_size(size)
+{
+    setFixedSize(size, size);
+}
+
+void Ui::Badge::set(Icons::Name icon, const QColor &from, const QColor &to)
+{
+    m_icon = icon;
+    m_from = from;
+    m_to = to;
+    update();
+}
+
+namespace {
+
+void paintBadge(QPainter &p, const QRectF &box, Icons::Name icon, const QColor &from, const QColor &to, qreal ratio)
+{
+    QLinearGradient g(box.topLeft(), box.bottomRight());
+    g.setColorAt(0, from);
+    g.setColorAt(1, to);
+    p.setPen(Qt::NoPen);
+    p.setBrush(g);
+    const qreal radius = box.width() * 0.28;
+    p.drawRoundedRect(box, radius, radius);
+    const int glyph = qRound(box.width() * 0.62);
+    p.drawPixmap(QPointF(box.x() + (box.width() - glyph) / 2.0, box.y() + (box.height() - glyph) / 2.0),
+                 Icons::pixmap(icon, Qt::white, glyph, ratio));
+}
+
+// how tall `text` is when wrapped at `width`
+int wrappedHeight(const QString &text, const QFont &font, int width)
+{
+    if (text.isEmpty())
+        return 0;
+    return QFontMetrics(font).boundingRect(QRect(0, 0, qMax(width, 40), 10000), Qt::TextWordWrap, text).height();
+}
+
+} // namespace
+
+void Ui::Badge::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    paintBadge(p, QRectF(rect()), m_icon, m_from, m_to, devicePixelRatioF());
+}
+
+// ---- OptionCard
+
+Ui::OptionCard::OptionCard(Icons::Name icon, const QColor &from, const QColor &to, const QString &title,
+                           const QString &text, QWidget *parent)
+    : QAbstractButton(parent)
+    , m_icon(icon)
+    , m_from(from)
+    , m_to(to)
+    , m_title(title)
+    , m_text(text)
+{
+    setCursor(Qt::PointingHandCursor);
+    setFocusPolicy(Qt::StrongFocus);
+    setAccessibleName(title);
+    setAccessibleDescription(text);
+    QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    policy.setHeightForWidth(true);
+    setSizePolicy(policy);
+}
+
+void Ui::OptionCard::setUpright(bool upright)
+{
+    m_upright = upright;
+    updateGeometry();
+    update();
+}
+
+void Ui::OptionCard::setTag(const QString &tag)
+{
+    m_tag = tag;
+    update();
+}
+
+void Ui::OptionCard::setExtra(QWidget *extra)
+{
+    m_extra = extra;
+    extra->setParent(this);
+    extra->setVisible(isChecked());
+    updateGeometry();
+}
+
+Ui::OptionCard::Places Ui::OptionCard::places(int width) const
+{
+    Places at;
+    const QFont titleFont = Theme::font(1.0, QFont::DemiBold);
+    const QFont textFont = Theme::font(0.92);
+    const int titleHeight = QFontMetrics(titleFont).height();
+    if (m_upright) {
+        const int pad = 14;
+        const int inner = width - 2 * pad;
+        at.badge = QRectF(pad, pad, 34, 34);
+        at.title = QRectF(pad, at.badge.bottom() + 10, inner, titleHeight);
+        // room for two lines, so that a row of them ends at the same height
+        const int textHeight = qMax(wrappedHeight(m_text, textFont, inner), 2 * QFontMetrics(textFont).lineSpacing());
+        at.text = QRectF(pad, at.title.bottom() + 3, inner, textHeight);
+        at.mark = QRectF(width - pad - 14, pad + 10, 14, 14);
+        at.height = qRound(at.text.bottom()) + pad;
+        return at;
+    }
+    const int pad = 14;
+    const qreal left = pad + 36 + 12;
+    const qreal right = width - pad - 22 - 8;
+    at.badge = QRectF(pad, pad, 36, 36);
+    at.title = QRectF(left, pad - 1, right - left, titleHeight);
+    if (!m_tag.isEmpty()) {
+        const QFont tagFont = Theme::font(0.8, QFont::DemiBold);
+        const int titleWidth = QFontMetrics(titleFont).horizontalAdvance(m_title);
+        const int tagWidth = QFontMetrics(tagFont).horizontalAdvance(m_tag) + 14;
+        at.tag = QRectF(left + titleWidth + 8, at.title.y() + 1, tagWidth, titleHeight - 2);
+    }
+    const int textHeight = wrappedHeight(m_text, textFont, int(right - left));
+    at.text = QRectF(left, at.title.bottom() + 2, right - left, textHeight);
+    qreal bottom = qMax(at.text.bottom(), at.badge.bottom());
+    at.mark = QRectF(width - pad - 20, pad + 8, 20, 20);
+    if (m_extra && isChecked()) {
+        const int h = m_extra->sizeHint().height();
+        at.extra = QRectF(left, bottom + 10, right - left + 30, h);
+        bottom = at.extra.bottom();
+    }
+    at.height = qRound(bottom) + pad;
+    return at;
+}
+
+QSize Ui::OptionCard::sizeHint() const
+{
+    const int w = m_upright ? 170 : 420;
+    return {w, heightForWidth(w)};
+}
+
+QSize Ui::OptionCard::minimumSizeHint() const
+{
+    return {m_upright ? 130 : 260, 40};
+}
+
+int Ui::OptionCard::heightForWidth(int width) const
+{
+    return places(width).height;
+}
+
+void Ui::OptionCard::resizeEvent(QResizeEvent *event)
+{
+    QAbstractButton::resizeEvent(event);
+    if (m_extra)
+        m_extra->setGeometry(places(width()).extra.toRect());
+}
+
+void Ui::OptionCard::checkStateSet()
+{
+    QAbstractButton::checkStateSet();
+    if (m_extra) {
+        m_extra->setVisible(isChecked());
+        m_extra->setGeometry(places(width()).extra.toRect());
+    }
+    updateGeometry();
+    update();
+}
+
+void Ui::OptionCard::nextCheckState()
+{
+    // one of a group: pressed again, it stays chosen
+    if (isCheckable() && !isChecked())
+        setChecked(true);
+}
+
+void Ui::OptionCard::enterEvent(QEnterEvent *event)
+{
+    QAbstractButton::enterEvent(event);
+    m_hover = true;
+    update();
+}
+
+void Ui::OptionCard::leaveEvent(QEvent *event)
+{
+    QAbstractButton::leaveEvent(event);
+    m_hover = false;
+    update();
+}
+
+void Ui::OptionCard::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool dark = Theme::isDark(this);
+    const Theme::Surfaces &s = Theme::surfaces(dark);
+    const QColor lit = accent(this);
+    const bool chosen = isCheckable() && isChecked();
+    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+
+    QColor base = s.card;
+    if (chosen)
+        base = mix(base, lit, dark ? 0.14 : 0.07);
+    if (m_hover || isDown())
+        base = mix(base, chosen ? lit : s.text, isDown() ? 0.08 : (dark ? 0.05 : 0.03));
+    p.setBrush(base);
+    p.setPen(chosen ? QPen(lit, 1.6) : QPen(s.line, 1));
+    p.drawRoundedRect(r, 12, 12);
+    if (hasFocus() && !chosen) {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(withAlpha(lit, 0.7), 1.6));
+        p.drawRoundedRect(r, 12, 12);
+    }
+
+    const Places at = places(width());
+    paintBadge(p, at.badge, m_icon, m_from, m_to, devicePixelRatioF());
+    p.setPen(s.text);
+    p.setFont(Theme::font(1.0, QFont::DemiBold));
+    p.drawText(at.title, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
+               p.fontMetrics().elidedText(m_title, Qt::ElideRight, int(at.title.width())));
+    if (!m_tag.isEmpty() && at.tag.isValid()) {
+        const QColor up = Theme::ink(Theme::Tone::Up, dark);
+        p.setPen(Qt::NoPen);
+        p.setBrush(Theme::tint(Theme::Tone::Up, dark));
+        p.drawRoundedRect(at.tag, at.tag.height() / 2, at.tag.height() / 2);
+        p.setPen(up);
+        p.setFont(Theme::font(0.8, QFont::DemiBold));
+        p.drawText(at.tag, Qt::AlignCenter, m_tag);
+    }
+    p.setPen(s.text2);
+    p.setFont(Theme::font(0.92));
+    p.drawText(at.text, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, m_text);
+
+    if (isCheckable()) {
+        const QRectF ring = at.mark.adjusted(1, 1, -1, -1);
+        if (chosen) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(lit);
+            p.drawEllipse(ring);
+            const int glyph = 12;
+            p.drawPixmap(QPointF(ring.center().x() - glyph / 2.0, ring.center().y() - glyph / 2.0),
+                         Icons::pixmap(Icons::Name::Check, Qt::white, glyph, devicePixelRatioF()));
+        } else {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(s.text3, 1.4));
+            p.drawEllipse(ring);
+        }
+    } else if (!m_upright) {
+        p.drawPixmap(at.mark.topLeft() + QPointF(3, 3),
+                     Icons::pixmap(Icons::Name::Chevron, s.text3, 14, devicePixelRatioF()));
+    }
+}
+
+// ---- OptionGroup
+
+Ui::OptionGroup::OptionGroup(QObject *parent) : QObject(parent) {}
+
+void Ui::OptionGroup::add(OptionCard *card)
+{
+    const int index = int(m_cards.size());
+    card->setCheckable(true);
+    card->setAutoExclusive(false);
+    m_cards.append(card);
+    card->installEventFilter(this);
+    connect(card, &QAbstractButton::toggled, this, [this, index](bool on) {
+        if (!on)
+            return;
+        for (int i = 0; i < m_cards.size(); ++i) {
+            if (i != index)
+                m_cards[i]->setChecked(false);
+        }
+        emit currentChanged(index);
+    });
+}
+
+int Ui::OptionGroup::current() const
+{
+    for (int i = 0; i < m_cards.size(); ++i) {
+        if (m_cards[i]->isChecked())
+            return i;
+    }
+    return -1;
+}
+
+void Ui::OptionGroup::setCurrent(int index)
+{
+    if (OptionCard *c = m_cards.value(index))
+        c->setChecked(true);
+}
+
+// the arrows move the choice, as in any group of radio buttons
+bool Ui::OptionGroup::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        const int at = int(m_cards.indexOf(static_cast<OptionCard *>(watched)));
+        const bool forward = key == Qt::Key_Down || key == Qt::Key_Right;
+        const bool backward = key == Qt::Key_Up || key == Qt::Key_Left;
+        const int step = forward ? 1 : backward ? -1 : 0;
+        if (at >= 0 && step != 0) {
+            const int next = int((at + step + m_cards.size()) % m_cards.size());
+            m_cards[next]->setChecked(true);
+            m_cards[next]->setFocus(Qt::TabFocusReason);
+            return true;
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+// ---- Steps
+
+Ui::Steps::Steps(int count, QWidget *parent) : QWidget(parent), m_count(count)
+{
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+}
+
+void Ui::Steps::setCurrent(int index)
+{
+    m_current = index;
+    setAccessibleName(tr("Step %1 of %2").arg(index + 1).arg(m_count));
+    update();
+}
+
+QSize Ui::Steps::sizeHint() const
+{
+    return {m_count * 6 + (m_count - 1) * 6 + 14, 6};
+}
+
+void Ui::Steps::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const Theme::Surfaces &s = Theme::surfaces(Theme::isDark(this));
+    p.setPen(Qt::NoPen);
+    qreal x = 0;
+    for (int i = 0; i < m_count; ++i) {
+        // the one being answered is a longer dash
+        const qreal w = i == m_current ? 20 : 6;
+        p.setBrush(i == m_current ? accent(this) : i < m_current ? withAlpha(accent(this), 0.45) : s.line);
+        p.drawRoundedRect(QRectF(x, 0, w, 6), 3, 3);
+        x += w + 6;
+    }
+}
+
+// ---- CodeBlock
+
+Ui::CodeBlock::CodeBlock(QWidget *parent) : QWidget(parent)
+{
+    m_text = new Text;
+    m_text->setFont(Theme::mono(0.95));
+    m_text->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_text->setWordWrap(true);
+    m_copy = new IconButton(Icons::Name::Copy, tr("Copy"));
+    m_copy->setAccessibleName(tr("Copy"));
+    connect(m_copy, &QAbstractButton::clicked, this, [this] {
+        QGuiApplication::clipboard()->setText(m_text->text());
+        m_copy->setToolTip(tr("Copied"));
+        QTimer::singleShot(1500, m_copy, [this] { m_copy->setToolTip(tr("Copy")); });
+    });
+    auto *layout = new QHBoxLayout(this);
+    layout->setContentsMargins(12, 8, 6, 8);
+    layout->setSpacing(8);
+    layout->addWidget(m_text, 1);
+    layout->addWidget(m_copy, 0, Qt::AlignTop);
+}
+
+void Ui::CodeBlock::setText(const QString &text)
+{
+    m_text->setText(text);
+}
+
+QString Ui::CodeBlock::text() const
+{
+    return m_text->text();
+}
+
+void Ui::CodeBlock::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const Theme::Surfaces &s = Theme::surfaces(Theme::isDark(this));
+    p.setPen(QPen(s.line, 1));
+    p.setBrush(s.sunken);
+    p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8);
 }

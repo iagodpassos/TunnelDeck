@@ -77,6 +77,13 @@ QString body(Icons::Name name)
         return u"<path d='M4.8 8h6.4'/>"_s;
     case N::Pointer:
         return u"<path d='M4.2 2.4v10.3l2.8-2.6 1.9 4.1 1.8-.8-1.9-4.1 3.8-.3Z'/>"_s;
+    case N::Chevron:
+        return u"<path d='m6 3.5 4.5 4.5L6 12.5'/>"_s;
+    case N::Eye:
+        return u"<path d='M1.6 8S4 3.6 8 3.6 14.4 8 14.4 8 12 12.4 8 12.4 1.6 8 1.6 8Z'/>"
+               u"<circle cx='8' cy='8' r='2'/>"_s;
+    case N::Download:
+        return u"<path d='M8 2.2v8M4.8 7.2 8 10.4l3.2-3.2M2.8 13.4h10.4'/>"_s;
     }
     return {};
 }

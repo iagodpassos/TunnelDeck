@@ -2,17 +2,25 @@
 
 #include <QHash>
 #include <QJsonObject>
+#include <QTimer>
 #include <QWidget>
 
+class QAbstractButton;
+class QGridLayout;
 class QMimeData;
-class QStackedWidget;
 class QVBoxLayout;
 class SettingsStore;
 
 namespace Ui {
+class Avatar;
+class Badge;
 class Button;
+class Card;
+class CodeBlock;
 class Field;
-class Segmented;
+class FlowLayout;
+class OptionGroup;
+class Steps;
 class Text;
 } // namespace Ui
 
@@ -46,13 +54,19 @@ public:
     Ui::Field *field(const QString &name) const { return m_fields.value(name); }
     Ui::Button *continueButton() const { return m_continue; }
     Ui::Button *backButton() const { return m_back; }
-    Ui::Button *kindButton(const QString &kind) const { return m_kinds.value(kind); }
+    QAbstractButton *kindButton(const QString &kind) const { return m_kinds.value(kind); }
     Ui::Button *manualButton() const { return m_manual; }
     Ui::Button *againButton() const { return m_again; }
-    Ui::Segmented *traffic() const { return m_traffic; }
+    Ui::OptionGroup *traffic() const { return m_traffic; }
+    Ui::Avatar *preview() const { return m_avatar; }
+    // a step fades in after another, unless the person asked the system
+    // for less motion; off for pictures of it
+    void setAnimated(bool animated) { m_animated = animated; }
     QString title() const;
-    QString note() const;
-    QString problem() const;
+    // what a configuration that was read holds, in words
+    QString note() const { return m_noteText; }
+    // what keeps it from going on, as shown
+    QString problem() const { return m_problemText; }
     // what the Terminal would run to install the program a kind needs
     static QString installScript(const QString &kind);
     static QString package(const QString &kind);
@@ -75,6 +89,7 @@ signals:
 
 protected:
     void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
     void dropEvent(QDropEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
 
@@ -83,9 +98,13 @@ private:
     void buildDetails();
     Ui::Field *addField(const QString &name, const QString &label, const QString &placeholder, const QString &hint = {},
                         bool secret = false);
-    void fail(const QString &text);
+    // `field` is where it is shown, when it is one field's
+    void fail(const QString &text, const QString &field = {});
+    void clearProblem();
+    void fillPreview();
     bool checkDetails();
     QJsonObject profile() const;
+    QJsonObject secrets() const;
     void save();
     void toolsRead(const QJsonObject &result);
     void secretsSaved(int token, const QJsonObject &result);
@@ -100,24 +119,46 @@ private:
     // of an OpenVPN configuration: where it is, and what was read of it
     QString m_file;
     QJsonObject m_inspected;
+    QString m_noteText;
+    QString m_problemText;
 
+    Ui::Steps *m_steps;
+    Ui::Badge *m_badge;
     Ui::Text *m_title;
     Ui::Text *m_subtitle;
-    QStackedWidget *m_pages;
-    QWidget *m_details;
-    QVBoxLayout *m_detailsLayout;
+    QWidget *m_pages[4] = {};
+    QWidget *m_column;
+    bool m_animated = true;
+
+    QWidget *m_drop;
+    QHash<QString, QAbstractButton *> m_kinds;
+
+    Ui::Avatar *m_avatar;
+    Ui::Text *m_previewName;
+    Ui::Text *m_previewKind;
+    QWidget *m_chips;
+    Ui::FlowLayout *m_chipsLayout;
+    Ui::Text *m_creds;
+    Ui::Card *m_alert;
+    Ui::Text *m_alertText;
+    QGridLayout *m_grid;
     QHash<QString, Ui::Field *> m_fields;
-    QHash<QString, Ui::Button *> m_kinds;
-    Ui::Text *m_note;
-    Ui::Text *m_problem;
-    Ui::Segmented *m_traffic;
-    Ui::Text *m_trafficText;
+    QHash<QString, Ui::Text *> m_problems;
+
+    Ui::OptionGroup *m_traffic;
     Ui::Field *m_routes;
+    Ui::Text *m_routesProblem;
+
     Ui::Text *m_prepareText;
-    Ui::Text *m_command;
+    Ui::CodeBlock *m_command;
+    Ui::Text *m_prepareNote;
     Ui::Button *m_terminal;
     Ui::Button *m_again;
     Ui::Button *m_anyway;
+    // looks again by itself while the Terminal installs
+    QTimer m_poll;
+    bool m_quiet = false;
+
     Ui::Button *m_manual;
     Ui::Button *m_back;
     Ui::Button *m_cancel;

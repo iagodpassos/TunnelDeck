@@ -12,6 +12,7 @@
 #include "SettingsStore.h"
 #include "SetupAssistant.h"
 #include "StarPrompt.h"
+#include "TrustPrompt.h"
 #include "UpdateCheck.h"
 #include "VaultPrompt.h"
 #include "ui/Widgets.h"
@@ -414,19 +415,44 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     connect(m_assistant, &SetupAssistant::toolFound, this, &MainWindow::installService);
 
     m_empty = new QWidget;
+    m_emptyBadge = new Ui::Badge(Icons::Name::Shield, QColor(0x0a84ff), QColor(0x5856d6), 60);
     m_emptyText = new Ui::Text(tr("Reading the state…"), 1.1, QFont::Normal, Ui::Text::Ink::Secondary);
     m_emptyText->setAlignment(Qt::AlignCenter);
     m_emptyText->setWordWrap(true);
-    m_emptyAdd = new Ui::Button(tr("New Connection"), Ui::Button::Kind::Tinted);
+    m_emptyHint = new Ui::Text(tr("TunnelDeck asks one thing at a time: all you need is the file, or the address "
+                                  "and the password, that you were given."),
+                               1.0, QFont::Normal, Ui::Text::Ink::Secondary);
+    m_emptyHint->setAlignment(Qt::AlignCenter);
+    m_emptyHint->setWordWrap(true);
+    m_emptyHint->setFixedWidth(420);
+    m_emptyAdd = new Ui::Button(tr("Add a VPN"), Ui::Button::Kind::Primary);
     m_emptyAdd->setGlyph(Icons::Name::Plus);
-    m_emptyAdd->hide();
+    m_emptyAdd->setLarge(true);
     connect(m_emptyAdd, &QPushButton::clicked, this, &MainWindow::showAssistant);
+    m_emptyDrop = new Ui::Text(tr("or drop an .ovpn file anywhere in this window"), 0.92, QFont::Normal,
+                               Ui::Text::Ink::Faint);
+    m_emptyDrop->setAlignment(Qt::AlignCenter);
+    for (QWidget *w : {static_cast<QWidget *>(m_emptyBadge), static_cast<QWidget *>(m_emptyHint),
+                       static_cast<QWidget *>(m_emptyAdd), static_cast<QWidget *>(m_emptyDrop)})
+        w->hide();
     auto *emptyLayout = new QVBoxLayout(m_empty);
-    emptyLayout->addStretch(1);
+    emptyLayout->setSpacing(0);
+    emptyLayout->addStretch(2);
+    emptyLayout->addWidget(m_emptyBadge, 0, Qt::AlignHCenter);
+    emptyLayout->addSpacing(16);
     emptyLayout->addWidget(m_emptyText);
-    emptyLayout->addSpacing(8);
+    emptyLayout->addSpacing(6);
+    // between two springs: a wrapped label aligned by the layout is cut short
+    auto *hintRow = new QHBoxLayout;
+    hintRow->addStretch(1);
+    hintRow->addWidget(m_emptyHint);
+    hintRow->addStretch(1);
+    emptyLayout->addLayout(hintRow);
+    emptyLayout->addSpacing(20);
     emptyLayout->addWidget(m_emptyAdd, 0, Qt::AlignHCenter);
-    emptyLayout->addStretch(1);
+    emptyLayout->addSpacing(10);
+    emptyLayout->addWidget(m_emptyDrop);
+    emptyLayout->addStretch(3);
 
     // in the order of View
     m_stack = new QStackedWidget;
@@ -436,7 +462,7 @@ MainWindow::MainWindow(SettingsStore *store, QWidget *parent)
     m_stack->addWidget(padded(m_settings));
     m_stack->addWidget(padded(m_new));
     m_stack->addWidget(padded(m_history));
-    m_stack->addWidget(padded(m_assistant));
+    m_stack->addWidget(m_assistant);
     setAcceptDrops(true);
 
     auto *main = new Surface;
@@ -935,25 +961,13 @@ void MainWindow::offerTrust()
         if (digest.isEmpty() || m_trustAsked.value(row.id) == digest)
             continue;
         m_trustAsked[row.id] = digest;
-        QString shown;
-        for (int i = 0; i < digest.size(); i += 4)
-            shown += (i == 0 ? u""_s : i % 32 == 0 ? u"\n"_s : u" "_s) + digest.mid(i, 4).toUpper();
-        auto *box = new QMessageBox(QMessageBox::Question, windowTitle(), tr("Trust the server of %1?").arg(row.name),
-                                    QMessageBox::NoButton, this);
-        box->setObjectName(u"trustQuestion"_s);
-        box->setAttribute(Qt::WA_DeleteOnClose);
-        box->setInformativeText(
-            tr("It did not show a certificate that this computer knows, which is common with company VPNs. If you "
-               "were given a fingerprint, it should be this one:\n\n%1\n\nTrust it only if you are sure of the "
-               "address. TunnelDeck asks again if the server ever shows another certificate.")
-                .arg(shown));
-        QPushButton *trust = box->addButton(tr("Trust and Connect"), QMessageBox::AcceptRole);
-        box->addButton(tr("Do Not Trust"), QMessageBox::RejectRole);
-        box->setDefaultButton(qobject_cast<QPushButton *>(box->buttons().constLast()));
+        auto *sheet = new TrustPrompt(row.name, digest, this);
+        sheet->setObjectName(u"trustQuestion"_s);
+        sheet->setAttribute(Qt::WA_DeleteOnClose);
         const QString id = row.id;
-        connect(trust, &QPushButton::clicked, this, [this, id, digest] { trustCertificate(id, digest); });
+        connect(sheet, &QDialog::accepted, this, [this, id, digest] { trustCertificate(id, digest); });
         present();
-        box->open();
+        sheet->open();
         return;
     }
 }
@@ -1026,7 +1040,9 @@ void MainWindow::setFailed()
     m_health->setFailed();
     if (m_view == View::Connection || m_view == View::Empty) {
         m_emptyText->setTextIfChanged(tr("The state could not be read"));
-        m_emptyAdd->hide();
+        for (QWidget *w : {static_cast<QWidget *>(m_emptyBadge), static_cast<QWidget *>(m_emptyHint),
+                           static_cast<QWidget *>(m_emptyAdd), static_cast<QWidget *>(m_emptyDrop)})
+            w->hide();
         setView(View::Empty);
     }
     fillSide();
@@ -1212,8 +1228,13 @@ void MainWindow::showChosen()
     const ConnectionRow *row = shownRow();
     if (!row) {
         const bool none = state.profiles.isEmpty() && state.unmatched.isEmpty();
-        m_emptyText->setTextIfChanged(none ? tr("No connections yet") : tr("Choose a connection"));
-        m_emptyAdd->setVisible(none);
+        m_emptyText->setTextIfChanged(none ? tr("Add your first VPN") : tr("Choose a connection"));
+        // an invitation, in place of a blank page, the first time
+        m_emptyText->setFont(none ? Theme::font(1.6, QFont::Bold) : Theme::font(1.1));
+        m_emptyText->setInk(none ? Ui::Text::Ink::Primary : Ui::Text::Ink::Secondary);
+        for (QWidget *w : {static_cast<QWidget *>(m_emptyBadge), static_cast<QWidget *>(m_emptyHint),
+                           static_cast<QWidget *>(m_emptyAdd), static_cast<QWidget *>(m_emptyDrop)})
+            w->setVisible(none);
         if (m_view != View::Empty)
             setView(View::Empty);
         return;

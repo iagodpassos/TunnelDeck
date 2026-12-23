@@ -1345,10 +1345,6 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>No connections yet</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
             <source>The state could not be read</source>
             <translation type="unfinished" />
         </message>
@@ -1440,23 +1436,19 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Trust the server of %1?</source>
+            <source>TunnelDeck asks one thing at a time: all you need is the file, or the address and the password, that you were given.</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>It did not show a certificate that this computer knows, which is common with company VPNs. If you were given a fingerprint, it should be this one:
-
-%1
-
-Trust it only if you are sure of the address. TunnelDeck asks again if the server ever shows another certificate.</source>
+            <source>Add a VPN</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Trust and Connect</source>
+            <source>or drop an .ovpn file anywhere in this window</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Do Not Trust</source>
+            <source>Add your first VPN</source>
             <translation type="unfinished" />
         </message>
     </context>
@@ -3419,23 +3411,79 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
     <context>
         <name>SetupAssistant</name>
         <message>
-            <source>I have a configuration file</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Drop it here. It usually ends in .ovpn and came by e-mail or from a download page.</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
             <source>Choose File…</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>I have an address, a user name and a password</source>
+            <source>Drop your configuration file here</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Pick the program you were told to install. TunnelDeck takes its place.</source>
+            <source>The .ovpn file you were sent by e-mail or downloaded.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Or pick the program you were told to install</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>For a FortiGate, by Fortinet</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Also called AnyConnect</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>With a shared key, or PSK</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Automatic</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Only what the server points to, most often the company&apos;s own addresses. The rest stays on your network.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Recommended</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Everything</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>All you do on the internet goes through the VPN while it is connected.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Only some networks</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The ones you list, whatever the server says. For someone who was given the list.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Networks</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Install in Terminal…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Check Again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Add It Without the Program</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The connection is saved, and connects once the program is there</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -3444,58 +3492,6 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
         </message>
         <message>
             <source>Every field, for someone who knows the networks and the proposals</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Automatic</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Everything</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Only Some Networks</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>What goes through the VPN</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Networks</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>What the server says: most often only the company's own addresses, and the rest of what you do stays on your network. Right for almost everyone.</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>All you do on the internet goes through the VPN while it is connected, as when a company wants to see or protect everything.</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Only the networks you list, whatever the server says. For someone who was given the list.</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Install in Terminal…</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Copy the Command</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Check Again</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>Add It Anyway</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>The connection is saved, and connects once the program is there</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -3511,15 +3507,15 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Add</source>
+            <source>Add Connection</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>How did you get your VPN?</source>
+            <source>Add a VPN</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Whoever takes care of the network gave you one of these two.</source>
+            <source>Start with what you were given by whoever takes care of the network.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -3531,11 +3527,11 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
             <translation type="unfinished" />
         </message>
         <message>
-            <source>You sign in on your company's page, in a window of TunnelDeck. With the account here, it fills the page in for you.</source>
+            <source>You sign in on your company&apos;s page, inside TunnelDeck. With the account here, it fills the page in for you.</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>As they were given to you. The password is kept in this computer's keychain.</source>
+            <source>As they were given to you. The password is kept in this computer&apos;s keychain.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -3543,7 +3539,7 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
             <translation type="unfinished" />
         </message>
         <message>
-            <source>You can change it later, in the connection's Configuration.</source>
+            <source>You can change it later, in the connection&apos;s Configuration.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -3551,7 +3547,15 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
             <translation type="unfinished" />
         </message>
         <message>
-            <source>TunnelDeck drives the VPN programs that already exist. This computer lacks the one this connection needs.</source>
+            <source>TunnelDeck drives the VPN programs that already exist, and this computer lacks the one this connection needs.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>New connection</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Show</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -3560,10 +3564,6 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
         </message>
         <message>
             <source>Work</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
-            <source>What you want to call it.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -3579,11 +3579,11 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
             <translation type="unfinished" />
         </message>
         <message>
-            <source>The server's, as it was given to you. A port goes after a colon: vpn.example.com:10443.</source>
+            <source>The server&apos;s. A port goes after a colon: vpn.example.com:10443.</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>The server's, with the part after the slash.</source>
+            <source>The server&apos;s, with the part after the slash.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -3623,10 +3623,10 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
             <translation type="unfinished" />
         </message>
         <message numerus="yes">
-            <source>%n file(s) that came with it were taken in too.</source>
+            <source>%n file(s) that came with it included</source>
             <translation>
-                <numerusform>%n file that came with it was taken in too.</numerusform>
-                <numerusform>%n files that came with it were taken in too.</numerusform>
+                <numerusform>%n file that came with it included</numerusform>
+                <numerusform>%n files that came with it included</numerusform>
             </translation>
         </message>
         <message>
@@ -3650,7 +3650,7 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
             <translation type="unfinished" />
         </message>
         <message>
-            <source>The server's address is needed.</source>
+            <source>The server&apos;s address is needed.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -3658,7 +3658,7 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Only the server's name or address, with nothing after it.</source>
+            <source>Only the server&apos;s name or address, with nothing after it.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -3682,11 +3682,11 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
             <translation type="unfinished" />
         </message>
         <message>
-            <source>It is called %1, and it is free. The button opens the Terminal with the command that installs it (and Homebrew, which brings it, if you do not have it). It asks for your password there. When it says it is done, come back and check again.</source>
+            <source>It is called %1, and it is free. TunnelDeck opens the Terminal with the command that installs it, and Homebrew with it if you do not have it. It asks for your password there.</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>It is called %1, and it is free. Install it with your system's package manager, then check again.</source>
+            <source>It is called %1, and it is free. Install it with your system&apos;s package manager, then check again.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -3698,11 +3698,33 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Waiting for the Terminal to finish. This page goes on by itself.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>The configuration could not be kept: %1</source>
             <translation type="unfinished" />
         </message>
         <message>
             <source>Not added: %1</source>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
+        <name>Ui::CodeBlock</name>
+        <message>
+            <source>Copy</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Copied</source>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
+        <name>Ui::Steps</name>
+        <message>
+            <source>Step %1 of %2</source>
             <translation type="unfinished" />
         </message>
     </context>
@@ -3718,6 +3740,33 @@ Trust it only if you are sure of the address. TunnelDeck asks again if the serve
         </message>
         <message>
             <source>Do Not Ask Again</source>
+            <translation type="unfinished" />
+        </message>
+    </context>
+    <context>
+        <name>TrustPrompt</name>
+        <message>
+            <source>Trust the server of %1?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>It did not show a certificate that this computer knows, which is common with company VPNs. If you were given a fingerprint, it should be this one:</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Fingerprint</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Trust it only if you are sure of the address. TunnelDeck asks again if the server ever shows another certificate.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Do Not Trust</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Trust and Connect</source>
             <translation type="unfinished" />
         </message>
     </context>

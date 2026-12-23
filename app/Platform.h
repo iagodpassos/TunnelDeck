@@ -83,4 +83,7 @@ QString setLoginItem(bool on);
 // Opens the system's list of login items.
 void showLoginItems();
 
+// The person asked the system for less motion on the screen.
+bool reducesMotion();
+
 } // namespace Platform

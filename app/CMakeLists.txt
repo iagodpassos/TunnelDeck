@@ -34,6 +34,7 @@ qt_add_library(app_core STATIC
   TrayController.cpp TrayController.h
   Translations.cpp Translations.h
   TrayIcon.cpp TrayIcon.h
+  TrustPrompt.cpp TrustPrompt.h
   VaultPrompt.cpp VaultPrompt.h
   ui/Icons.cpp ui/Icons.h
   ui/Theme.cpp ui/Theme.h

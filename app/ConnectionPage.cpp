@@ -24,38 +24,6 @@ using Theme::Tone;
 
 namespace {
 
-// A tile's icon, white on a pair of colors.
-class Badge : public QWidget
-{
-public:
-    Badge(Icons::Name icon, QColor from, QColor to)
-        : m_icon(icon)
-        , m_from(from)
-        , m_to(to)
-    {
-        setFixedSize(22, 22);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        QLinearGradient g(0, 0, width(), height());
-        g.setColorAt(0, m_from);
-        g.setColorAt(1, m_to);
-        p.setPen(Qt::NoPen);
-        p.setBrush(g);
-        p.drawRoundedRect(QRectF(rect()), 6, 6);
-        p.drawPixmap(QPointF(4, 4), Icons::pixmap(m_icon, Qt::white, 14, devicePixelRatioF()));
-    }
-
-private:
-    Icons::Name m_icon;
-    QColor m_from;
-    QColor m_to;
-};
-
 QScrollArea *scrolling(QWidget *inside)
 {
     auto *area = new QScrollArea;
@@ -106,7 +74,7 @@ public:
         m_suffix = new Ui::Text({}, 0.92, QFont::Normal, Ui::Text::Ink::Secondary);
         auto *top = new QHBoxLayout;
         top->setSpacing(7);
-        top->addWidget(new Badge(icon, from, to));
+        top->addWidget(new Ui::Badge(icon, from, to));
         top->addWidget(new Ui::Text(label, 0.9, QFont::Normal, Ui::Text::Ink::Secondary), 1);
         auto *bottom = new QHBoxLayout;
         bottom->setSpacing(4);

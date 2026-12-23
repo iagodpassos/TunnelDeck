@@ -102,9 +102,9 @@ tried with real gateways on Debian 13, on GNOME and Plasma.
   </tr>
   <tr>
     <td><img src="docs/images/readme-new.png"
-      alt="A new connection: its kind, name and 1Password item"><br>
-      <sub>A new connection: its kind, and where its credentials come
-      from.</sub></td>
+      alt="A new connection: drop a file, or pick the program you were told to install"><br>
+      <sub>A new connection, one question at a time: drop the file you
+      were sent, or pick the program.</sub></td>
     <td><img src="docs/images/readme-settings.png"
       alt="Settings: 1Password, the passwords on this computer, the menu bar icon"><br>
       <sub>Settings: 1Password, or the passwords kept on this computer.</sub></td>

@@ -37,6 +37,9 @@ enum class Name {
     Ring,
     Dash,
     Pointer,
+    Chevron,
+    Eye,
+    Download,
 };
 
 // `size` is in device-independent pixels.

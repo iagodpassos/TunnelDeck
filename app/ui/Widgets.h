@@ -397,4 +397,139 @@ private:
 // Removes and deletes what a layout holds.
 void clear(QLayout *layout);
 
+// An icon, white on a pair of colors: what a tile, a choice or a step is
+// about.
+class Badge : public QWidget
+{
+    Q_OBJECT
+
+public:
+    Badge(Icons::Name icon, const QColor &from, const QColor &to, int size = 22, QWidget *parent = nullptr);
+    void set(Icons::Name icon, const QColor &from, const QColor &to);
+    QSize sizeHint() const override { return {m_size, m_size}; }
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    Icons::Name m_icon;
+    QColor m_from;
+    QColor m_to;
+    int m_size;
+};
+
+// One of a few choices, as a card that is pressed whole: its badge, its
+// name and a line on what it means. Checkable ones are a radio group's,
+// with a mark for the chosen one; the others lead somewhere, with an arrow.
+class OptionCard : public QAbstractButton
+{
+    Q_OBJECT
+
+public:
+    OptionCard(Icons::Name icon, const QColor &from, const QColor &to, const QString &title, const QString &text,
+               QWidget *parent = nullptr);
+
+    // stacked, with the badge on top: for a row of a few
+    void setUpright(bool upright);
+    // a few words beside the name, as "Recommended"
+    void setTag(const QString &tag);
+    // what shows under the words only while this one is chosen
+    void setExtra(QWidget *extra);
+
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void checkStateSet() override;
+    void nextCheckState() override;
+
+private:
+    struct Places
+    {
+        QRectF badge;
+        QRectF title;
+        QRectF tag;
+        QRectF text;
+        QRectF mark;
+        QRectF extra;
+        int height = 0;
+    };
+    Places places(int width) const;
+
+    Icons::Name m_icon;
+    QColor m_from;
+    QColor m_to;
+    QString m_title;
+    QString m_text;
+    QString m_tag;
+    QWidget *m_extra = nullptr;
+    bool m_upright = false;
+    bool m_hover = false;
+};
+
+// Which of a few checkable cards is chosen.
+class OptionGroup : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit OptionGroup(QObject *parent = nullptr);
+    void add(OptionCard *card);
+    int current() const;
+    void setCurrent(int index);
+    OptionCard *card(int index) const { return m_cards.value(index); }
+
+signals:
+    void currentChanged(int index);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    QList<OptionCard *> m_cards;
+};
+
+// How far along a few steps one is: a dot for each.
+class Steps : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit Steps(int count, QWidget *parent = nullptr);
+    void setCurrent(int index);
+    int current() const { return m_current; }
+    QSize sizeHint() const override;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    int m_count;
+    int m_current = 0;
+};
+
+// Something to copy as it is: a command, a fingerprint.
+class CodeBlock : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit CodeBlock(QWidget *parent = nullptr);
+    void setText(const QString &text);
+    QString text() const;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    Text *m_text;
+    IconButton *m_copy;
+};
+
 } // namespace Ui

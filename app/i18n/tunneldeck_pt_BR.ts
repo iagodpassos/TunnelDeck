@@ -1345,10 +1345,6 @@
             <translation>Conectar de Novo</translation>
         </message>
         <message>
-            <source>No connections yet</source>
-            <translation>Nenhuma conexão ainda</translation>
-        </message>
-        <message>
             <source>The state could not be read</source>
             <translation>Não foi possível ler o estado</translation>
         </message>
@@ -1440,28 +1436,20 @@
             <translation>Licença…</translation>
         </message>
         <message>
-            <source>Trust the server of %1?</source>
-            <translation>Confiar no servidor de %1?</translation>
+            <source>TunnelDeck asks one thing at a time: all you need is the file, or the address and the password, that you were given.</source>
+            <translation>O TunnelDeck pergunta uma coisa de cada vez: basta o arquivo, ou o endereço e a senha, que passaram para você.</translation>
         </message>
         <message>
-            <source>It did not show a certificate that this computer knows, which is common with company VPNs. If you were given a fingerprint, it should be this one:
-
-%1
-
-Trust it only if you are sure of the address. TunnelDeck asks again if the server ever shows another certificate.</source>
-            <translation>Ele não apresentou um certificado que este computador conheça, o que é comum em VPNs de empresa. Se passaram uma impressão digital para você, ela deve ser esta:
-
-%1
-
-Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o servidor apresentar outro certificado.</translation>
+            <source>Add a VPN</source>
+            <translation>Adicionar uma VPN</translation>
         </message>
         <message>
-            <source>Trust and Connect</source>
-            <translation>Confiar e Conectar</translation>
+            <source>or drop an .ovpn file anywhere in this window</source>
+            <translation>ou solte um arquivo .ovpn em qualquer lugar desta janela</translation>
         </message>
         <message>
-            <source>Do Not Trust</source>
-            <translation>Não Confiar</translation>
+            <source>Add your first VPN</source>
+            <translation>Adicione sua primeira VPN</translation>
         </message>
     </context>
     <context>
@@ -3423,24 +3411,80 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
     <context>
         <name>SetupAssistant</name>
         <message>
-            <source>I have a configuration file</source>
-            <translation>Tenho um arquivo de configuração</translation>
-        </message>
-        <message>
-            <source>Drop it here. It usually ends in .ovpn and came by e-mail or from a download page.</source>
-            <translation>Solte-o aqui. Ele costuma terminar em .ovpn e veio por e-mail ou de uma página de download.</translation>
-        </message>
-        <message>
             <source>Choose File…</source>
             <translation>Escolher Arquivo…</translation>
         </message>
         <message>
-            <source>I have an address, a user name and a password</source>
-            <translation>Tenho um endereço, um usuário e uma senha</translation>
+            <source>Drop your configuration file here</source>
+            <translation>Solte aqui o seu arquivo de configuração</translation>
         </message>
         <message>
-            <source>Pick the program you were told to install. TunnelDeck takes its place.</source>
-            <translation>Escolha o programa que pediram para você instalar. O TunnelDeck faz o papel dele.</translation>
+            <source>The .ovpn file you were sent by e-mail or downloaded.</source>
+            <translation>O arquivo .ovpn que você recebeu por e-mail ou baixou.</translation>
+        </message>
+        <message>
+            <source>Or pick the program you were told to install</source>
+            <translation>Ou escolha o programa que pediram para você instalar</translation>
+        </message>
+        <message>
+            <source>For a FortiGate, by Fortinet</source>
+            <translation>Para FortiGate, da Fortinet</translation>
+        </message>
+        <message>
+            <source>Also called AnyConnect</source>
+            <translation>Também chamado de AnyConnect</translation>
+        </message>
+        <message>
+            <source>With a shared key, or PSK</source>
+            <translation>Com chave compartilhada (PSK)</translation>
+        </message>
+        <message>
+            <source>Automatic</source>
+            <translation>Automático</translation>
+        </message>
+        <message>
+            <source>Only what the server points to, most often the company&apos;s own addresses. The rest stays on your network.</source>
+            <translation>Só o que o servidor indicar, quase sempre os endereços da empresa. O resto continua na sua rede.</translation>
+        </message>
+        <message>
+            <source>Recommended</source>
+            <translation>Recomendado</translation>
+        </message>
+        <message>
+            <source>Everything</source>
+            <translation>Tudo</translation>
+        </message>
+        <message>
+            <source>All you do on the internet goes through the VPN while it is connected.</source>
+            <translation>Tudo o que você faz na internet passa pela VPN enquanto ela está conectada.</translation>
+        </message>
+        <message>
+            <source>Only some networks</source>
+            <translation>Só algumas redes</translation>
+        </message>
+        <message>
+            <source>The ones you list, whatever the server says. For someone who was given the list.</source>
+            <translation>As que você listar, diga o servidor o que disser. Para quem recebeu a lista.</translation>
+        </message>
+        <message>
+            <source>Networks</source>
+            <translation>Redes</translation>
+        </message>
+        <message>
+            <source>Install in Terminal…</source>
+            <translation>Instalar pelo Terminal…</translation>
+        </message>
+        <message>
+            <source>Check Again</source>
+            <translation>Conferir de Novo</translation>
+        </message>
+        <message>
+            <source>Add It Without the Program</source>
+            <translation>Adicionar sem o Programa</translation>
+        </message>
+        <message>
+            <source>The connection is saved, and connects once the program is there</source>
+            <translation>A conexão fica salva e conecta quando o programa estiver instalado</translation>
         </message>
         <message>
             <source>Set Up Manually…</source>
@@ -3449,58 +3493,6 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
         <message>
             <source>Every field, for someone who knows the networks and the proposals</source>
             <translation>Todos os campos, para quem conhece as redes e as propostas</translation>
-        </message>
-        <message>
-            <source>Automatic</source>
-            <translation>Automático</translation>
-        </message>
-        <message>
-            <source>Everything</source>
-            <translation>Tudo</translation>
-        </message>
-        <message>
-            <source>Only Some Networks</source>
-            <translation>Só Algumas Redes</translation>
-        </message>
-        <message>
-            <source>What goes through the VPN</source>
-            <translation>O que passa pela VPN</translation>
-        </message>
-        <message>
-            <source>Networks</source>
-            <translation>Redes</translation>
-        </message>
-        <message>
-            <source>What the server says: most often only the company's own addresses, and the rest of what you do stays on your network. Right for almost everyone.</source>
-            <translation>O que o servidor indicar: quase sempre só os endereços da empresa, e o resto do que você faz continua na sua rede. Serve para quase todo mundo.</translation>
-        </message>
-        <message>
-            <source>All you do on the internet goes through the VPN while it is connected, as when a company wants to see or protect everything.</source>
-            <translation>Tudo o que você faz na internet passa pela VPN enquanto ela está conectada, como quando a empresa quer ver ou proteger tudo.</translation>
-        </message>
-        <message>
-            <source>Only the networks you list, whatever the server says. For someone who was given the list.</source>
-            <translation>Só as redes que você listar, diga o servidor o que disser. Para quem recebeu a lista.</translation>
-        </message>
-        <message>
-            <source>Install in Terminal…</source>
-            <translation>Instalar pelo Terminal…</translation>
-        </message>
-        <message>
-            <source>Copy the Command</source>
-            <translation>Copiar o Comando</translation>
-        </message>
-        <message>
-            <source>Check Again</source>
-            <translation>Conferir de Novo</translation>
-        </message>
-        <message>
-            <source>Add It Anyway</source>
-            <translation>Adicionar Mesmo Assim</translation>
-        </message>
-        <message>
-            <source>The connection is saved, and connects once the program is there</source>
-            <translation>A conexão fica salva e conecta quando o programa estiver instalado</translation>
         </message>
         <message>
             <source>Cancel</source>
@@ -3515,16 +3507,16 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
             <translation>Continuar</translation>
         </message>
         <message>
-            <source>Add</source>
-            <translation>Adicionar</translation>
+            <source>Add Connection</source>
+            <translation>Adicionar Conexão</translation>
         </message>
         <message>
-            <source>How did you get your VPN?</source>
-            <translation>Como você recebeu sua VPN?</translation>
+            <source>Add a VPN</source>
+            <translation>Adicionar uma VPN</translation>
         </message>
         <message>
-            <source>Whoever takes care of the network gave you one of these two.</source>
-            <translation>Quem cuida da rede passou para você uma destas duas coisas.</translation>
+            <source>Start with what you were given by whoever takes care of the network.</source>
+            <translation>Comece pelo que você recebeu de quem cuida da rede.</translation>
         </message>
         <message>
             <source>Your configuration</source>
@@ -3535,11 +3527,11 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
             <translation>Sua conta</translation>
         </message>
         <message>
-            <source>You sign in on your company's page, in a window of TunnelDeck. With the account here, it fills the page in for you.</source>
-            <translation>Você entra pela página da sua empresa, numa janela do TunnelDeck. Com a conta aqui, ele preenche a página para você.</translation>
+            <source>You sign in on your company&apos;s page, inside TunnelDeck. With the account here, it fills the page in for you.</source>
+            <translation>Você entra pela página da sua empresa, dentro do TunnelDeck. Com a conta aqui, ele preenche a página para você.</translation>
         </message>
         <message>
-            <source>As they were given to you. The password is kept in this computer's keychain.</source>
+            <source>As they were given to you. The password is kept in this computer&apos;s keychain.</source>
             <translation>Como foram passados para você. A senha fica guardada nas chaves deste computador.</translation>
         </message>
         <message>
@@ -3547,7 +3539,7 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
             <translation>O que passa pela VPN?</translation>
         </message>
         <message>
-            <source>You can change it later, in the connection's Configuration.</source>
+            <source>You can change it later, in the connection&apos;s Configuration.</source>
             <translation>Dá para mudar depois, na Configuração da conexão.</translation>
         </message>
         <message>
@@ -3555,8 +3547,16 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
             <translation>Mais um programa</translation>
         </message>
         <message>
-            <source>TunnelDeck drives the VPN programs that already exist. This computer lacks the one this connection needs.</source>
-            <translation>O TunnelDeck comanda os programas de VPN que já existem. Falta neste computador o que esta conexão usa.</translation>
+            <source>TunnelDeck drives the VPN programs that already exist, and this computer lacks the one this connection needs.</source>
+            <translation>O TunnelDeck comanda os programas de VPN que já existem, e falta neste computador o que esta conexão usa.</translation>
+        </message>
+        <message>
+            <source>New connection</source>
+            <translation>Nova conexão</translation>
+        </message>
+        <message>
+            <source>Show</source>
+            <translation>Mostrar</translation>
         </message>
         <message>
             <source>Name</source>
@@ -3565,10 +3565,6 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
         <message>
             <source>Work</source>
             <translation>Trabalho</translation>
-        </message>
-        <message>
-            <source>What you want to call it.</source>
-            <translation>Como você quer chamá-la.</translation>
         </message>
         <message>
             <source>User name</source>
@@ -3583,11 +3579,11 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
             <translation>Endereço</translation>
         </message>
         <message>
-            <source>The server's, as it was given to you. A port goes after a colon: vpn.example.com:10443.</source>
-            <translation>O do servidor, como foi passado para você. A porta vai depois de dois-pontos: vpn.example.com:10443.</translation>
+            <source>The server&apos;s. A port goes after a colon: vpn.example.com:10443.</source>
+            <translation>O do servidor. A porta vai depois de dois-pontos: vpn.example.com:10443.</translation>
         </message>
         <message>
-            <source>The server's, with the part after the slash.</source>
+            <source>The server&apos;s, with the part after the slash.</source>
             <translation>O do servidor, com a parte depois da barra.</translation>
         </message>
         <message>
@@ -3627,10 +3623,10 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
             <translation>Ela conecta em %1.</translation>
         </message>
         <message numerus="yes">
-            <source>%n file(s) that came with it were taken in too.</source>
+            <source>%n file(s) that came with it included</source>
             <translation>
-                <numerusform>%n arquivo que veio com ela também foi incluído.</numerusform>
-                <numerusform>%n arquivos que vieram com ela também foram incluídos.</numerusform>
+                <numerusform>%n arquivo que veio com ela incluído</numerusform>
+                <numerusform>%n arquivos que vieram com ela incluídos</numerusform>
             </translation>
         </message>
         <message>
@@ -3654,7 +3650,7 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
             <translation>Já existe uma conexão chamada %1.</translation>
         </message>
         <message>
-            <source>The server's address is needed.</source>
+            <source>The server&apos;s address is needed.</source>
             <translation>Falta o endereço do servidor.</translation>
         </message>
         <message>
@@ -3662,7 +3658,7 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
             <translation>O endereço precisa da parte depois da barra, como em vpn.example.com/STAFF.</translation>
         </message>
         <message>
-            <source>Only the server's name or address, with nothing after it.</source>
+            <source>Only the server&apos;s name or address, with nothing after it.</source>
             <translation>Só o nome ou o endereço do servidor, sem nada depois.</translation>
         </message>
         <message>
@@ -3686,11 +3682,11 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
             <translation>Liste pelo menos uma rede, como 10.1.0.0/16.</translation>
         </message>
         <message>
-            <source>It is called %1, and it is free. The button opens the Terminal with the command that installs it (and Homebrew, which brings it, if you do not have it). It asks for your password there. When it says it is done, come back and check again.</source>
-            <translation>Ele se chama %1 e é gratuito. O botão abre o Terminal com o comando que o instala (e o Homebrew, que o traz, se você não tiver). Ele pede a sua senha lá. Quando disser que terminou, volte e confira de novo.</translation>
+            <source>It is called %1, and it is free. TunnelDeck opens the Terminal with the command that installs it, and Homebrew with it if you do not have it. It asks for your password there.</source>
+            <translation>Ele se chama %1 e é gratuito. O TunnelDeck abre o Terminal com o comando que o instala, junto com o Homebrew se você não tiver. Ele pede a sua senha lá.</translation>
         </message>
         <message>
-            <source>It is called %1, and it is free. Install it with your system's package manager, then check again.</source>
+            <source>It is called %1, and it is free. Install it with your system&apos;s package manager, then check again.</source>
             <translation>Ele se chama %1 e é gratuito. Instale-o pelo gerenciador de pacotes do seu sistema e confira de novo.</translation>
         </message>
         <message>
@@ -3702,12 +3698,34 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
             <translation>Não foi possível abrir o Terminal. Copie o comando e rode-o lá.</translation>
         </message>
         <message>
+            <source>Waiting for the Terminal to finish. This page goes on by itself.</source>
+            <translation>Esperando o Terminal terminar. Esta página segue sozinha.</translation>
+        </message>
+        <message>
             <source>The configuration could not be kept: %1</source>
             <translation>Não foi possível guardar a configuração: %1</translation>
         </message>
         <message>
             <source>Not added: %1</source>
             <translation>Não adicionada: %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>Ui::CodeBlock</name>
+        <message>
+            <source>Copy</source>
+            <translation>Copiar</translation>
+        </message>
+        <message>
+            <source>Copied</source>
+            <translation>Copiado</translation>
+        </message>
+    </context>
+    <context>
+        <name>Ui::Steps</name>
+        <message>
+            <source>Step %1 of %2</source>
+            <translation>Passo %1 de %2</translation>
         </message>
     </context>
     <context>
@@ -3723,6 +3741,33 @@ Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o ser
         <message>
             <source>Do Not Ask Again</source>
             <translation>Não Perguntar de Novo</translation>
+        </message>
+    </context>
+    <context>
+        <name>TrustPrompt</name>
+        <message>
+            <source>Trust the server of %1?</source>
+            <translation>Confiar no servidor de %1?</translation>
+        </message>
+        <message>
+            <source>It did not show a certificate that this computer knows, which is common with company VPNs. If you were given a fingerprint, it should be this one:</source>
+            <translation>Ele não apresentou um certificado que este computador conheça, o que é comum em VPNs de empresa. Se passaram uma impressão digital para você, ela deve ser esta:</translation>
+        </message>
+        <message>
+            <source>Fingerprint</source>
+            <translation>Impressão digital</translation>
+        </message>
+        <message>
+            <source>Trust it only if you are sure of the address. TunnelDeck asks again if the server ever shows another certificate.</source>
+            <translation>Confie só se tiver certeza do endereço. O TunnelDeck pergunta de novo se o servidor apresentar outro certificado.</translation>
+        </message>
+        <message>
+            <source>Do Not Trust</source>
+            <translation>Não Confiar</translation>
+        </message>
+        <message>
+            <source>Trust and Connect</source>
+            <translation>Confiar e Conectar</translation>
         </message>
     </context>
     <context>

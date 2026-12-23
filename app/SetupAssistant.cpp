@@ -1,39 +1,172 @@
 #include "SetupAssistant.h"
 
+#include "Platform.h"
 #include "ServiceText.h"
 #include "SettingsStore.h"
 #include "VaultPrompt.h"
 #include "ui/Widgets.h"
 
-#include <QClipboard>
+#include <QAction>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
 #include <QFileDialog>
-#include <QGuiApplication>
+#include <QGraphicsOpacityEffect>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QPainter>
 #include <QProcess>
+#include <QPropertyAnimation>
 #include <QRegularExpression>
-#include <QStackedWidget>
+#include <QScrollArea>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#include <array>
 
 using namespace Qt::StringLiterals;
 using Theme::Tone;
 
 namespace {
 
+// how wide the questions are, however wide the window
+constexpr int Column = 560;
+
 // a configuration, by its name: what else it is the library says
 bool looksLikeConfiguration(const QString &path)
 {
     return path.endsWith(u".ovpn", Qt::CaseInsensitive) || path.endsWith(u".conf", Qt::CaseInsensitive);
 }
+
+// What a kind of VPN looks like wherever the assistant shows it.
+struct Look
+{
+    Icons::Name icon;
+    QColor from;
+    QColor to;
+    QString name;
+};
+
+Look look(const QString &kind)
+{
+    if (kind == u"openvpn")
+        return {Icons::Name::Document, QColor(0xff9f0a), QColor(0xff6b3d), u"OpenVPN"_s};
+    if (kind == u"forti")
+        return {Icons::Name::Shield, QColor(0xff5e57), QColor(0xff2d55), u"FortiGate SSL"_s};
+    if (kind == u"cisco")
+        return {Icons::Name::Globe, QColor(0x32ade6), QColor(0x0a84ff), u"Cisco Secure Access"_s};
+    if (kind == u"ipsec")
+        return {Icons::Name::Key, QColor(0xaf52de), QColor(0x5856d6), u"IPsec"_s};
+    return {Icons::Name::Plus, QColor(0x0a84ff), QColor(0x5856d6), {}};
+}
+
+// the id the settings will give a name, near enough for its colors
+QString slug(const QString &name)
+{
+    QString out;
+    const QString plain = name.toLower().normalized(QString::NormalizationForm_KD);
+    for (const QChar c : plain) {
+        if (c.isLetterOrNumber() && c.unicode() < 128)
+            out += c;
+        else if (!c.isMark() && !out.isEmpty() && !out.endsWith(u'-'))
+            out += u'-';
+    }
+    while (out.endsWith(u'-'))
+        out.chop(1);
+    return out;
+}
+
+// A hairline across.
+class Rule : public QWidget
+{
+public:
+    Rule() { setFixedHeight(1); }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter(this).fillRect(rect(), Theme::surfaces(Theme::isDark(this)).line);
+    }
+};
+
+// Where a configuration is dropped: pressed, it asks for the file instead.
+class DropZone : public QAbstractButton
+{
+public:
+    DropZone(const QString &title, const QString &text, Ui::Button *choose)
+    {
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::NoFocus);
+        setAccessibleName(title);
+        const Look file = look(u"openvpn"_s);
+        auto *badge = new Ui::Badge(Icons::Name::Download, file.from, file.to, 40);
+        auto *name = new Ui::Text(title, 1.08, QFont::DemiBold);
+        name->setAlignment(Qt::AlignCenter);
+        auto *words = new Ui::Text(text, 0.92, QFont::Normal, Ui::Text::Ink::Secondary);
+        words->setAlignment(Qt::AlignCenter);
+        words->setWordWrap(true);
+        for (QWidget *w : {static_cast<QWidget *>(badge), static_cast<QWidget *>(name), static_cast<QWidget *>(words)})
+            w->setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(20, 18, 20, 16);
+        layout->setSpacing(4);
+        layout->addWidget(badge, 0, Qt::AlignHCenter);
+        layout->addSpacing(6);
+        layout->addWidget(name);
+        layout->addWidget(words);
+        layout->addSpacing(8);
+        layout->addWidget(choose, 0, Qt::AlignHCenter);
+    }
+
+    // something that can be dropped is over the window
+    void setLit(bool lit)
+    {
+        m_lit = lit;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const Theme::Surfaces &s = Theme::surfaces(Theme::isDark(this));
+        const QColor lit = Ui::accent(this);
+        const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+        QColor fill = s.card;
+        if (m_lit) {
+            fill = QColor::fromRgbF((fill.redF() + lit.redF() * 0.14) / 1.14,
+                                    (fill.greenF() + lit.greenF() * 0.14) / 1.14,
+                                    (fill.blueF() + lit.blueF() * 0.14) / 1.14);
+        } else if (underMouse()) {
+            fill = s.hover;
+        }
+        QPen edge(m_lit ? lit : s.text3, m_lit ? 1.8 : 1.2, Qt::CustomDashLine, Qt::RoundCap);
+        edge.setDashPattern({4, 4});
+        p.setPen(edge);
+        p.setBrush(fill);
+        p.drawRoundedRect(r, 14, 14);
+    }
+    void enterEvent(QEnterEvent *event) override
+    {
+        QAbstractButton::enterEvent(event);
+        update();
+    }
+    void leaveEvent(QEvent *event) override
+    {
+        QAbstractButton::leaveEvent(event);
+        update();
+    }
+
+private:
+    bool m_lit = false;
+};
 
 } // namespace
 
@@ -81,9 +214,14 @@ SetupAssistant::SetupAssistant(SettingsStore *store, QWidget *parent) : QWidget(
     connect(m_store, &SettingsStore::toolsRead, this, &SetupAssistant::toolsRead);
     connect(m_store, &SettingsStore::secretsSaved, this, &SetupAssistant::secretsSaved);
 
-    m_title = new Ui::Text({}, 1.7, QFont::Bold);
+    // ---- what every step starts with
+    m_steps = new Ui::Steps(3);
+    m_badge = new Ui::Badge(Icons::Name::Plus, QColor(0x0a84ff), QColor(0x5856d6), 52);
+    m_title = new Ui::Text({}, 1.6, QFont::Bold);
+    m_title->setAlignment(Qt::AlignCenter);
     m_title->setWordWrap(true);
     m_subtitle = new Ui::Text({}, 1.0, QFont::Normal, Ui::Text::Ink::Secondary);
+    m_subtitle->setAlignment(Qt::AlignCenter);
     m_subtitle->setWordWrap(true);
 
     // ---- how the VPN came
@@ -91,142 +229,225 @@ SetupAssistant::SetupAssistant(SettingsStore *store, QWidget *parent) : QWidget(
     auto *startLayout = new QVBoxLayout(start);
     startLayout->setContentsMargins(0, 0, 0, 0);
     startLayout->setSpacing(10);
-    auto *drop = new Ui::Card;
-    drop->setRadius(14);
-    auto *dropLayout = new QVBoxLayout(drop);
-    dropLayout->setContentsMargins(24, 22, 24, 22);
-    dropLayout->setSpacing(8);
-    auto *dropTitle = new Ui::Text(tr("I have a configuration file"), 1.15, QFont::DemiBold);
-    auto *dropText = new Ui::Text(tr("Drop it here. It usually ends in .ovpn and came by e-mail or from a download "
-                                     "page."),
-                                  1.0, QFont::Normal, Ui::Text::Ink::Secondary);
-    dropText->setWordWrap(true);
     auto *choose = new Ui::Button(tr("Choose File…"), Ui::Button::Kind::Tinted);
+    choose->setGlyph(Icons::Name::Folder);
     connect(choose, &QPushButton::clicked, this, &SetupAssistant::chooseFile);
+    auto *drop = new DropZone(tr("Drop your configuration file here"),
+                              tr("The .ovpn file you were sent by e-mail or downloaded."), choose);
+    connect(drop, &QAbstractButton::clicked, this, &SetupAssistant::chooseFile);
+    m_drop = drop;
     m_kinds[u"openvpn"_s] = choose;
-    dropLayout->addWidget(dropTitle);
-    dropLayout->addWidget(dropText);
-    dropLayout->addWidget(choose, 0, Qt::AlignLeft);
     startLayout->addWidget(drop);
-
-    auto *given = new Ui::Card;
-    given->setRadius(14);
-    auto *givenLayout = new QVBoxLayout(given);
-    givenLayout->setContentsMargins(24, 22, 24, 22);
-    givenLayout->setSpacing(8);
-    auto *givenTitle = new Ui::Text(tr("I have an address, a user name and a password"), 1.15, QFont::DemiBold);
-    auto *givenText = new Ui::Text(tr("Pick the program you were told to install. TunnelDeck takes its place."), 1.0,
-                                   QFont::Normal, Ui::Text::Ink::Secondary);
-    givenText->setWordWrap(true);
-    givenLayout->addWidget(givenTitle);
-    givenLayout->addWidget(givenText);
+    auto *orPick = new Ui::Text(tr("Or pick the program you were told to install"), 0.92, QFont::Normal,
+                                Ui::Text::Ink::Secondary);
+    orPick->setAlignment(Qt::AlignCenter);
+    startLayout->addSpacing(8);
+    startLayout->addWidget(orPick);
     auto *kinds = new QHBoxLayout;
-    kinds->setSpacing(8);
-    const QList<std::pair<QString, QString>> names{
-        {u"forti"_s, u"FortiClient"_s},
-        {u"cisco"_s, u"Cisco Secure Client"_s},
-        {u"ipsec"_s, u"IPsec"_s},
+    kinds->setSpacing(10);
+    const QList<std::array<QString, 3>> programs{
+        {u"forti"_s, u"FortiClient"_s, tr("For a FortiGate, by Fortinet")},
+        {u"cisco"_s, u"Cisco Secure Client"_s, tr("Also called AnyConnect")},
+        {u"ipsec"_s, u"IPsec"_s, tr("With a shared key, or PSK")},
     };
-    for (const auto &[kind, label] : names) {
-        auto *button = new Ui::Button(label, Ui::Button::Kind::Tinted);
-        connect(button, &QPushButton::clicked, this, [this, kind = kind] { this->choose(kind); });
-        m_kinds[kind] = button;
-        kinds->addWidget(button);
+    for (const auto &program : programs) {
+        const QString kind = program[0];
+        const Look l = look(kind);
+        auto *card = new Ui::OptionCard(l.icon, l.from, l.to, program[1], program[2]);
+        card->setUpright(true);
+        connect(card, &QAbstractButton::clicked, this, [this, kind] { this->choose(kind); });
+        m_kinds[kind] = card;
+        kinds->addWidget(card, 1, Qt::AlignTop);
     }
-    kinds->addStretch(1);
-    givenLayout->addLayout(kinds);
-    startLayout->addWidget(given);
-    m_manual = new Ui::Button(tr("Set Up Manually…"), Ui::Button::Kind::Link);
-    m_manual->setToolTip(tr("Every field, for someone who knows the networks and the proposals"));
-    connect(m_manual, &QPushButton::clicked, this, &SetupAssistant::manualRequested);
-    startLayout->addWidget(m_manual, 0, Qt::AlignLeft);
-    startLayout->addStretch(1);
+    startLayout->addLayout(kinds);
 
     // ---- the least it needs
-    m_details = new QWidget;
-    m_detailsLayout = new QVBoxLayout(m_details);
-    m_detailsLayout->setContentsMargins(0, 0, 0, 0);
-    m_detailsLayout->setSpacing(6);
+    auto *details = new QWidget;
+    auto *detailsLayout = new QVBoxLayout(details);
+    detailsLayout->setContentsMargins(0, 0, 0, 0);
+    detailsLayout->setSpacing(10);
+    m_alert = new Ui::Card;
+    m_alert->setToneFill(Tone::Failed);
+    m_alertText = new Ui::Text({}, 0.95);
+    m_alertText->setWordWrap(true);
+    auto *alertLayout = new QHBoxLayout(m_alert);
+    alertLayout->setContentsMargins(14, 12, 14, 12);
+    alertLayout->setSpacing(10);
+    alertLayout->addWidget(new Ui::Badge(Icons::Name::Warning, QColor(0xff5e57), QColor(0xff2d55), 26), 0,
+                           Qt::AlignTop);
+    alertLayout->addWidget(m_alertText, 1);
+    detailsLayout->addWidget(m_alert);
+
+    auto *card = new Ui::Card;
+    card->setRadius(14);
+    auto *cardLayout = new QVBoxLayout(card);
+    cardLayout->setContentsMargins(18, 16, 18, 18);
+    cardLayout->setSpacing(12);
+    // the connection as the list will show it, while it is being named
+    m_avatar = new Ui::Avatar(44);
+    m_previewName = new Ui::Text({}, 1.12, QFont::DemiBold);
+    m_previewKind = new Ui::Text({}, 0.92, QFont::Normal, Ui::Text::Ink::Secondary);
+    auto *names = new QVBoxLayout;
+    names->setSpacing(1);
+    names->addWidget(m_previewName);
+    names->addWidget(m_previewKind);
+    auto *head = new QHBoxLayout;
+    head->setSpacing(12);
+    head->addWidget(m_avatar);
+    head->addLayout(names, 1);
+    cardLayout->addLayout(head);
+    m_chips = new QWidget;
+    m_chipsLayout = new Ui::FlowLayout(m_chips, 6);
+    m_chipsLayout->setContentsMargins(0, 0, 0, 0);
+    cardLayout->addWidget(m_chips);
+    m_creds = new Ui::Text({}, 0.9, QFont::Normal, Ui::Text::Ink::Faint);
+    m_creds->setWordWrap(true);
+    cardLayout->addWidget(m_creds);
+    cardLayout->addWidget(new Rule);
+    m_grid = new QGridLayout;
+    m_grid->setHorizontalSpacing(12);
+    m_grid->setVerticalSpacing(5);
+    m_grid->setColumnMinimumWidth(0, 96);
+    m_grid->setColumnStretch(1, 1);
+    cardLayout->addLayout(m_grid);
+    detailsLayout->addWidget(card);
 
     // ---- what goes through it
     auto *trafficPage = new QWidget;
     auto *trafficLayout = new QVBoxLayout(trafficPage);
     trafficLayout->setContentsMargins(0, 0, 0, 0);
     trafficLayout->setSpacing(10);
-    m_traffic = new Ui::Segmented({tr("Automatic"), tr("Everything"), tr("Only Some Networks")});
-    m_traffic->setAccessibleDescription(tr("What goes through the VPN"));
-    m_trafficText = new Ui::Text({}, 1.0, QFont::Normal, Ui::Text::Ink::Secondary);
-    m_trafficText->setWordWrap(true);
+    m_traffic = new Ui::OptionGroup(this);
+    auto *automatic = new Ui::OptionCard(Icons::Name::Route, QColor(0x34c759), QColor(0x30b0c7), tr("Automatic"),
+                                         tr("Only what the server points to, most often the company's own "
+                                            "addresses. The rest stays on your network."));
+    automatic->setTag(tr("Recommended"));
+    auto *everything = new Ui::OptionCard(Icons::Name::Globe, QColor(0x0a84ff), QColor(0x5856d6), tr("Everything"),
+                                          tr("All you do on the internet goes through the VPN while it is "
+                                             "connected."));
+    auto *some = new Ui::OptionCard(Icons::Name::Server, QColor(0xff9f0a), QColor(0xff6b3d), tr("Only some networks"),
+                                    tr("The ones you list, whatever the server says. For someone who was given "
+                                       "the list."));
     m_routes = new Ui::Field(u"10.1.0.0/16, 192.168.20.0/24"_s);
     m_routes->setMono(true);
     m_routes->edit()->setAccessibleName(tr("Networks"));
     connect(m_routes->edit(), &QLineEdit::returnPressed, this, &SetupAssistant::next);
-    connect(m_traffic, &Ui::Segmented::currentChanged, this, [this](int index) {
-        m_trafficText->setText(
-            index == 0   ? tr("What the server says: most often only the company's own addresses, and the rest of "
-                              "what you do stays on your network. Right for almost everyone.")
-            : index == 1 ? tr("All you do on the internet goes through the VPN while it is connected, as when a "
-                              "company wants to see or protect everything.")
-                         : tr("Only the networks you list, whatever the server says. For someone who was given "
-                              "the list."));
-        m_routes->setVisible(index == 2);
+    connect(m_routes, &Ui::Field::textEdited, this, [this] {
+        m_routes->setProblem(false);
+        clearProblem();
     });
-    trafficLayout->addWidget(m_traffic, 0, Qt::AlignLeft);
-    trafficLayout->addWidget(m_trafficText);
-    trafficLayout->addWidget(m_routes);
-    trafficLayout->addStretch(1);
+    some->setExtra(m_routes);
+    for (Ui::OptionCard *c : {automatic, everything, some}) {
+        m_traffic->add(c);
+        trafficLayout->addWidget(c);
+    }
+    m_routesProblem = new Ui::Text({}, 0.92);
+    m_routesProblem->setTone(Tone::Failed);
+    m_routesProblem->setWordWrap(true);
+    trafficLayout->addWidget(m_routesProblem);
+    connect(m_traffic, &Ui::OptionGroup::currentChanged, this, [this](int index) {
+        clearProblem();
+        if (index == 2)
+            m_routes->edit()->setFocus();
+    });
 
     // ---- the program this computer lacks
     auto *prepare = new QWidget;
     auto *prepareLayout = new QVBoxLayout(prepare);
     prepareLayout->setContentsMargins(0, 0, 0, 0);
     prepareLayout->setSpacing(10);
-    m_prepareText = new Ui::Text({}, 1.0, QFont::Normal, Ui::Text::Ink::Secondary);
+    auto *lack = new Ui::Card;
+    lack->setRadius(14);
+    auto *lackLayout = new QVBoxLayout(lack);
+    lackLayout->setContentsMargins(18, 16, 18, 16);
+    lackLayout->setSpacing(12);
+    m_prepareText = new Ui::Text({}, 0.97, QFont::Normal, Ui::Text::Ink::Secondary);
     m_prepareText->setWordWrap(true);
-    m_command = new Ui::Text;
-    m_command->setFont(Theme::mono(0.95));
-    m_command->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_command->setWordWrap(true);
+    m_command = new Ui::CodeBlock;
     m_terminal = new Ui::Button(tr("Install in Terminal…"), Ui::Button::Kind::Primary);
     connect(m_terminal, &QPushButton::clicked, this, &SetupAssistant::openTerminal);
-    auto *copy = new Ui::Button(tr("Copy the Command"));
-    connect(copy, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(m_command->text()); });
-    m_again = new Ui::Button(tr("Check Again"), Ui::Button::Kind::Tinted);
+    m_again = new Ui::Button(tr("Check Again"));
+    m_again->setGlyph(Icons::Name::Refresh);
     connect(m_again, &QPushButton::clicked, this, [this] {
+        m_quiet = false;
         m_waitingTools = true;
         m_store->readTools();
     });
-    m_anyway = new Ui::Button(tr("Add It Anyway"), Ui::Button::Kind::Link);
-    m_anyway->setToolTip(tr("The connection is saved, and connects once the program is there"));
-    connect(m_anyway, &QPushButton::clicked, this, &SetupAssistant::save);
+    m_prepareNote = new Ui::Text({}, 0.92);
+    m_prepareNote->setWordWrap(true);
     auto *prepareButtons = new QHBoxLayout;
     prepareButtons->setSpacing(8);
 #ifdef Q_OS_MACOS
     prepareButtons->addWidget(m_terminal);
 #else
+    m_terminal->setParent(this);
     m_terminal->hide();
 #endif
-    prepareButtons->addWidget(copy);
     prepareButtons->addWidget(m_again);
     prepareButtons->addStretch(1);
-    prepareLayout->addWidget(m_prepareText);
-    prepareLayout->addWidget(m_command);
-    prepareLayout->addLayout(prepareButtons);
-    prepareLayout->addWidget(m_anyway, 0, Qt::AlignLeft);
-    prepareLayout->addStretch(1);
+    lackLayout->addWidget(m_prepareText);
+    lackLayout->addWidget(m_command);
+    lackLayout->addLayout(prepareButtons);
+    lackLayout->addWidget(m_prepareNote);
+    prepareLayout->addWidget(lack);
+    m_anyway = new Ui::Button(tr("Add It Without the Program"), Ui::Button::Kind::Link);
+    m_anyway->setToolTip(tr("The connection is saved, and connects once the program is there"));
+    connect(m_anyway, &QPushButton::clicked, this, &SetupAssistant::save);
+    prepareLayout->addWidget(m_anyway, 0, Qt::AlignHCenter);
+    m_poll.setInterval(4000);
+    connect(&m_poll, &QTimer::timeout, this, [this] {
+        if (m_step != Step::Prepare || m_waitingTools)
+            return;
+        m_quiet = true;
+        m_waitingTools = true;
+        m_store->readTools();
+    });
 
-    m_pages = new QStackedWidget;
-    m_pages->addWidget(start);
-    m_pages->addWidget(m_details);
-    m_pages->addWidget(trafficPage);
-    m_pages->addWidget(prepare);
+    m_pages[int(Step::Start)] = start;
+    m_pages[int(Step::Details)] = details;
+    m_pages[int(Step::Traffic)] = trafficPage;
+    m_pages[int(Step::Prepare)] = prepare;
 
-    m_note = new Ui::Text({}, 0.95, QFont::Normal, Ui::Text::Ink::Faint);
-    m_note->setWordWrap(true);
-    m_problem = new Ui::Text({}, 0.95);
-    m_problem->setTone(Tone::Failed);
-    m_problem->setWordWrap(true);
+    // ---- the column, in the middle of whatever room there is
+    auto *column = new QWidget;
+    m_column = column;
+    column->setMaximumWidth(Column);
+    auto *columnLayout = new QVBoxLayout(column);
+    columnLayout->setContentsMargins(0, 0, 0, 0);
+    columnLayout->setSpacing(0);
+    columnLayout->addWidget(m_steps, 0, Qt::AlignHCenter);
+    columnLayout->addSpacing(18);
+    columnLayout->addWidget(m_badge, 0, Qt::AlignHCenter);
+    columnLayout->addSpacing(12);
+    columnLayout->addWidget(m_title);
+    columnLayout->addSpacing(4);
+    columnLayout->addWidget(m_subtitle);
+    columnLayout->addSpacing(20);
+    for (QWidget *page : m_pages)
+        columnLayout->addWidget(page);
+    auto *inside = new QWidget;
+    auto *across = new QHBoxLayout;
+    across->setContentsMargins(0, 0, 0, 0);
+    across->addStretch(1);
+    across->addWidget(column, 100);
+    across->addStretch(1);
+    auto *down = new QVBoxLayout(inside);
+    down->setContentsMargins(24, 22, 24, 16);
+    down->addStretch(2);
+    down->addLayout(across);
+    down->addStretch(3);
+    auto *area = new QScrollArea;
+    area->setWidget(inside);
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    area->viewport()->setAutoFillBackground(false);
+    inside->setAutoFillBackground(false);
 
+    // ---- always in the same place
+    m_manual = new Ui::Button(tr("Set Up Manually…"), Ui::Button::Kind::Link);
+    m_manual->setToolTip(tr("Every field, for someone who knows the networks and the proposals"));
+    connect(m_manual, &QPushButton::clicked, this, &SetupAssistant::manualRequested);
     m_cancel = new Ui::Button(tr("Cancel"));
     connect(m_cancel, &QPushButton::clicked, this, [this] {
         restart();
@@ -237,21 +458,19 @@ SetupAssistant::SetupAssistant(SettingsStore *store, QWidget *parent) : QWidget(
     m_continue = new Ui::Button(tr("Continue"), Ui::Button::Kind::Primary);
     connect(m_continue, &QPushButton::clicked, this, &SetupAssistant::next);
     auto *footer = new QHBoxLayout;
+    footer->setContentsMargins(22, 12, 22, 14);
     footer->setSpacing(8);
-    footer->addWidget(m_cancel);
+    footer->addWidget(m_manual);
     footer->addStretch(1);
+    footer->addWidget(m_cancel);
     footer->addWidget(m_back);
     footer->addWidget(m_continue);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(10);
-    layout->addWidget(m_title);
-    layout->addWidget(m_subtitle);
-    layout->addSpacing(6);
-    layout->addWidget(m_pages, 1);
-    layout->addWidget(m_note);
-    layout->addWidget(m_problem);
+    layout->setSpacing(0);
+    layout->addWidget(area, 1);
+    layout->addWidget(new Rule);
     layout->addLayout(footer);
 
     restart();
@@ -267,16 +486,6 @@ QString SetupAssistant::title() const
     return m_title->text();
 }
 
-QString SetupAssistant::note() const
-{
-    return m_note->text();
-}
-
-QString SetupAssistant::problem() const
-{
-    return m_problem->text();
-}
-
 QString SetupAssistant::text(const QString &name) const
 {
     Ui::Field *f = m_fields.value(name);
@@ -288,96 +497,183 @@ void SetupAssistant::restart()
     m_kind.clear();
     m_file.clear();
     m_inspected = {};
+    m_noteText.clear();
     m_savedId.clear();
     m_waitingTools = false;
     m_wasMissing = false;
     ++m_token;
     m_traffic->setCurrent(0);
-    emit m_traffic->currentChanged(0);
     m_routes->setText({});
     go(Step::Start);
 }
 
 void SetupAssistant::go(Step step)
 {
+    // the next question comes in softly, where the last one was
+    if (step != m_step && m_animated && isVisible() && !Platform::reducesMotion()) {
+        auto *fade = new QGraphicsOpacityEffect(m_column);
+        m_column->setGraphicsEffect(fade);
+        auto *motion = new QPropertyAnimation(fade, "opacity", fade);
+        motion->setDuration(180);
+        motion->setStartValue(0.0);
+        motion->setEndValue(1.0);
+        motion->setEasingCurve(QEasingCurve::OutCubic);
+        // the effect goes with it: text drawn through one is less sharp
+        connect(motion, &QPropertyAnimation::finished, m_column, [this, fade] {
+            if (m_column->graphicsEffect() == fade)
+                m_column->setGraphicsEffect(nullptr);
+        });
+        motion->start();
+    }
     m_step = step;
-    m_pages->setCurrentIndex(int(step));
-    m_problem->setText({});
-    m_problem->hide();
-    m_note->setText({});
+    for (int i = 0; i < 4; ++i)
+        m_pages[i]->setVisible(i == int(step));
+    clearProblem();
+    m_poll.stop();
+    m_steps->setVisible(step != Step::Prepare);
+    m_steps->setCurrent(int(step));
+    m_manual->setVisible(step == Step::Start);
     m_back->setVisible(step != Step::Start);
     m_continue->setVisible(step == Step::Details || step == Step::Traffic);
     m_continue->setEnabled(true);
-    m_continue->setText(step == Step::Traffic ? tr("Add") : tr("Continue"));
+    m_continue->setText(step == Step::Traffic ? tr("Add Connection") : tr("Continue"));
+    const Look l = look(m_kind);
     switch (step) {
     case Step::Start:
-        m_title->setText(tr("How did you get your VPN?"));
-        m_subtitle->setText(tr("Whoever takes care of the network gave you one of these two."));
+        m_badge->set(Icons::Name::Shield, QColor(0x0a84ff), QColor(0x5856d6));
+        m_title->setText(tr("Add a VPN"));
+        m_subtitle->setText(tr("Start with what you were given by whoever takes care of the network."));
         break;
     case Step::Details:
+        m_badge->set(l.icon, l.from, l.to);
         m_title->setText(m_kind == u"openvpn" ? tr("Your configuration") : tr("Your account"));
         m_subtitle->setText(m_kind == u"cisco"
-                                ? tr("You sign in on your company's page, in a window of TunnelDeck. With the "
-                                     "account here, it fills the page in for you.")
+                                ? tr("You sign in on your company's page, inside TunnelDeck. With the account here, "
+                                     "it fills the page in for you.")
                                 : tr("As they were given to you. The password is kept in this computer's keychain."));
         break;
     case Step::Traffic:
+        m_badge->set(Icons::Name::Route, QColor(0x34c759), QColor(0x30b0c7));
         m_title->setText(tr("What goes through the VPN?"));
         m_subtitle->setText(tr("You can change it later, in the connection's Configuration."));
         break;
     case Step::Prepare:
+        m_badge->set(Icons::Name::Wrench, QColor(0xff9f0a), QColor(0xff6b3d));
         m_title->setText(tr("One more program"));
-        m_subtitle->setText(tr("TunnelDeck drives the VPN programs that already exist. This computer lacks the one "
-                               "this connection needs."));
+        m_subtitle->setText(tr("TunnelDeck drives the VPN programs that already exist, and this computer lacks the "
+                               "one this connection needs."));
         break;
     }
-    m_note->setVisible(false);
+}
+
+void SetupAssistant::clearProblem()
+{
+    m_problemText.clear();
+    m_alert->hide();
+    m_routesProblem->hide();
+    m_prepareNote->hide();
+    for (Ui::Text *t : std::as_const(m_problems))
+        t->hide();
+}
+
+// under the field it is about, or wherever the step says such things
+void SetupAssistant::fail(const QString &text, const QString &field)
+{
+    clearProblem();
+    m_problemText = text;
+    if (Ui::Text *under = m_problems.value(field)) {
+        under->setText(text);
+        under->show();
+        if (Ui::Field *f = m_fields.value(field)) {
+            f->setProblem(true);
+            f->edit()->setFocus();
+        }
+    } else if (m_step == Step::Traffic) {
+        m_routesProblem->setText(text);
+        m_routesProblem->show();
+    } else if (m_step == Step::Prepare) {
+        m_prepareNote->setTone(Tone::Failed);
+        m_prepareNote->setText(text);
+        m_prepareNote->show();
+    } else {
+        m_alertText->setText(text);
+        m_alert->show();
+    }
+}
+
+void SetupAssistant::fillPreview()
+{
+    const QString name = text(u"name"_s);
+    m_previewName->setText(name.isEmpty() ? tr("New connection") : name);
+    m_previewName->setInk(name.isEmpty() ? Ui::Text::Ink::Faint : Ui::Text::Ink::Primary);
+    const QString initials = Theme::initials(name);
+    m_avatar->set(initials.isEmpty() ? u"+"_s : initials, slug(name), name.isEmpty());
 }
 
 Ui::Field *SetupAssistant::addField(const QString &name, const QString &label, const QString &placeholder,
                                     const QString &hint, bool secret)
 {
-    auto *words = new Ui::Text(label, 0.95, QFont::DemiBold);
+    const int row = m_grid->rowCount();
+    auto *words = new Ui::Text(label, 1.0, QFont::Normal, Ui::Text::Ink::Secondary);
+    words->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     auto *field = new Ui::Field(placeholder);
+    field->setObjectName(name);
     field->edit()->setAccessibleName(label);
     if (secret) {
-        field->edit()->setEchoMode(QLineEdit::Password);
-        field->edit()->setInputMethodHints(Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
+        QLineEdit *edit = field->edit();
+        edit->setEchoMode(QLineEdit::Password);
+        edit->setInputMethodHints(Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
+        const QColor ink = Theme::surfaces(Theme::isDark(this)).text2;
+        QAction *show = edit->addAction(Icons::icon(Icons::Name::Eye, ink, 15), QLineEdit::TrailingPosition);
+        show->setCheckable(true);
+        show->setToolTip(tr("Show"));
+        connect(show, &QAction::toggled, edit,
+                [edit](bool on) { edit->setEchoMode(on ? QLineEdit::Normal : QLineEdit::Password); });
     }
     connect(field->edit(), &QLineEdit::returnPressed, this, &SetupAssistant::next);
-    connect(field, &Ui::Field::textEdited, this, [this, field] {
+    connect(field->edit(), &QLineEdit::textChanged, this, [this, field, name] {
         field->setProblem(false);
-        m_problem->hide();
+        Ui::Text *under = m_problems.value(name);
+        if (under && !under->isHidden())
+            clearProblem();
+        if (name == u"name")
+            fillPreview();
     });
-    m_detailsLayout->addSpacing(6);
-    m_detailsLayout->addWidget(words);
-    m_detailsLayout->addWidget(field);
+    m_grid->addWidget(words, row, 0);
+    m_grid->addWidget(field, row, 1);
+    int next = row + 1;
     if (!hint.isEmpty()) {
-        auto *note = new Ui::Text(hint, 0.9, QFont::Normal, Ui::Text::Ink::Faint);
+        auto *note = new Ui::Text(hint, 0.88, QFont::Normal, Ui::Text::Ink::Faint);
         note->setWordWrap(true);
-        m_detailsLayout->addWidget(note);
+        m_grid->addWidget(note, next++, 1);
     }
+    auto *problem = new Ui::Text({}, 0.9);
+    problem->setTone(Tone::Failed);
+    problem->setWordWrap(true);
+    problem->hide();
+    m_grid->addWidget(problem, next++, 1);
+    m_grid->addItem(new QSpacerItem(0, 4, QSizePolicy::Minimum, QSizePolicy::Fixed), next, 1);
     m_fields[name] = field;
+    m_problems[name] = problem;
     return field;
 }
 
 void SetupAssistant::buildDetails()
 {
     m_fields.clear();
-    while (QLayoutItem *item = m_detailsLayout->takeAt(0)) {
-        delete item->widget();
-        delete item;
-    }
-    addField(u"name"_s, tr("Name"), tr("Work"), tr("What you want to call it."));
+    m_problems.clear();
+    Ui::clear(m_grid);
+    Ui::clear(m_chipsLayout);
+    Ui::Field *name = addField(u"name"_s, tr("Name"), tr("Work"));
     if (m_kind == u"openvpn") {
-        m_fields[u"name"_s]->setText(m_inspected[u"name"_s].toString());
+        name->setText(m_inspected[u"name"_s].toString());
         if (m_inspected[u"needs_auth"_s].toBool()) {
             addField(u"username"_s, tr("User name"), {});
             addField(u"password"_s, tr("Password"), {}, {}, true);
         }
     } else if (m_kind == u"forti") {
         addField(u"address"_s, tr("Address"), u"vpn.example.com"_s,
-                 tr("The server's, as it was given to you. A port goes after a colon: vpn.example.com:10443."));
+                 tr("The server's. A port goes after a colon: vpn.example.com:10443."));
         addField(u"username"_s, tr("User name"), {});
         addField(u"password"_s, tr("Password"), {}, {}, true);
     } else if (m_kind == u"cisco") {
@@ -391,8 +687,11 @@ void SetupAssistant::buildDetails()
         addField(u"password"_s, tr("Password"), {}, {}, true);
         addField(u"psk"_s, tr("Shared key"), {}, tr("Also called pre-shared key or PSK: the same for everyone."), true);
     }
-    m_detailsLayout->addStretch(1);
-    if (Ui::Field *first = m_fields.value(m_kind == u"openvpn" ? u"username"_s : u"address"_s))
+    m_previewKind->setText(look(m_kind).name);
+    m_chips->hide();
+    m_creds->hide();
+    fillPreview();
+    if (Ui::Field *first = m_fields.value(m_kind == u"openvpn" ? u"username"_s : u"name"_s))
         first->edit()->setFocus();
 }
 
@@ -401,6 +700,7 @@ void SetupAssistant::choose(const QString &kind)
     m_kind = kind;
     m_file.clear();
     m_inspected = {};
+    m_noteText.clear();
     buildDetails();
     go(Step::Details);
 }
@@ -420,6 +720,7 @@ void SetupAssistant::offerFile(const QString &path)
     m_kind = u"openvpn"_s;
     m_file = path;
     m_inspected = found;
+    m_noteText.clear();
     buildDetails();
     go(Step::Details);
     if (!found[u"ok"_s].toBool()) {
@@ -428,14 +729,28 @@ void SetupAssistant::offerFile(const QString &path)
         return;
     }
     QStringList facts;
-    if (const QString server = found[u"server"_s].toString(); !server.isEmpty())
+    const auto chip = [this](Icons::Name icon, const QString &words, bool mono) {
+        auto *c = new Ui::Chip;
+        c->set(icon, words, mono);
+        m_chipsLayout->addWidget(c);
+    };
+    if (const QString server = found[u"server"_s].toString(); !server.isEmpty()) {
         facts.append(tr("It connects to %1.").arg(server));
-    if (const QJsonArray embedded = found[u"embedded"_s].toArray(); !embedded.isEmpty())
-        facts.append(tr("%n file(s) that came with it were taken in too.", nullptr, int(embedded.size())));
-    if (found[u"has_credentials"_s].toBool())
-        facts.append(tr("The user name and password written in it are not used: type them here."));
-    m_note->setText(facts.join(u' '));
-    m_note->setVisible(!facts.isEmpty());
+        chip(Icons::Name::Server, server, true);
+    }
+    if (const QJsonArray embedded = found[u"embedded"_s].toArray(); !embedded.isEmpty()) {
+        const QString words = tr("%n file(s) that came with it included", nullptr, int(embedded.size()));
+        facts.append(words + u'.');
+        chip(Icons::Name::Document, words, false);
+    }
+    m_chips->setVisible(m_chipsLayout->count() > 0);
+    if (found[u"has_credentials"_s].toBool()) {
+        const QString words = tr("The user name and password written in it are not used: type them here.");
+        facts.append(words);
+        m_creds->setText(words);
+        m_creds->show();
+    }
+    m_noteText = facts.join(u' ');
 
     const QJsonArray missing = found[u"missing"_s].toArray();
     if (!missing.isEmpty()) {
@@ -452,20 +767,10 @@ void SetupAssistant::offerFile(const QString &path)
     }
 }
 
-void SetupAssistant::fail(const QString &text)
-{
-    m_problem->setText(text);
-    m_problem->show();
-}
-
 bool SetupAssistant::checkDetails()
 {
     const auto refuse = [this](const QString &field, const QString &why) {
-        if (Ui::Field *f = m_fields.value(field)) {
-            f->setProblem(true);
-            f->edit()->setFocus();
-        }
-        fail(why);
+        fail(why, field);
         return false;
     };
     const QString name = text(u"name"_s);
@@ -513,6 +818,7 @@ void SetupAssistant::next()
         }
         // before saving: whether this computer can run it
         m_continue->setEnabled(false);
+        m_quiet = false;
         m_waitingTools = true;
         m_store->readTools();
     }
@@ -526,10 +832,9 @@ void SetupAssistant::back()
     case Step::Details:
         restart();
         break;
-    case Step::Traffic: {
+    case Step::Traffic:
         go(Step::Details);
         break;
-    }
     case Step::Prepare:
         go(Step::Traffic);
         break;
@@ -541,6 +846,7 @@ void SetupAssistant::toolsRead(const QJsonObject &result)
     if (!m_waitingTools)
         return;
     m_waitingTools = false;
+    const bool quiet = std::exchange(m_quiet, false);
     bool known = false, found = false;
     for (const QJsonValue &v : result[u"tools"_s].toArray()) {
         if (v[u"stack"_s].toString() == m_kind && v[u"name"_s].toString() != u"op") {
@@ -557,13 +863,17 @@ void SetupAssistant::toolsRead(const QJsonObject &result)
         return;
     }
     m_wasMissing = true;
+    // looked by itself and it is still not there: nothing new to say
+    if (quiet)
+        return;
     const bool again = m_step == Step::Prepare;
+    const bool waiting = m_poll.isActive();
     go(Step::Prepare);
     const QString program = package(m_kind);
 #ifdef Q_OS_MACOS
-    m_prepareText->setText(tr("It is called %1, and it is free. The button opens the Terminal with the command that "
-                              "installs it (and Homebrew, which brings it, if you do not have it). It asks for your "
-                              "password there. When it says it is done, come back and check again.")
+    m_prepareText->setText(tr("It is called %1, and it is free. TunnelDeck opens the Terminal with the command that "
+                              "installs it, and Homebrew with it if you do not have it. It asks for your password "
+                              "there.")
                                .arg(program));
     m_command->setText(u"brew install %1"_s.arg(program));
 #else
@@ -572,6 +882,8 @@ void SetupAssistant::toolsRead(const QJsonObject &result)
                                .arg(program));
     m_command->setText(program);
 #endif
+    if (waiting)
+        m_poll.start();
     if (again)
         fail(tr("%1 is not there yet.").arg(program));
 }
@@ -590,6 +902,11 @@ void SetupAssistant::openTerminal()
     file.close();
     file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     QProcess::startDetached(u"/usr/bin/open"_s, {path});
+    clearProblem();
+    m_prepareNote->setInk(Ui::Text::Ink::Secondary);
+    m_prepareNote->setText(tr("Waiting for the Terminal to finish. This page goes on by itself."));
+    m_prepareNote->show();
+    m_poll.start();
 #endif
 }
 
@@ -633,6 +950,17 @@ QJsonObject SetupAssistant::profile() const
     return p;
 }
 
+QJsonObject SetupAssistant::secrets() const
+{
+    QJsonObject out;
+    for (const QString &name : {u"password"_s, u"psk"_s}) {
+        Ui::Field *f = m_fields.value(name);
+        if (f && !f->text().isEmpty())
+            out[name] = f->text();
+    }
+    return out;
+}
+
 void SetupAssistant::save()
 {
     QJsonObject p = profile();
@@ -658,20 +986,15 @@ void SetupAssistant::save()
         return;
     }
     m_savedId = result[u"id"_s].toString();
-    QJsonObject secrets;
-    for (const QString &name : {u"password"_s, u"psk"_s}) {
-        Ui::Field *f = m_fields.value(name);
-        if (f && !f->text().isEmpty())
-            secrets[name] = f->text();
-    }
-    if (secrets.isEmpty()) {
+    const QJsonObject kept = secrets();
+    if (kept.isEmpty()) {
         const QString id = m_savedId;
         const bool now = !m_wasMissing;
         restart();
         emit finished(id, now);
         return;
     }
-    m_store->putSecrets(++m_token, m_savedId, secrets);
+    m_store->putSecrets(++m_token, m_savedId, kept);
 }
 
 void SetupAssistant::secretsSaved(int token, const QJsonObject &result)
@@ -680,19 +1003,12 @@ void SetupAssistant::secretsSaved(int token, const QJsonObject &result)
         return;
     const QString id = m_savedId;
     if (!result[u"ok"_s].toBool()) {
-        const QString error = result[u"error"_s].toString();
-        const ServiceText::Vault vault = ServiceText::vault(error);
+        const ServiceText::Vault vault = ServiceText::vault(result[u"error"_s].toString());
         if (vault != ServiceText::Vault::Fine) {
             const bool missing = vault == ServiceText::Vault::Missing;
             const auto mode = missing ? VaultPrompt::Mode::Create : VaultPrompt::Mode::Unlock;
             if (VaultPrompt::ask(m_store, mode, window())) {
-                QJsonObject secrets;
-                for (const QString &name : {u"password"_s, u"psk"_s}) {
-                    Ui::Field *f = m_fields.value(name);
-                    if (f && !f->text().isEmpty())
-                        secrets[name] = f->text();
-                }
-                m_store->putSecrets(++m_token, id, secrets);
+                m_store->putSecrets(++m_token, id, secrets());
                 return;
             }
         }
@@ -705,12 +1021,21 @@ void SetupAssistant::secretsSaved(int token, const QJsonObject &result)
 
 void SetupAssistant::dragEnterEvent(QDragEnterEvent *event)
 {
-    if (!configurationIn(event->mimeData()).isEmpty())
-        event->acceptProposedAction();
+    if (configurationIn(event->mimeData()).isEmpty())
+        return;
+    event->acceptProposedAction();
+    static_cast<DropZone *>(m_drop)->setLit(true);
+}
+
+void SetupAssistant::dragLeaveEvent(QDragLeaveEvent *event)
+{
+    QWidget::dragLeaveEvent(event);
+    static_cast<DropZone *>(m_drop)->setLit(false);
 }
 
 void SetupAssistant::dropEvent(QDropEvent *event)
 {
+    static_cast<DropZone *>(m_drop)->setLit(false);
     const QString path = configurationIn(event->mimeData());
     if (path.isEmpty())
         return;

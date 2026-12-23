@@ -161,3 +161,8 @@ void Platform::showLoginItems()
 {
     [SMAppService openSystemSettingsLoginItems];
 }
+
+bool Platform::reducesMotion()
+{
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}

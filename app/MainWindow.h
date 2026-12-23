@@ -28,6 +28,7 @@ class SetupAssistant;
 class UpdateStrip;
 
 namespace Ui {
+class Badge;
 class Button;
 class Card;
 class Text;
@@ -178,6 +179,9 @@ private:
     QWidget *m_empty;
     Ui::Text *m_emptyText;
     Ui::Button *m_emptyAdd;
+    Ui::Badge *m_emptyBadge;
+    Ui::Text *m_emptyHint;
+    Ui::Text *m_emptyDrop;
     ConnectionPage *m_page;
     ProfileForm *m_configuration;
     HealthPage *m_health;

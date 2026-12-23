@@ -19,6 +19,7 @@
 #include "ServiceText.h"
 #include "SettingsStore.h"
 #include "SetupAssistant.h"
+#include "TrustPrompt.h"
 #include "StarPrompt.h"
 #include "UpdateCheck.h"
 #include "SettingsPage.h"
@@ -2286,6 +2287,7 @@ private slots:
         store.data = FakeStore::fixture(u"editable"_s);
         const QJsonObject tools = FakeStore::fixture(u"tools"_s);
         SetupAssistant a(&store);
+        a.setAnimated(false);
         a.resize(720, 620);
         a.setData(store.data);
         a.show();
@@ -2416,22 +2418,23 @@ private slots:
         // one whose fields are in 1Password is changed there, not here
         window.setState(failedWith(u"acme"_s));
         QVERIFY(window.untrustedCertificate(u"acme"_s).isEmpty());
-        QVERIFY(!window.findChild<QMessageBox *>(u"trustQuestion"_s));
+        QVERIFY(!window.findChild<TrustPrompt *>(u"trustQuestion"_s));
 
         window.setState(failedWith(u"depot"_s));
         QCOMPARE(window.untrustedCertificate(u"depot"_s), digest);
-        auto *box = window.findChild<QMessageBox *>(u"trustQuestion"_s);
+        auto *box = window.findChild<TrustPrompt *>(u"trustQuestion"_s);
         QVERIFY(box);
-        QVERIFY(box->informativeText().contains(u"0A1B 2C3D"_s));
+        // in groups of four, on two lines, as fingerprints are read out
+        QVERIFY(box->fingerprint().startsWith(u"0A1B 2C3D"_s));
+        QCOMPARE(box->fingerprint().count(u'\n'), 1);
+        // Return does not say yes
+        QVERIFY(box->refuseButton()->isDefault() && !box->trustButton()->isDefault());
         shot(box, u"trust-question"_s);
         QVERIFY(store.puts.isEmpty());
         // the same failure seen again asks nothing more
         window.setState(failedWith(u"depot"_s));
-        QCOMPARE(window.findChildren<QMessageBox *>(u"trustQuestion"_s).size(), 1);
-        for (QAbstractButton *b : box->buttons()) {
-            if (b->text() == u"Trust and Connect")
-                b->click();
-        }
+        QCOMPARE(window.findChildren<TrustPrompt *>(u"trustQuestion"_s).size(), 1);
+        box->trustButton()->click();
         QCOMPARE(store.puts.size(), 1);
         QCOMPARE(store.puts[0].second, u"depot"_s);
         const QJsonObject fields = store.puts[0].first[u"credential"_s][u"fields"_s].toObject();
@@ -2441,11 +2444,165 @@ private slots:
         QCOMPARE(connects[0][0].toString(), u"depot"_s);
     }
 
+    void assistantWorksFromTheKeyboard()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        SetupAssistant a(&store);
+        a.setAnimated(false);
+        a.resize(720, 620);
+        a.setData(store.data);
+        a.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&a));
+        using Step = SetupAssistant::Step;
+
+        // a program's card is a button: the space bar presses it
+        QAbstractButton *ipsec = a.kindButton(u"ipsec"_s);
+        QCOMPARE(ipsec->focusPolicy(), Qt::StrongFocus);
+        QCOMPARE(ipsec->accessibleName(), u"IPsec"_s);
+        QTest::keyClick(ipsec, Qt::Key_Space);
+        QCOMPARE(a.step(), Step::Details);
+        QCOMPARE(a.kind(), u"ipsec"_s);
+        QVERIFY(a.field(u"psk"_s));
+        // the password is hidden until asked for
+        QCOMPARE(a.field(u"password"_s)->edit()->echoMode(), QLineEdit::Password);
+        QVERIFY(!a.field(u"password"_s)->edit()->actions().isEmpty());
+        a.field(u"password"_s)->edit()->actions().constFirst()->toggle();
+        QCOMPARE(a.field(u"password"_s)->edit()->echoMode(), QLineEdit::Normal);
+
+        QTest::keyClicks(a.field(u"name"_s)->edit(), u"Plant"_s);
+        QTest::keyClicks(a.field(u"address"_s)->edit(), u"vpn.example.com"_s);
+        QTest::keyClicks(a.field(u"username"_s)->edit(), u"ana"_s);
+        QTest::keyClicks(a.field(u"password"_s)->edit(), u"pw"_s);
+        // Return goes on, and stops at what is missing, saying so by it
+        QTest::keyClick(a.field(u"password"_s)->edit(), Qt::Key_Return);
+        QCOMPARE(a.step(), Step::Details);
+        QCOMPARE(a.problem(), u"The shared key is needed."_s);
+        QVERIFY(a.field(u"psk"_s)->hasProblem());
+        QTest::keyClicks(a.field(u"psk"_s)->edit(), u"k"_s);
+        // typing in it takes the complaint away
+        QVERIFY(a.problem().isEmpty() && !a.field(u"psk"_s)->hasProblem());
+        QTest::keyClick(a.field(u"psk"_s)->edit(), Qt::Key_Return);
+        QCOMPARE(a.step(), Step::Traffic);
+
+        // the arrows move between the choices, as in a group of radio buttons
+        Ui::OptionGroup *traffic = a.traffic();
+        QCOMPARE(traffic->current(), 0);
+        QVERIFY(traffic->card(0)->isCheckable());
+        QTest::keyClick(traffic->card(0), Qt::Key_Down);
+        QCOMPARE(traffic->current(), 1);
+        QTest::keyClick(traffic->card(1), Qt::Key_Down);
+        QCOMPARE(traffic->current(), 2);
+        QTest::keyClick(traffic->card(2), Qt::Key_Down);
+        QCOMPARE(traffic->current(), 0);
+        QTest::keyClick(traffic->card(0), Qt::Key_Up);
+        QCOMPARE(traffic->current(), 2);
+        // pressed again, the chosen one stays chosen
+        traffic->card(2)->click();
+        QCOMPARE(traffic->current(), 2);
+
+        // Escape leaves, with nothing kept
+        QSignalSpy cancelled(&a, &SetupAssistant::cancelled);
+        QTest::keyClick(&a, Qt::Key_Escape);
+        QCOMPARE(cancelled.size(), 1);
+        QCOMPARE(a.step(), Step::Start);
+        QCOMPARE(traffic->current(), 0);
+        QVERIFY(store.puts.isEmpty());
+    }
+
+    // What the eye checks of the assistant, in the window: TD_SHOTS.
+    void assistantLooks()
+    {
+        if (qEnvironmentVariableIsEmpty("TD_SHOTS"))
+            QSKIP("only draws pictures: set TD_SHOTS");
+        const QPalette before = QApplication::palette();
+        const auto restore = qScopeGuard([&before] {
+            QApplication::setPalette(before);
+            Translations::uninstall();
+            QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        });
+        QVERIFY(Translations::install(QLocale(QLocale::Portuguese, QLocale::Brazil)));
+        QLocale::setDefault(QLocale(QLocale::Portuguese, QLocale::Brazil));
+        for (const bool dark : {false, true}) {
+            QPalette palette = Theme::palette(dark);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+            palette.setColor(QPalette::Accent, palette.color(QPalette::Highlight));
+#endif
+            QApplication::setPalette(palette);
+            const QString tail = dark ? u"-escuro"_s : u"-claro"_s;
+            FakeStore store;
+            store.data = FakeStore::fixture(u"editable"_s);
+            MainWindow window(&store);
+            window.resize(1040, 700);
+            window.setState(m_state);
+            window.show();
+            window.showAssistant();
+            SetupAssistant *a = window.assistant();
+            a->setAnimated(false);
+            shot(&window, u"1-inicio"_s + tail);
+
+            a->choose(u"forti"_s);
+            a->field(u"name"_s)->setText(u"Matriz"_s);
+            a->field(u"address"_s)->setText(u"vpn.example.com"_s);
+            a->field(u"username"_s)->setText(u"ana"_s);
+            shot(&window, u"2-dados"_s + tail);
+            a->next();
+            shot(&window, u"2-dados-erro"_s + tail);
+            a->field(u"password"_s)->setText(u"s3cret"_s);
+            a->next();
+            shot(&window, u"3-trafego"_s + tail);
+            a->traffic()->setCurrent(2);
+            shot(&window, u"3-trafego-redes"_s + tail);
+            a->next();
+            shot(&window, u"3-trafego-erro"_s + tail);
+            a->traffic()->setCurrent(0);
+            a->next();
+            QJsonObject tools = FakeStore::fixture(u"tools"_s);
+            QJsonArray list = tools[u"tools"_s].toArray();
+            list.append(QJsonObject{{u"name"_s, u"openfortivpn"_s}, {u"stack"_s, u"forti"_s},
+                                    {u"path"_s, QJsonValue::Null}});
+            tools[u"tools"_s] = list;
+            emit store.toolsRead(tools);
+            shot(&window, u"4-programa"_s + tail);
+
+            a->restart();
+            store.inspection = {{u"ok"_s, true}, {u"name"_s, u"Filial"_s}, {u"server"_s, u"vpn.example.com"_s},
+                                {u"needs_auth"_s, true}, {u"has_credentials"_s, true},
+                                {u"embedded"_s, QJsonArray{u"ca.crt"_s, u"ta.key"_s}}, {u"missing"_s, QJsonArray{}}};
+            window.openFile(u"/tmp/filial.ovpn"_s);
+            shot(&window, u"2-ovpn"_s + tail);
+            store.inspection = {{u"ok"_s, true}, {u"name"_s, u"Filial"_s}, {u"server"_s, u"vpn.example.com"_s},
+                                {u"missing"_s, QJsonArray{u"ca.crt"_s}}};
+            a->restart();
+            window.openFile(u"/tmp/filial.ovpn"_s);
+            shot(&window, u"2-ovpn-falta"_s + tail);
+            a->restart();
+
+            // the first time: an invitation in place of a blank page
+            AppState nothing = m_state;
+            nothing.profiles.clear();
+            nothing.unmatched.clear();
+            FakeStore blank;
+            blank.data = FakeStore::fixture(u"editable"_s);
+            MainWindow first(&blank);
+            first.resize(1040, 700);
+            first.setState(nothing);
+            first.show();
+            shot(&first, u"0-primeira-vez"_s + tail);
+
+            const QString digest = u"0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9"_s;
+            TrustPrompt trust(u"Matriz"_s, digest, nullptr);
+            trust.show();
+            shot(&trust, u"5-certificado"_s + tail);
+        }
+    }
+
     void assistantTakesInAConfiguration()
     {
         FakeStore store;
         store.data = FakeStore::fixture(u"editable"_s);
         SetupAssistant a(&store);
+        a.setAnimated(false);
         a.resize(720, 620);
         a.setData(store.data);
         a.show();
@@ -3369,13 +3526,10 @@ private slots:
         // the gallery
         window.showConnection(u"depot"_s, ConnectionPage::Routes);
         shot(pane(window), u"readme-routes"_s);
-        window.showNew();
-        ProfileForm *add = window.newConnection();
-        QTest::keyClicks(add->field(u"name"_s)->edit(), u"Warehouse"_s);
-        QTest::keyClicks(add->field(u"vault"_s)->edit(), u"Work"_s);
-        QTest::keyClicks(add->field(u"item"_s)->edit(), u"VPN Warehouse"_s);
+        window.showAssistant();
+        window.assistant()->setAnimated(false);
         shot(pane(window), u"readme-new"_s);
-        add->discard();
+        window.assistant()->restart();
         window.showSettings();
         shot(pane(window), u"readme-settings"_s);
         {
@@ -3654,18 +3808,13 @@ private slots:
                  u"10.99.1.0/24 já passa por Acme HQ (utun9) e continua lá"_s);
         QCOMPARE(ServiceText::translate(u"the server offered more than 256 networks: 3 were left out"_s),
                  u"o servidor ofereceu mais de 256 redes: 3 ficaram de fora"_s);
-        QCOMPARE(QCoreApplication::translate("MainWindow", "Trust the server of %1?").arg(u"Depot"_s),
+        QCOMPARE(QCoreApplication::translate("TrustPrompt", "Trust the server of %1?").arg(u"Depot"_s),
                  u"Confiar no servidor de Depot?"_s);
-        QVERIFY(QCoreApplication::translate(
-                    "MainWindow",
-                    "It did not show a certificate that this computer knows, which is common with company VPNs. If "
-                    "you were given a fingerprint, it should be this one:\n\n%1\n\nTrust it only if you are sure of "
-                    "the address. TunnelDeck asks again if the server ever shows another certificate.")
-                    .startsWith(u"Ele não apresentou"_s));
-        QCOMPARE(QCoreApplication::translate("SetupAssistant", "How did you get your VPN?"),
-                 u"Como você recebeu sua VPN?"_s);
-        QCOMPARE(QCoreApplication::translate("SetupAssistant", "%n file(s) that came with it were taken in too.", nullptr, 2),
-                 u"2 arquivos que vieram com ela também foram incluídos."_s);
+        QCOMPARE(QCoreApplication::translate("MainWindow", "Add your first VPN"), u"Adicione sua primeira VPN"_s);
+        QCOMPARE(QCoreApplication::translate("Ui::Steps", "Step %1 of %2").arg(2).arg(3), u"Passo 2 de 3"_s);
+        QCOMPARE(QCoreApplication::translate("SetupAssistant", "Add a VPN"), u"Adicionar uma VPN"_s);
+        QCOMPARE(QCoreApplication::translate("SetupAssistant", "%n file(s) that came with it included", nullptr, 2),
+                 u"2 arquivos que vieram com ela incluídos"_s);
         QCOMPARE(ServiceText::translate(u"asking GitHub for the latest version: timeout: global"_s),
                  u"ao perguntar ao GitHub pela versão mais recente: timeout: global"_s);
         QCOMPARE(QCoreApplication::translate("UpdateStrip", "TunnelDeck %1 is available.").arg(u"0.3.0"_s),
