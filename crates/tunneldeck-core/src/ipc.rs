@@ -24,7 +24,7 @@ use crate::session::SessionInfo;
 /// 8: IPsec over IKEv2 too (`ike_version`), with EAP-MSCHAPv2.
 /// 9: the history of the connections (`history`, `history_settings`,
 ///    `history_clear`).
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 pub const MAX_FRAME: usize = 1 << 20;
 
 /// The service's configuration, which the installer writes as root: who may

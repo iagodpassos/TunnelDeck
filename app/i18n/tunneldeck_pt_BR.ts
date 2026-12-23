@@ -1692,6 +1692,22 @@
             <translation>A que fica ligada o dia todo: aparece em primeiro em todo lugar. Só uma pode ser.</translation>
         </message>
         <message>
+            <source>Networks from the server</source>
+            <translation>Redes do servidor</translation>
+        </message>
+        <message>
+            <source>What goes through the tunnel is what the server offers: its networks, and its DNS for its domains. A list of routes is then not read.</source>
+            <translation>Passa pelo túnel o que o servidor oferece: as redes dele e o DNS dele para os domínios dele. Uma lista de rotas não é lida nesse caso.</translation>
+        </message>
+        <message>
+            <source>Automatic</source>
+            <translation>Automático</translation>
+        </message>
+        <message>
+            <source>the networks the server offers</source>
+            <translation>as redes que o servidor oferece</translation>
+        </message>
+        <message>
             <source>This Computer</source>
             <translation>Este Computador</translation>
         </message>
@@ -2566,6 +2582,26 @@
         <message>
             <source>%1 could not be kept local: no gateway</source>
             <translation>%1 não pôde ficar na rede local: sem gateway</translation>
+        </message>
+        <message>
+            <source>the server offered no network: nothing goes through the tunnel</source>
+            <translation>o servidor não ofereceu nenhuma rede: nada passa pelo túnel</translation>
+        </message>
+        <message>
+            <source>%1, which the server offered, is too broad and was left out</source>
+            <translation>%1, que o servidor ofereceu, é ampla demais e ficou de fora</translation>
+        </message>
+        <message>
+            <source>the server offered more than %1 networks: %2 were left out</source>
+            <translation>o servidor ofereceu mais de %1 redes: %2 ficaram de fora</translation>
+        </message>
+        <message>
+            <source>the server asks for all the traffic, which is not followed: only its networks are</source>
+            <translation>o servidor pede todo o tráfego, o que não é seguido: só as redes dele são</translation>
+        </message>
+        <message>
+            <source>the server offered DNS servers for no domain in particular: they are not used</source>
+            <translation>o servidor ofereceu servidores DNS sem domínio definido: eles não são usados</translation>
         </message>
         <message>
             <source>a resolver is bound to %1, which is gone</source>

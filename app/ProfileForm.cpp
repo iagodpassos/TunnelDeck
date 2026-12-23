@@ -376,6 +376,7 @@ void ProfileForm::clearForm()
     m_subtitle = nullptr;
     m_stackChoice = nullptr;
     m_primary = nullptr;
+    m_follow = nullptr;
     m_browserAgent = nullptr;
     m_check = nullptr;
     m_checkBar = nullptr;
@@ -502,6 +503,22 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
     auto *primaryLabel = new Ui::Text(tr("Primary"), 1.0, QFont::Normal, Ui::Text::Ink::Secondary);
     general->addWidget(primaryLabel, primaryAt, 0, Qt::AlignRight | Qt::AlignTop);
     general->addLayout(primaryRow, primaryAt, 1);
+    m_follow = new Ui::Switch;
+    m_follow->setCheckedQuietly(profile[u"routing"_s].toString() == u"automatic");
+    m_follow->setAccessibleName(tr("Networks from the server"));
+    connect(m_follow, &QAbstractButton::toggled, this, &ProfileForm::edited);
+    auto *followHint = new Ui::Text(tr("What goes through the tunnel is what the server offers: its networks, and "
+                                       "its DNS for its domains. A list of routes is then not read."),
+                                    0.9, QFont::Normal, Ui::Text::Ink::Faint);
+    followHint->setWordWrap(true);
+    auto *followRow = new QHBoxLayout;
+    followRow->setSpacing(10);
+    followRow->addWidget(m_follow, 0, Qt::AlignTop);
+    followRow->addWidget(followHint, 1);
+    const int followAt = general->rowCount();
+    auto *followLabel = new Ui::Text(tr("Automatic"), 1.0, QFont::Normal, Ui::Text::Ink::Secondary);
+    general->addWidget(followLabel, followAt, 0, Qt::AlignRight | Qt::AlignTop);
+    general->addLayout(followRow, followAt, 1);
 
     // ---- where the credentials are
     const bool opOn = m_data[u"onepassword_on"_s].toBool();
@@ -890,6 +907,10 @@ QJsonObject ProfileForm::draft() const
         p[u"primary"_s] = true;
     else
         p.remove(u"primary"_s);
+    if (m_follow && m_follow->isChecked())
+        p[u"routing"_s] = u"automatic"_s;
+    else
+        p.remove(u"routing"_s);
 
     if (m_local) {
         // never a secret: those go to the keychain
@@ -1230,8 +1251,11 @@ void ProfileForm::checked(int token, const QJsonObject &result)
     }
     const int routes = result[u"routes"_s].toInt();
     QStringList facts;
-    facts.append(routes == 0 ? tr("no networks, so the tunnel comes up without routes")
-                             : tr("%n network(s)", nullptr, routes));
+    if (m_follow && m_follow->isChecked())
+        facts.append(tr("the networks the server offers"));
+    else
+        facts.append(routes == 0 ? tr("no networks, so the tunnel comes up without routes")
+                                 : tr("%n network(s)", nullptr, routes));
     if (const int n = result[u"excluded"_s].toInt())
         facts.append(tr("%n kept local", nullptr, n));
     if (const int n = result[u"dns_servers"_s].toInt())

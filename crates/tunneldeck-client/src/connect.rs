@@ -17,7 +17,7 @@ use tunneldeck_core::ipsec::config as ipsec;
 use tunneldeck_core::onepassword::Item;
 use tunneldeck_core::openconnect;
 use tunneldeck_core::openvpn::config::MAX_CONFIG;
-use tunneldeck_core::profile::{CredentialRef, Profile, ProfileSet, Stack, StackParams};
+use tunneldeck_core::profile::{CredentialRef, Profile, ProfileSet, RoutingMode, Stack, StackParams};
 use tunneldeck_core::secret::Secret;
 use tunneldeck_core::validate;
 
@@ -252,20 +252,25 @@ pub fn item_fields(stack: Stack) -> Vec<ItemField> {
 
 /// What goes through the tunnel, from the item, for every stack:
 /// - `routes`, `routes_exclude`: networks, separated by spaces or commas
-///   (none is discovery: the tunnel comes up and nothing is applied);
+///   (none is discovery: the tunnel comes up and nothing is applied); a
+///   profile whose routing is automatic takes the server's instead, and
+///   the server's DNS and domains for what is not given here;
 /// - `dns_servers`, `dns_domain`: the DNS that answers for those domains
 ///   only; without servers, the ones the server pushes (and for Cisco,
 ///   without domains, the gateway's). The domains are searched too, as the
 ///   scripts had them, but for Cisco: its script searched nothing.
 pub fn routing(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Routing, ConnectError> {
     let field = |name: &'static str| item.resolve(name, &profile.aliases).map(|s| s.expose().trim().to_owned());
+    // followed, the networks are the server's, whatever the credentials list
+    let follow = profile.routing == RoutingMode::Automatic;
     let routing = Routing {
-        routes: cidrs("routes", field("routes"))?,
+        routes: if follow { Vec::new() } else { cidrs("routes", field("routes"))? },
         exclude: cidrs("routes_exclude", field("routes_exclude"))?,
         dns_servers: addrs("dns_servers", field("dns_servers"))?,
         dns_domains: domains("dns_domain", field("dns_domain"))?,
         dns_match_only: matches!(profile.params, StackParams::Cisco { .. }),
         always_local: set.settings.always_local_hosts.clone(),
+        follow,
     };
     routing.validate().map_err(|e| ConnectError::Field { field: "routes", reason: e.to_string() })?;
     Ok(routing)
@@ -385,6 +390,11 @@ mod tests {
         // no routes is discovery; no credentials is fine for the client
         let Request::Connect { routing, .. } = request(&set, &set.profiles[0], &item(&[])).unwrap() else { panic!() };
         assert!(routing.is_discovery());
+        // automatic: the server's networks, whatever the item lists
+        let auto = Profile { routing: RoutingMode::Automatic, ..set.profiles[0].clone() };
+        let Request::Connect { routing, .. } = request(&set, &auto, &full).unwrap() else { panic!() };
+        assert!(routing.follow && routing.routes.is_empty() && !routing.is_discovery());
+        assert_eq!((routing.exclude.len(), routing.dns_domains), (1, vec!["corp.example".to_owned()]));
         assert!(request(&set, &set.profiles[0], &item(&[("routes", "10.0.0.0/33")])).is_err());
         assert!(request(&set, &set.profiles[0], &item(&[("dns_servers", "dns.example")])).is_err());
         fs::remove_dir_all(&dir).unwrap();

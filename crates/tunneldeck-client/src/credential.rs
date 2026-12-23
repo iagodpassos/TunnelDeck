@@ -59,6 +59,7 @@ mod tests {
             credential,
             aliases: BTreeMap::new(),
             keep_up: None,
+            routing: Default::default(),
             params: StackParams::Forti {},
         }
     }

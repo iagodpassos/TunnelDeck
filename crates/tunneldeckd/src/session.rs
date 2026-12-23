@@ -1263,14 +1263,18 @@ impl Session {
             let actions = if same {
                 apply::reconcile(&self.entry.applied, &table)
             } else {
-                let routing = &self.entry.routing;
-                let dns = if routing.dns_servers.is_empty() {
+                let follows = self.entry.routing.follow;
+                let (routing, mut told) = self.entry.routing.settled(self.entry.pushed.as_ref());
+                // what the profile leaves out is the server's; followed, it
+                // is settled already, with what was left out of it
+                let dns = if routing.dns_servers.is_empty() && !follows {
                     self.entry.pushed.as_ref().map(|p| p.dns.clone()).unwrap_or_default()
                 } else {
                     routing.dns_servers.clone()
                 };
-                let (actions, warnings) = apply::connect(&self.entry.id, routing, &dns, &iface, &table);
-                self.update(|i| i.warnings = warnings);
+                let (actions, warnings) = apply::connect(&self.entry.id, &routing, &dns, &iface, &table);
+                told.extend(warnings);
+                self.update(|i| i.warnings = told);
                 actions
             };
             let warnings = self.execute(actions).await;
@@ -1571,6 +1575,25 @@ pub mod tests {
         assert!(s.discovery && s.routes.is_empty());
         assert_eq!(s.pushed.unwrap().routes, ["10.99.0.0/16".parse().unwrap()]);
         assert!(f.net.state().done.is_empty());
+    }
+
+    #[tokio::test]
+    async fn follows_the_servers_offer_when_told_to() {
+        let f = fixture();
+        let follow = Routing { follow: true, ..Default::default() };
+        f.mgr.connect("acme".into(), "Acme".into(), follow, request("pw")).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert!(!s.discovery && s.warnings.is_empty(), "{:?}", s.warnings);
+        // the offered network holds the offered DNS server: no route of its own
+        assert_eq!(s.routes, ["10.99.0.0/16".parse().unwrap()]);
+        assert_eq!(s.dns_domains, ["sim.example"]);
+        let dns = f.net.state().dns.get("tunneldeck-acme").cloned().unwrap();
+        assert_eq!(dns.servers, [Ipv4Addr::new(10, 99, 0, 53)]);
+
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+        assert!(f.net.state().dns.is_empty());
+        assert!(!f.net.state().table.routes.iter().any(|r| r.dest == "10.99.0.0/16".parse().unwrap()));
     }
 
     #[tokio::test]

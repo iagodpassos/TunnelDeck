@@ -75,6 +75,7 @@ public:
     // shown beside a secret that is kept
     Ui::Button *forgetButton(const QString &field) const { return m_forgetButtons.value(field); }
     Ui::Switch *primarySwitch() const { return m_primary; }
+    Ui::Switch *followSwitch() const { return m_follow; }
     KeepUpEditor *keepUpEditor() const { return m_keepUp; }
     Ui::Segmented *stackChoice() const { return m_stackChoice; }
     Ui::Button *saveButton() const { return m_save; }
@@ -162,6 +163,7 @@ private:
     Ui::Text *m_subtitle = nullptr;
     Ui::Segmented *m_stackChoice = nullptr;
     Ui::Switch *m_primary = nullptr;
+    Ui::Switch *m_follow = nullptr;
     Ui::Switch *m_browserAgent = nullptr;
     KeepUpEditor *m_keepUp = nullptr;
     Ui::Button *m_check = nullptr;

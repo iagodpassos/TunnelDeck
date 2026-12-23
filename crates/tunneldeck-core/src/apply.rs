@@ -12,6 +12,7 @@ use std::net::Ipv4Addr;
 use serde::{Deserialize, Serialize};
 
 use crate::cidr::Ipv4Cidr;
+use crate::openvpn::push::Pushed;
 use crate::preflight::MIN_PREFIX;
 use crate::routes::{Gateway, RouteSnapshot};
 use crate::validate::{self, Invalid};
@@ -46,11 +47,64 @@ pub struct Routing {
     /// Hosts that never go through a tunnel (the settings').
     #[serde(default)]
     pub always_local: Vec<Ipv4Addr>,
+    /// The networks are the ones the server offers, and so is the DNS the
+    /// profile does not give. `routes` stays empty.
+    #[serde(default)]
+    pub follow: bool,
 }
 
 impl Routing {
     pub fn is_discovery(&self) -> bool {
-        self.routes.is_empty()
+        self.routes.is_empty() && !self.follow
+    }
+
+    /// What to apply once the server's offer is known: this, or what the
+    /// server offered when it is followed. An offer is the word of a server
+    /// the user chose, and still not trusted: the limits of a profile hold
+    /// for it, and what is left out is told.
+    pub fn settled(&self, offer: Option<&Pushed>) -> (Routing, Vec<Warning>) {
+        if !self.follow {
+            return (self.clone(), Vec::new());
+        }
+        let mut out = Routing { follow: false, ..self.clone() };
+        let mut warnings = Vec::new();
+        let Some(offer) = offer else {
+            return (out, vec![Warning::NothingOffered]);
+        };
+        let mut left_out = 0;
+        for dest in &offer.routes {
+            if dest.prefix() < MIN_PREFIX {
+                warnings.push(Warning::TooBroad { dest: *dest });
+            } else if out.routes.len() == MAX_ROUTES {
+                left_out += 1;
+            } else if !out.routes.contains(dest) {
+                out.routes.push(*dest);
+            }
+        }
+        if left_out > 0 {
+            warnings.push(Warning::TooMany { left_out });
+        }
+        if offer.redirect_gateway {
+            warnings.push(Warning::AllTraffic);
+        } else if out.routes.is_empty() {
+            warnings.push(Warning::NothingOffered);
+        }
+        if out.dns_servers.is_empty() {
+            out.dns_servers = offer.dns.iter().copied().take(MAX_DNS_SERVERS).collect();
+        }
+        if out.dns_domains.is_empty() {
+            let valid = offer.domains.iter().filter(|d| validate::domain(d).is_ok());
+            out.dns_domains = valid.take(MAX_DOMAINS).cloned().collect();
+        }
+        // servers for no domain in particular would have to answer for every
+        // name, and the DNS of the physical network is never taken over
+        if out.dns_domains.is_empty() && !out.dns_servers.is_empty() {
+            out.dns_servers.clear();
+            if !out.routes.is_empty() {
+                warnings.push(Warning::DnsForNoDomain);
+            }
+        }
+        (out, warnings)
     }
 
     /// The service checks again everything the client checked.
@@ -67,6 +121,9 @@ impl Routing {
         }
         if self.dns_domains.len() > MAX_DOMAINS {
             return too_many("DNS domains", MAX_DOMAINS);
+        }
+        if self.follow && !self.routes.is_empty() {
+            return Err(Invalid { what: "routes", reason: "given, when the server's are to be followed".into() });
         }
         for cidr in self.routes.iter().chain(&self.exclude) {
             if cidr.prefix() < MIN_PREFIX {
@@ -177,6 +234,16 @@ pub enum Warning {
     NoDnsServers,
     /// The system refused a step.
     NotApplied { action: Action, reason: String },
+    /// Followed, the server offered no network.
+    NothingOffered,
+    /// Followed, the server offered a network broader than a profile may have.
+    TooBroad { dest: Ipv4Cidr },
+    /// Followed, the server offered more networks than a profile may have.
+    TooMany { left_out: usize },
+    /// Followed, the server asked for all the traffic.
+    AllTraffic,
+    /// Followed, the server offered DNS servers and no domain for them.
+    DnsForNoDomain,
 }
 
 impl std::fmt::Display for Action {
@@ -215,6 +282,17 @@ impl std::fmt::Display for Warning {
             Warning::NoGateway { dest } => write!(f, "{dest} could not be kept local: no gateway"),
             Warning::NoDnsServers => f.write_str("no DNS server for the tunnel's domains: their names will not resolve"),
             Warning::NotApplied { action, reason } => write!(f, "{action}: {reason}"),
+            Warning::NothingOffered => f.write_str("the server offered no network: nothing goes through the tunnel"),
+            Warning::TooBroad { dest } => write!(f, "{dest}, which the server offered, is too broad and was left out"),
+            Warning::TooMany { left_out } => {
+                write!(f, "the server offered more than {MAX_ROUTES} networks: {left_out} were left out")
+            }
+            Warning::AllTraffic => {
+                f.write_str("the server asks for all the traffic, which is not followed: only its networks are")
+            }
+            Warning::DnsForNoDomain => {
+                f.write_str("the server offered DNS servers for no domain in particular: they are not used")
+            }
         }
     }
 }
@@ -400,6 +478,7 @@ mod tests {
             dns_domains: vec!["corp.example".into()],
             dns_match_only: false,
             always_local: vec![ip("192.168.0.9"), ip("203.0.113.7")],
+            follow: false,
         }
     }
 
@@ -474,6 +553,70 @@ mod tests {
     fn discovery_changes_nothing() {
         let r = Routing { dns_domains: vec!["corp.example".into()], ..Default::default() };
         assert_eq!(connect("acme", &r, &[ip("10.0.0.1")], "utun9", &sample()), (vec![], vec![]));
+    }
+
+    #[test]
+    fn follows_what_the_server_offers() {
+        let follow = Routing { follow: true, always_local: vec![ip("10.20.0.9")], ..Default::default() };
+        assert!(!follow.is_discovery());
+        let offer = Pushed {
+            routes: vec![cidr("10.20.0.0/16"), cidr("10.20.0.0/16"), cidr("172.20.0.0/16")],
+            dns: vec![ip("10.20.0.10")],
+            domains: vec!["corp.example".into(), "bad..name".into()],
+            redirect_gateway: false,
+        };
+        let (settled, warnings) = follow.settled(Some(&offer));
+        assert_eq!(warnings, []);
+        assert_eq!(settled.routes, [cidr("10.20.0.0/16"), cidr("172.20.0.0/16")]);
+        assert_eq!(settled.dns_servers, [ip("10.20.0.10")]);
+        assert_eq!(settled.dns_domains, ["corp.example"]);
+        assert!(!settled.follow && settled.validate().is_ok());
+        // and from there on it is a profile like any other
+        let table = sample();
+        let (actions, _) = connect("acme", &settled, &settled.dns_servers, "utun9", &table);
+        assert!(actions.contains(&Action::AddRoute { dest: cidr("172.20.0.0/16"), iface: "utun9".into() }));
+        assert!(actions.contains(&Action::AddPin { dest: cidr("10.20.0.9/32"), gateway: ip("192.168.50.1") }));
+        assert!(actions.iter().any(|a| matches!(a, Action::SetDns(d) if d.domains == ["corp.example"])));
+
+        // the profile's DNS wins over the offered one
+        let own =
+            Routing { dns_servers: vec![ip("10.9.9.9")], dns_domains: vec!["own.example".into()], ..follow.clone() };
+        let (settled, _) = own.settled(Some(&offer));
+        assert_eq!(settled.dns_servers, [ip("10.9.9.9")]);
+        assert_eq!(settled.dns_domains, ["own.example"]);
+
+        // a profile that does not follow is what it was
+        let fixed = routing();
+        assert_eq!(fixed.settled(Some(&offer)), (fixed.clone(), vec![]));
+    }
+
+    #[test]
+    fn an_offer_is_held_to_a_profiles_limits() {
+        let follow = Routing { follow: true, ..Default::default() };
+        assert_eq!(follow.settled(None).1, [Warning::NothingOffered]);
+        assert_eq!(follow.settled(Some(&Pushed::default())).1, [Warning::NothingOffered]);
+
+        let net = |n: usize| cidr(&format!("10.{}.{}.0/24", n / 256, n % 256));
+        let mut many: Vec<Ipv4Cidr> = (0..MAX_ROUTES + 3).map(net).collect();
+        many.insert(0, cidr("8.0.0.0/5"));
+        let offer = Pushed { routes: many, dns: vec![ip("10.0.0.53")], domains: vec![], redirect_gateway: true };
+        let (settled, warnings) = follow.settled(Some(&offer));
+        assert_eq!(settled.routes.len(), MAX_ROUTES);
+        // servers with no domain would answer for every name
+        assert!(settled.dns_servers.is_empty() && settled.dns_domains.is_empty());
+        assert_eq!(
+            warnings,
+            [
+                Warning::TooBroad { dest: cidr("8.0.0.0/5") },
+                Warning::TooMany { left_out: 3 },
+                Warning::AllTraffic,
+                Warning::DnsForNoDomain,
+            ]
+        );
+        assert!(settled.validate().is_ok());
+
+        let both = Routing { routes: vec![cidr("10.0.0.0/24")], follow: true, ..Default::default() };
+        assert!(both.validate().is_err());
     }
 
     #[test]

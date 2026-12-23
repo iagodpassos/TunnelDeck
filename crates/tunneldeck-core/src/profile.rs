@@ -138,8 +138,28 @@ pub struct Profile {
     pub aliases: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_up: Option<KeepUp>,
+    #[serde(default, skip_serializing_if = "RoutingMode::is_manual")]
+    pub routing: RoutingMode,
     #[serde(flatten)]
     pub params: StackParams,
+}
+
+/// Whose word it is, what goes through the tunnel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoutingMode {
+    /// The networks the credentials list; none is discovery.
+    #[default]
+    Manual,
+    /// The networks the server offers, for someone who was given an address
+    /// and a password and no list of networks.
+    Automatic,
+}
+
+impl RoutingMode {
+    fn is_manual(&self) -> bool {
+        *self == RoutingMode::Manual
+    }
 }
 
 /// The hours a connection is kept up in: the app connects it again when it
@@ -359,6 +379,7 @@ mod tests {
             credential: op("VPN"),
             aliases: BTreeMap::new(),
             keep_up: None,
+            routing: Default::default(),
             params,
         }
     }

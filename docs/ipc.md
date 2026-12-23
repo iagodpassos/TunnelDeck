@@ -154,6 +154,15 @@ down (see [security.md](security.md#the-history-of-the-connections)):
 
 - `routes` empty is discovery: the tunnel comes up and nothing is applied,
   so that `pushed` shows what the server offers.
+- `follow` (protocol 10, default false) takes the server's word instead:
+  the networks applied are the ones it offers, and so are the DNS servers
+  and domains the request does not give. `routes` must be empty. The offer
+  is held to what a request may ask: a network broader than /8 is left
+  out, as are those past the 256th, DNS servers with no domain are not
+  used, and a server that asks for all the traffic gets its networks only.
+  Each of those is a warning of the session. A profile asks for it with
+  `"routing": "automatic"`, and then the `routes` of its credentials are
+  not read.
 - `dns_servers` empty takes the ones the server pushes; for Cisco,
   `dns_domains` empty takes its domains too.
 - `dns_match_only` (default false) keeps the domains out of the system's
@@ -256,7 +265,7 @@ matched by label, then by id; a profile's `aliases` may name them otherwise):
 | FortiGate SSL | `host`, `port` (443 when empty), `username`, `password`, `trusted_cert` (SHA-256 digests of certificates to accept when the system does not trust the gateway's), `realm` |
 | IPsec | `host`, `host_backup` (tried when `host` does not answer), `username`, `password`, `psk`, `local_id` (the identity to show first, when it is not the username), `subnet` (the networks behind the gateway); the proposals are the profile's `ike` and `esp`, and the IKE version its `ike_version` |
 | Cisco | `username`, `password` (to fill in the login page) |
-| All | `routes`, `routes_exclude`, `dns_servers`, `dns_domain`: lists, separated by spaces or commas; no `routes` is discovery; for Cisco, no `dns_domain` takes the gateway's domains |
+| All | `routes`, `routes_exclude`, `dns_servers`, `dns_domain`: lists, separated by spaces or commas; no `routes` is discovery, unless the profile's `routing` is `automatic`; for Cisco, no `dns_domain` takes the gateway's domains |
 
 ### Where the credentials are
 

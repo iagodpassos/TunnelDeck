@@ -2299,6 +2299,8 @@ private slots:
         port->selectAll();
         QTest::keyClick(port, Qt::Key_Backspace);
         form.primarySwitch()->click();
+        QVERIFY(!form.followSwitch()->isChecked());
+        form.followSwitch()->click();
         QSignalSpy saved(&form, &ProfileForm::saved);
         QVERIFY(form.save());
         QCOMPARE(saved.size(), 1);
@@ -2307,6 +2309,7 @@ private slots:
         QCOMPARE(replacing, u"acme"_s);
         QCOMPARE(sent[u"name"_s].toString(), u"Acme Corp"_s);
         QVERIFY(sent[u"primary"_s].toBool());
+        QCOMPARE(sent[u"routing"_s].toString(), u"automatic"_s);
         QVERIFY(!sent.contains(u"aliases"_s));
         QCOMPARE(sent[u"stack"_s].toString(), u"forti"_s);
         const QJsonObject cred = sent[u"credential"_s].toObject();
@@ -2323,6 +2326,8 @@ private slots:
         QTest::keyClicks(form.field(u"usergroup"_s)->edit(), u"2"_s);
         QVERIFY(form.save());
         QCOMPARE(store.puts.last().first[u"saml_engine"_s].toString(), u"native"_s);
+        // and a profile that lists its networks says nothing of it
+        QVERIFY(!store.puts.last().first.contains(u"routing"_s));
         QCOMPARE(store.puts.last().first[u"usergroup"_s].toString(), u"STAFF2"_s);
 
         // a profile gone from the file is no longer shown

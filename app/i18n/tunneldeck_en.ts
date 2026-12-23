@@ -1692,6 +1692,22 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>Networks from the server</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>What goes through the tunnel is what the server offers: its networks, and its DNS for its domains. A list of routes is then not read.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Automatic</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the networks the server offers</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>This Computer</source>
             <translation type="unfinished" />
         </message>
@@ -2565,6 +2581,26 @@
         </message>
         <message>
             <source>%1 could not be kept local: no gateway</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the server offered no network: nothing goes through the tunnel</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1, which the server offered, is too broad and was left out</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the server offered more than %1 networks: %2 were left out</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the server asks for all the traffic, which is not followed: only its networks are</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the server offered DNS servers for no domain in particular: they are not used</source>
             <translation type="unfinished" />
         </message>
         <message>

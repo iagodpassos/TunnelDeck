@@ -82,6 +82,12 @@ const char *const Texts[] = {
     QT_TRANSLATE_NOOP("ServiceText", "no DNS server for the tunnel's domains: their names will not resolve"),
     QT_TRANSLATE_NOOP("ServiceText", "%1 already goes through %2, and stays there"),
     QT_TRANSLATE_NOOP("ServiceText", "%1 could not be kept local: no gateway"),
+    QT_TRANSLATE_NOOP("ServiceText", "the server offered no network: nothing goes through the tunnel"),
+    QT_TRANSLATE_NOOP("ServiceText", "%1, which the server offered, is too broad and was left out"),
+    QT_TRANSLATE_NOOP("ServiceText", "the server offered more than %1 networks: %2 were left out"),
+    QT_TRANSLATE_NOOP("ServiceText",
+                      "the server asks for all the traffic, which is not followed: only its networks are"),
+    QT_TRANSLATE_NOOP("ServiceText", "the server offered DNS servers for no domain in particular: they are not used"),
     // what dead tunnels left behind
     QT_TRANSLATE_NOOP("ServiceText", "a resolver is bound to %1, which is gone"),
     QT_TRANSLATE_NOOP("ServiceText", "session file of %1 points to %2, which is gone"),
