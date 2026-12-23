@@ -135,10 +135,16 @@ fn dns_dict(dns: &DnsSetting) -> Result<CFDictionary> {
         CFArray::from_CFTypes(&items).as_CFType()
     };
     let servers: Vec<String> = dns.servers.iter().map(ToString::to_string).collect();
+    let mut matched = dns.domains.clone();
+    if dns.all {
+        // the empty domain is every name: configd makes a resolver with no
+        // domain of it, beside the network's own
+        matched.push(String::new());
+    }
     let mut pairs: Vec<(CFString, CFType)> = vec![
         (CFString::new("ServerAddresses"), strings(&servers)),
         // a resolver for these domains only; the rest of the DNS is untouched
-        (CFString::new("SupplementalMatchDomains"), strings(&dns.domains)),
+        (CFString::new("SupplementalMatchDomains"), strings(&matched)),
         // who owns it, for the audit to tell a live entry from a dead one
         (CFString::new("TunnelDeckInterface"), CFString::new(iface_name(&dns.iface)?).as_CFType()),
     ];
@@ -149,6 +155,10 @@ fn dns_dict(dns: &DnsSetting) -> Result<CFDictionary> {
     } else {
         // the system's search list takes them in
         pairs.push((CFString::new("SearchDomains"), strings(&dns.domains)));
+    }
+    if dns.all {
+        // ahead of the network's own resolver, which has the default order
+        pairs.push((CFString::new("SearchOrder"), CFNumber::from(1).as_CFType()));
     }
     Ok(CFDictionary::from_CFType_pairs(&pairs).to_untyped())
 }
@@ -190,6 +200,7 @@ mod tests {
             servers: vec!["10.0.0.53".parse().unwrap()],
             domains: vec!["corp.example".into(), "lab.example".into()],
             match_only: false,
+            all: false,
             iface: "utun9".into(),
         };
         assert_eq!(dns_path(&dns.key).unwrap(), "State:/Network/Service/tunneldeck-acme/DNS");
@@ -215,6 +226,8 @@ mod tests {
         };
         assert_eq!(no_search(&only), Some(1));
         assert_eq!(no_search(&dict), None);
+        let all = dns_dict(&DnsSetting { all: true, ..dns.clone() }).unwrap();
+        assert_eq!(super::super::dns::strings(&all, "SupplementalMatchDomains"), ["corp.example", "lab.example", ""]);
         assert!(dns_dict(&DnsSetting { iface: "utun9\n".into(), ..dns }).is_err());
     }
 }

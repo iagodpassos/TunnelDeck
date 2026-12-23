@@ -204,6 +204,7 @@ impl Session {
                     self.fail(format!("cannot configure {iface}: {e}"));
                     return false;
                 }
+                self.servers = hook.gateway.into_iter().collect();
                 let pushed = hook.pushed();
                 self.entry.pushed = Some(pushed.clone());
                 self.update(|i| i.pushed = Some(pushed));

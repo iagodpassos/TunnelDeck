@@ -357,6 +357,29 @@ history can be switched off, which keeps what is written, and erased, in
 the settings or with `tunneldeckctl history`; both are written down in it
 as well. Removing the service leaves the history where it is.
 
+## What a server may ask for
+
+A profile lists its networks, and then nothing a server says changes what
+goes through the tunnel. A profile whose routing is automatic takes the
+server's word instead, for someone who was given an address and a password
+and no list. That word is still held to what a profile may ask: at most
+256 networks, none broader than /8, IPv4 only, and DNS servers only for
+the domains that come with them. What is left out is shown as a warning.
+
+A server may also ask for all the traffic, and an automatic profile gives
+it (a profile can ask for it by itself too). The default route is never
+replaced: two routes, 0.0.0.0/1 and 128.0.0.0/1, go through the tunnel,
+the server keeps a route through the physical gateway, and the tunnel's
+DNS answers for every name. The local network, the hosts kept local and
+the networks of other connections stay where they are, and one connection
+has all the traffic at a time. Know that:
+
+- the server then sees, and can answer, every name the computer looks up
+  and every connection it makes that is not encrypted end to end;
+- IPv6 is not carried: on a network with IPv6, what is reached over it
+  goes outside the tunnel;
+- a program bound to a physical interface goes outside the tunnel.
+
 ## Looking for a new version
 
 The app can say when a newer TunnelDeck came out. It is off until the user

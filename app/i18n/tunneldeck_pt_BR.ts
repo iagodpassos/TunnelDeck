@@ -2596,8 +2596,8 @@
             <translation>o servidor ofereceu mais de %1 redes: %2 ficaram de fora</translation>
         </message>
         <message>
-            <source>the server asks for all the traffic, which is not followed: only its networks are</source>
-            <translation>o servidor pede todo o tráfego, o que não é seguido: só as redes dele são</translation>
+            <source>the server's address is not known, so not all the traffic goes through the tunnel</source>
+            <translation>o endereço do servidor não é conhecido, então nem todo o tráfego passa pelo túnel</translation>
         </message>
         <message>
             <source>the server offered DNS servers for no domain in particular: they are not used</source>

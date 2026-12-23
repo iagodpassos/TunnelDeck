@@ -154,6 +154,8 @@ pub enum RoutingMode {
     /// The networks the server offers, for someone who was given an address
     /// and a password and no list of networks.
     Automatic,
+    /// Everything, whatever the server offers, and the listed networks.
+    All,
 }
 
 impl RoutingMode {

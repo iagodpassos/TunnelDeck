@@ -332,6 +332,7 @@ impl Session {
                 eprintln!("{}: journal: {e}", self.entry.id);
             }
         }
+        self.servers = sa.remote_host.into_iter().collect();
         let pushed = sa.pushed();
         self.entry.pushed = Some(pushed.clone());
         self.update(|i| i.pushed = Some(pushed));

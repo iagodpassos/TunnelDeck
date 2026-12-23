@@ -51,11 +51,16 @@ pub struct Routing {
     /// profile does not give. `routes` stays empty.
     #[serde(default)]
     pub follow: bool,
+    /// Everything goes through the tunnel but the local network, the hosts
+    /// kept local and what other tunnels have: asked for by the profile, or
+    /// by the server when it is followed.
+    #[serde(default)]
+    pub all_traffic: bool,
 }
 
 impl Routing {
     pub fn is_discovery(&self) -> bool {
-        self.routes.is_empty() && !self.follow
+        self.routes.is_empty() && !self.follow && !self.all_traffic
     }
 
     /// What to apply once the server's offer is known: this, or what the
@@ -84,9 +89,8 @@ impl Routing {
         if left_out > 0 {
             warnings.push(Warning::TooMany { left_out });
         }
-        if offer.redirect_gateway {
-            warnings.push(Warning::AllTraffic);
-        } else if out.routes.is_empty() {
+        out.all_traffic |= offer.redirect_gateway;
+        if out.routes.is_empty() && !out.all_traffic {
             warnings.push(Warning::NothingOffered);
         }
         if out.dns_servers.is_empty() {
@@ -97,8 +101,9 @@ impl Routing {
             out.dns_domains = valid.take(MAX_DOMAINS).cloned().collect();
         }
         // servers for no domain in particular would have to answer for every
-        // name, and the DNS of the physical network is never taken over
-        if out.dns_domains.is_empty() && !out.dns_servers.is_empty() {
+        // name, and the DNS of the physical network is only taken over with
+        // all the traffic
+        if out.dns_domains.is_empty() && !out.dns_servers.is_empty() && !out.all_traffic {
             out.dns_servers.clear();
             if !out.routes.is_empty() {
                 warnings.push(Warning::DnsForNoDomain);
@@ -149,6 +154,9 @@ pub struct DnsSetting {
     /// Not searched as well.
     #[serde(default)]
     pub match_only: bool,
+    /// For every name, not only those of `domains`: with all the traffic.
+    #[serde(default)]
+    pub all: bool,
     /// The tunnel, to tell a live entry from one left behind.
     pub iface: String,
 }
@@ -240,8 +248,9 @@ pub enum Warning {
     TooBroad { dest: Ipv4Cidr },
     /// Followed, the server offered more networks than a profile may have.
     TooMany { left_out: usize },
-    /// Followed, the server asked for all the traffic.
-    AllTraffic,
+    /// All the traffic was to go through the tunnel, and where the server
+    /// is could not be told: its own packets would go in as well.
+    NoServerAddress,
     /// Followed, the server offered DNS servers and no domain for them.
     DnsForNoDomain,
 }
@@ -253,6 +262,7 @@ impl std::fmt::Display for Action {
             Action::DeleteRoute { dest, iface } => write!(f, "removing the route {dest} through {iface}"),
             Action::AddPin { dest, gateway } => write!(f, "keeping {dest} local through {gateway}"),
             Action::DeletePin { dest, gateway } => write!(f, "removing the local route {dest} through {gateway}"),
+            Action::SetDns(dns) if dns.all => f.write_str("DNS for every name"),
             Action::SetDns(dns) => write!(f, "DNS for {}", dns.domains.join(", ")),
             Action::RemoveDns { .. } => f.write_str("removing the DNS entry"),
             Action::FlushDnsCache => f.write_str("flushing the DNS cache"),
@@ -287,8 +297,8 @@ impl std::fmt::Display for Warning {
             Warning::TooMany { left_out } => {
                 write!(f, "the server offered more than {MAX_ROUTES} networks: {left_out} were left out")
             }
-            Warning::AllTraffic => {
-                f.write_str("the server asks for all the traffic, which is not followed: only its networks are")
+            Warning::NoServerAddress => {
+                f.write_str("the server's address is not known, so not all the traffic goes through the tunnel")
             }
             Warning::DnsForNoDomain => {
                 f.write_str("the server offered DNS servers for no domain in particular: they are not used")
@@ -301,6 +311,12 @@ pub fn dns_key(id: &str) -> String {
     format!("{DNS_KEY_PREFIX}{id}")
 }
 
+/// 0.0.0.0/1 and 128.0.0.0/1.
+pub fn halves() -> [Ipv4Cidr; 2] {
+    [Ipv4Addr::new(0, 0, 0, 0), Ipv4Addr::new(128, 0, 0, 0)]
+        .map(|a| Ipv4Cidr::new(a, 1).expect("a network of its prefix"))
+}
+
 fn physical_gateway(table: &RouteSnapshot) -> Option<Ipv4Addr> {
     match table.physical_default()?.gateway {
         Gateway::Addr(gw) => Some(gw),
@@ -310,16 +326,60 @@ fn physical_gateway(table: &RouteSnapshot) -> Option<Ipv4Addr> {
 
 /// The steps that apply a connection's routing once its tunnel is up on
 /// `iface`. `dns_servers` are the profile's, or else the server's.
+///
+/// `servers` is where the tunnel itself goes to, when that is known: with
+/// all the traffic they are kept out of it.
 pub fn connect(
     id: &str,
     routing: &Routing,
     dns_servers: &[Ipv4Addr],
+    servers: &[Ipv4Addr],
     iface: &str,
     table: &RouteSnapshot,
 ) -> (Vec<Action>, Vec<Warning>) {
     let (mut actions, mut warnings) = (Vec::new(), Vec::new());
     if routing.is_discovery() {
         return (actions, warnings);
+    }
+    // All the traffic is the two halves of the address space: more specific
+    // than the default route, which stays as it is and comes back by itself,
+    // and less than anything else, so the local network and the networks of
+    // other tunnels stay where they are.
+    let mut all = routing.all_traffic;
+    if all {
+        let theirs = halves().into_iter().find_map(|half| {
+            table.exact(&half).into_iter().find(|r| r.iface != iface).map(|r| (half, r.iface.clone()))
+        });
+        if let Some((dest, owner)) = theirs {
+            // one tunnel has everything at a time
+            warnings.push(Warning::Taken { dest, owner });
+            all = false;
+        } else if servers.is_empty() {
+            warnings.push(Warning::NoServerAddress);
+            all = false;
+        }
+    }
+    if all {
+        // first of all: what carries the tunnel must not go into it. Only
+        // a server reached by the default route needs it; a network of its
+        // own (the local one, another tunnel's) wins over the halves anyway.
+        let mut pins = Vec::new();
+        for server in servers {
+            if table.lookup(*server).is_some_and(|r| !r.dest.is_default()) {
+                continue;
+            }
+            let dest = Ipv4Cidr::host(*server);
+            match physical_gateway(table) {
+                Some(gateway) => pins.push(Action::AddPin { dest, gateway }),
+                None => {
+                    warnings.push(Warning::NoGateway { dest });
+                    all = false;
+                }
+            }
+        }
+        if all {
+            actions.extend(pins);
+        }
     }
     let mut tunneled: Vec<Ipv4Cidr> = Vec::new();
     let mut add = |dest: Ipv4Cidr, actions: &mut Vec<Action>, warnings: &mut Vec<Warning>| {
@@ -339,6 +399,11 @@ pub fn connect(
     for dest in &routing.routes {
         add(*dest, &mut actions, &mut warnings);
     }
+    if all {
+        for half in halves() {
+            add(half, &mut actions, &mut warnings);
+        }
+    }
     // Each server gets a route of its own, or a broader VPN's catch-all
     // (all of RFC1918, say) would take its queries.
     for server in dns_servers {
@@ -350,7 +415,7 @@ pub fn connect(
     let local_hosts = routing
         .always_local
         .iter()
-        .filter(|host| routing.routes.iter().any(|r| r.contains_addr(**host)))
+        .filter(|host| all || routing.routes.iter().any(|r| r.contains_addr(**host)))
         .map(|host| Ipv4Cidr::host(*host));
     let gateway = physical_gateway(table);
     for dest in routing.exclude.iter().copied().chain(local_hosts) {
@@ -370,7 +435,9 @@ pub fn connect(
         }
     }
 
-    if !routing.dns_domains.is_empty() {
+    // with all the traffic the tunnel's DNS answers for every name, when the
+    // tunnel has one: the network's own may not be reachable from the far end
+    if !routing.dns_domains.is_empty() || (all && !dns_servers.is_empty()) {
         if dns_servers.is_empty() {
             warnings.push(Warning::NoDnsServers);
         } else {
@@ -379,6 +446,7 @@ pub fn connect(
                 servers: dns_servers.to_vec(),
                 domains: routing.dns_domains.clone(),
                 match_only: routing.dns_match_only,
+                all,
                 iface: iface.into(),
             }));
             actions.push(Action::FlushDnsCache);
@@ -479,6 +547,7 @@ mod tests {
             dns_match_only: false,
             always_local: vec![ip("192.168.0.9"), ip("203.0.113.7")],
             follow: false,
+            all_traffic: false,
         }
     }
 
@@ -506,7 +575,8 @@ mod tests {
     #[test]
     fn applies_routes_pins_and_dns() {
         let table = sample();
-        let (actions, warnings) = connect("acme", &routing(), &[ip("10.20.0.10"), ip("172.31.0.2")], "utun9", &table);
+        let dns = [ip("10.20.0.10"), ip("172.31.0.2")];
+        let (actions, warnings) = connect("acme", &routing(), &dns, &[], "utun9", &table);
         assert_eq!(warnings, []);
         let gw = ip("192.168.50.1");
         assert_eq!(
@@ -525,20 +595,21 @@ mod tests {
                     servers: vec![ip("10.20.0.10"), ip("172.31.0.2")],
                     domains: vec!["corp.example".into()],
                     match_only: false,
+                    all: false,
                     iface: "utun9".into(),
                 }),
                 Action::FlushDnsCache,
             ]
         );
         let only = Routing { dns_match_only: true, ..routing() };
-        let (actions, _) = connect("acme", &only, &[ip("10.20.0.10")], "utun9", &table);
+        let (actions, _) = connect("acme", &only, &[ip("10.20.0.10")], &[], "utun9", &table);
         assert!(actions.iter().any(|a| matches!(a, Action::SetDns(d) if d.match_only)));
     }
 
     #[test]
     fn never_takes_another_interfaces_network() {
         let r = Routing { routes: vec![cidr("10.99.1.0/24"), cidr("192.168.77.5/32")], ..Default::default() };
-        let (actions, warnings) = connect("acme", &r, &[], "utun9", &sample());
+        let (actions, warnings) = connect("acme", &r, &[], &[], "utun9", &sample());
         assert_eq!(actions, []);
         assert_eq!(
             warnings,
@@ -552,7 +623,7 @@ mod tests {
     #[test]
     fn discovery_changes_nothing() {
         let r = Routing { dns_domains: vec!["corp.example".into()], ..Default::default() };
-        assert_eq!(connect("acme", &r, &[ip("10.0.0.1")], "utun9", &sample()), (vec![], vec![]));
+        assert_eq!(connect("acme", &r, &[ip("10.0.0.1")], &[], "utun9", &sample()), (vec![], vec![]));
     }
 
     #[test]
@@ -573,7 +644,7 @@ mod tests {
         assert!(!settled.follow && settled.validate().is_ok());
         // and from there on it is a profile like any other
         let table = sample();
-        let (actions, _) = connect("acme", &settled, &settled.dns_servers, "utun9", &table);
+        let (actions, _) = connect("acme", &settled, &settled.dns_servers, &[], "utun9", &table);
         assert!(actions.contains(&Action::AddRoute { dest: cidr("172.20.0.0/16"), iface: "utun9".into() }));
         assert!(actions.contains(&Action::AddPin { dest: cidr("10.20.0.9/32"), gateway: ip("192.168.50.1") }));
         assert!(actions.iter().any(|a| matches!(a, Action::SetDns(d) if d.domains == ["corp.example"])));
@@ -602,17 +673,18 @@ mod tests {
         let offer = Pushed { routes: many, dns: vec![ip("10.0.0.53")], domains: vec![], redirect_gateway: true };
         let (settled, warnings) = follow.settled(Some(&offer));
         assert_eq!(settled.routes.len(), MAX_ROUTES);
-        // servers with no domain would answer for every name
-        assert!(settled.dns_servers.is_empty() && settled.dns_domains.is_empty());
         assert_eq!(
             warnings,
             [
                 Warning::TooBroad { dest: cidr("8.0.0.0/5") },
                 Warning::TooMany { left_out: 3 },
-                Warning::AllTraffic,
-                Warning::DnsForNoDomain,
             ]
         );
+        // all the traffic was asked for: the DNS goes with it
+        assert!(settled.all_traffic);
+        assert_eq!(settled.dns_servers, [ip("10.0.0.53")]);
+        let split = Pushed { redirect_gateway: false, ..offer };
+        assert_eq!(follow.settled(Some(&split)).1.last(), Some(&Warning::DnsForNoDomain));
         assert!(settled.validate().is_ok());
 
         let both = Routing { routes: vec![cidr("10.0.0.0/24")], follow: true, ..Default::default() };
@@ -620,10 +692,84 @@ mod tests {
     }
 
     #[test]
+    fn all_the_traffic_is_two_halves_and_the_server_kept_out() {
+        let table = sample();
+        let all = Routing { all_traffic: true, always_local: vec![ip("203.0.113.7")], ..Default::default() };
+        assert!(!all.is_discovery());
+        // 198.51.100.7 goes by the default route; 192.168.50.9 is on the
+        // local network and 10.1.2.3 behind another tunnel: no pin for those
+        let servers = [ip("198.51.100.7"), ip("192.168.50.9"), ip("10.1.2.3")];
+        let (actions, warnings) = connect("acme", &all, &[ip("10.8.0.1")], &servers, "utun9", &table);
+        assert_eq!(warnings, []);
+        let gw = ip("192.168.50.1");
+        assert_eq!(
+            actions,
+            [
+                // before anything goes into the tunnel
+                Action::AddPin { dest: cidr("198.51.100.7/32"), gateway: gw },
+                Action::AddRoute { dest: cidr("0.0.0.0/1"), iface: "utun9".into() },
+                Action::AddRoute { dest: cidr("128.0.0.0/1"), iface: "utun9".into() },
+                // or another tunnel's 10.0.0.0/8 would take the queries
+                Action::AddRoute { dest: cidr("10.8.0.1/32"), iface: "utun9".into() },
+                Action::AddPin { dest: cidr("203.0.113.7/32"), gateway: gw },
+                Action::SetDns(DnsSetting {
+                    key: "tunneldeck-acme".into(),
+                    servers: vec![ip("10.8.0.1")],
+                    domains: vec![],
+                    match_only: false,
+                    all: true,
+                    iface: "utun9".into(),
+                }),
+                Action::FlushDnsCache,
+            ]
+        );
+        // undone like anything else, and the default route was never touched
+        let (mut live, mut applied) = (sample(), Applied::default());
+        run(&mut live, &mut applied, &actions);
+        assert_eq!(live.lookup(ip("8.8.8.8")).unwrap().iface, "utun9");
+        assert_eq!(live.lookup(ip("198.51.100.7")).unwrap().iface, "en0");
+        assert_eq!(live.lookup(ip("10.99.1.5")).unwrap().iface, "utun6");
+        let undo = teardown(&applied, &live);
+        run(&mut live, &mut applied, &undo);
+        assert_eq!(live, sample());
+
+        // no DNS of the tunnel's: the network's own stays
+        let (actions, _) = connect("acme", &all, &[], &servers, "utun9", &table);
+        assert!(!actions.iter().any(|a| matches!(a, Action::SetDns(_))));
+    }
+
+    #[test]
+    fn all_the_traffic_needs_the_server_and_only_one_has_it() {
+        let all = Routing { all_traffic: true, routes: vec![cidr("10.50.0.0/16")], ..Default::default() };
+        // without the server's address only the networks go
+        let (actions, warnings) = connect("acme", &all, &[ip("10.8.0.1")], &[], "utun9", &sample());
+        assert_eq!(warnings, [Warning::NoServerAddress]);
+        assert_eq!(
+            actions,
+            [
+                Action::AddRoute { dest: cidr("10.50.0.0/16"), iface: "utun9".into() },
+                Action::AddRoute { dest: cidr("10.8.0.1/32"), iface: "utun9".into() },
+            ]
+        );
+        // another tunnel has everything already
+        let mut table = sample();
+        table.routes.push(route("0.0.0.0/1", "utun7"));
+        let (actions, warnings) = connect("acme", &all, &[], &[ip("198.51.100.7")], "utun9", &table);
+        assert_eq!(warnings, [Warning::Taken { dest: cidr("0.0.0.0/1"), owner: "utun7".into() }]);
+        assert_eq!(actions, [Action::AddRoute { dest: cidr("10.50.0.0/16"), iface: "utun9".into() }]);
+        // no gateway to keep the server on
+        let mut table = sample();
+        table.routes.retain(|r| !r.dest.is_default());
+        let (actions, warnings) = connect("acme", &all, &[], &[ip("198.51.100.7")], "utun9", &table);
+        assert_eq!(warnings, [Warning::NoGateway { dest: cidr("198.51.100.7/32") }]);
+        assert_eq!(actions.len(), 1);
+    }
+
+    #[test]
     fn warns_when_it_cannot_do_everything() {
         let mut table = sample();
         table.routes.retain(|r| !r.dest.is_default());
-        let (_, warnings) = connect("acme", &routing(), &[], "utun9", &table);
+        let (_, warnings) = connect("acme", &routing(), &[], &[], "utun9", &table);
         assert_eq!(
             warnings,
             [
@@ -638,7 +784,7 @@ mod tests {
     fn undoes_only_its_own() {
         let mut table = sample();
         let mut applied = Applied::default();
-        let (actions, _) = connect("acme", &routing(), &[ip("172.31.0.2")], "utun9", &table);
+        let (actions, _) = connect("acme", &routing(), &[ip("172.31.0.2")], &[], "utun9", &table);
         run(&mut table, &mut applied, &actions);
         let before = sample();
         // someone else took one of the networks meanwhile
@@ -663,7 +809,7 @@ mod tests {
     fn forgets_what_went_with_the_tunnel() {
         let mut table = sample();
         let mut applied = Applied::default();
-        let (actions, _) = connect("acme", &routing(), &[ip("172.31.0.2")], "utun9", &table);
+        let (actions, _) = connect("acme", &routing(), &[ip("172.31.0.2")], &[], "utun9", &table);
         run(&mut table, &mut applied, &actions);
         assert!(!applied.routes.is_empty() && !applied.pins.is_empty());
         // the interface is gone, its routes with it
@@ -682,7 +828,7 @@ mod tests {
     fn puts_back_what_the_network_took() {
         let mut table = sample();
         let mut applied = Applied::default();
-        let (actions, _) = connect("acme", &routing(), &[], "utun9", &table);
+        let (actions, _) = connect("acme", &routing(), &[], &[], "utun9", &table);
         run(&mut table, &mut applied, &actions);
         assert_eq!(reconcile(&applied, &table), []);
 
@@ -724,7 +870,7 @@ mod tests {
     #[test]
     fn the_journal_round_trips() {
         let mut applied = Applied::default();
-        let (actions, _) = connect("acme", &routing(), &[ip("10.20.0.10")], "utun9", &sample());
+        let (actions, _) = connect("acme", &routing(), &[ip("10.20.0.10")], &[], "utun9", &sample());
         for a in &actions {
             applied.record(a);
         }

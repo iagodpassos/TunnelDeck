@@ -158,11 +158,22 @@ down (see [security.md](security.md#the-history-of-the-connections)):
   the networks applied are the ones it offers, and so are the DNS servers
   and domains the request does not give. `routes` must be empty. The offer
   is held to what a request may ask: a network broader than /8 is left
-  out, as are those past the 256th, DNS servers with no domain are not
-  used, and a server that asks for all the traffic gets its networks only.
-  Each of those is a warning of the session. A profile asks for it with
-  `"routing": "automatic"`, and then the `routes` of its credentials are
-  not read.
+  out, as are those past the 256th, and DNS servers with no domain are
+  not used. Each of those is a warning of the session. A server that asks
+  for all the traffic gets it, as with `all_traffic`. A profile asks for
+  it with `"routing": "automatic"`, and then the `routes` of its
+  credentials are not read.
+- `all_traffic` (protocol 10, default false) sends everything through the
+  tunnel: the routes 0.0.0.0/1 and 128.0.0.0/1, which leave the default
+  route as it is and lose to the local network and to the networks of
+  other connections; a route of its own through the physical gateway for
+  the server, when it is reached by the default route; and the tunnel's
+  DNS servers for every name (the entry has `"all": true`). Only one
+  connection has it at a time: the second keeps its networks and gets a
+  warning. When the server's address cannot be told, nothing of it is
+  applied, with a warning. IPv6 is not carried: what the physical network
+  reaches over IPv6 still goes outside the tunnel. A profile asks for it
+  with `"routing": "all"`.
 - `dns_servers` empty takes the ones the server pushes; for Cisco,
   `dns_domains` empty takes its domains too.
 - `dns_match_only` (default false) keeps the domains out of the system's

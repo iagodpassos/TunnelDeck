@@ -2596,7 +2596,7 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>the server asks for all the traffic, which is not followed: only its networks are</source>
+            <source>the server's address is not known, so not all the traffic goes through the tunnel</source>
             <translation type="unfinished" />
         </message>
         <message>

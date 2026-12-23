@@ -86,7 +86,7 @@ const char *const Texts[] = {
     QT_TRANSLATE_NOOP("ServiceText", "%1, which the server offered, is too broad and was left out"),
     QT_TRANSLATE_NOOP("ServiceText", "the server offered more than %1 networks: %2 were left out"),
     QT_TRANSLATE_NOOP("ServiceText",
-                      "the server asks for all the traffic, which is not followed: only its networks are"),
+                      "the server's address is not known, so not all the traffic goes through the tunnel"),
     QT_TRANSLATE_NOOP("ServiceText", "the server offered DNS servers for no domain in particular: they are not used"),
     // what dead tunnels left behind
     QT_TRANSLATE_NOOP("ServiceText", "a resolver is bound to %1, which is gone"),

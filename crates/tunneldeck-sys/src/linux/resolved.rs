@@ -90,11 +90,15 @@ pub fn set(dns: &DnsSetting) -> Result<()> {
     let registry = Path::new(REGISTRY);
     // written down first, like the journal: what is set is always found again
     dns::record(registry, &Own { key: dns.key.clone(), index, iface: iface.to_owned() }).map_err(record_failed)?;
-    let domains: Vec<(&str, bool)> = dns.domains.iter().map(|d| (d.as_str(), dns.match_only)).collect();
+    let mut domains: Vec<(&str, bool)> = dns.domains.iter().map(|d| (d.as_str(), dns.match_only)).collect();
+    if dns.all {
+        // the root, for routing only: every name goes to this link
+        domains.push((".", true));
+    }
     let servers: Vec<(i32, Vec<u8>)> = dns.servers.iter().map(|s| (AF_INET, s.octets().to_vec())).collect();
     let applied = (|| -> zbus::Result<()> {
-        // never the link for every name, not even for a moment
-        manager.call_method("SetLinkDefaultRoute", &(link, false))?;
+        // the link for every name only when all the traffic goes through it
+        manager.call_method("SetLinkDefaultRoute", &(link, dns.all))?;
         manager.call_method("SetLinkLLMNR", &(link, "no"))?;
         manager.call_method("SetLinkMulticastDNS", &(link, "no"))?;
         manager.call_method("SetLinkDomains", &(link, &domains))?;
@@ -221,6 +225,7 @@ mod tests {
                 servers: vec![Ipv4Addr::new(192, 0, 2, 53)],
                 domains: vec!["corp.example".into(), "lab.example".into()],
                 match_only: true,
+                all: false,
                 iface: link.into(),
             };
             set(&dns).unwrap();

@@ -554,6 +554,9 @@ struct Session {
     backup_gateway: Option<String>,
     address: Option<Ipv4Addr>,
     was_up: bool,
+    /// Where the tunnel itself goes to, as its program tells: kept out of
+    /// the tunnel when all the traffic goes in.
+    servers: Vec<Ipv4Addr>,
 }
 
 impl Session {
@@ -584,6 +587,7 @@ impl Session {
             gateway: None,
             backup_gateway: None,
             address: None,
+            servers: Vec::new(),
             was_up: false,
         }
     }
@@ -1210,6 +1214,9 @@ impl Session {
             StateName::Connected => {
                 if let Some(remote) = state.remote {
                     self.gateway = Some(remote.to_string());
+                    if let std::net::IpAddr::V4(remote) = remote {
+                        self.servers = vec![remote];
+                    }
                 }
                 self.on_connected(state.local).await
             }
@@ -1272,7 +1279,8 @@ impl Session {
                 } else {
                     routing.dns_servers.clone()
                 };
-                let (actions, warnings) = apply::connect(&self.entry.id, &routing, &dns, &iface, &table);
+                let servers = if routing.all_traffic { self.servers().await } else { Vec::new() };
+                let (actions, warnings) = apply::connect(&self.entry.id, &routing, &dns, &servers, &iface, &table);
                 told.extend(warnings);
                 self.update(|i| i.warnings = told);
                 actions
@@ -1286,6 +1294,30 @@ impl Session {
         self.publish();
         self.set_state(SessionState::Connected);
         true
+    }
+
+    /// The server's addresses: what its program told, or else what its name
+    /// stands for. A name with several addresses has them all kept out of
+    /// the tunnel: which one the program took is not known.
+    async fn servers(&self) -> Vec<Ipv4Addr> {
+        if !self.servers.is_empty() {
+            return self.servers.clone();
+        }
+        let Some(host) = self.gateway.clone() else { return Vec::new() };
+        if let Ok(ip) = host.parse() {
+            return vec![ip];
+        }
+        let found = tokio::time::timeout(Duration::from_secs(5), tokio::net::lookup_host((host, 443))).await;
+        let mut out: Vec<Ipv4Addr> = Vec::new();
+        for addr in found.ok().and_then(Result::ok).into_iter().flatten() {
+            if let std::net::IpAddr::V4(ip) = addr.ip()
+                && !out.contains(&ip)
+            {
+                out.push(ip);
+            }
+        }
+        out.truncate(8);
+        out
     }
 
     fn publish(&self) {
@@ -1537,6 +1569,7 @@ pub mod tests {
             servers: vec![Ipv4Addr::new(10, 1, 0, 53)],
             domains: vec!["gone.example".into()],
             match_only: true,
+            all: false,
             iface: "utun42".into(),
         };
         for key in ["tunneldeck-ghost", "vpn-scripts-other", "tunneldeck-../bad"] {
@@ -1594,6 +1627,30 @@ pub mod tests {
         until(&f.mgr, "acme", |s| s.is_none()).await;
         assert!(f.net.state().dns.is_empty());
         assert!(!f.net.state().table.routes.iter().any(|r| r.dest == "10.99.0.0/16".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn takes_all_the_traffic_and_gives_it_back() {
+        let f = fixture();
+        let before = f.net.state().table.clone();
+        let all = Routing { all_traffic: true, ..Default::default() };
+        f.mgr.connect("acme".into(), "Acme".into(), all, request("pw")).unwrap();
+        let s = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
+        assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+        let [low, high] = apply::halves();
+        assert!(s.routes.contains(&low) && s.routes.contains(&high), "{:?}", s.routes);
+        let dns = f.net.state().dns.get("tunneldeck-acme").cloned().unwrap();
+        assert!(dns.all && dns.servers == [Ipv4Addr::new(10, 99, 0, 53)]);
+        // the default route is as it was
+        let defaults = |t: &tunneldeck_core::routes::RouteSnapshot| {
+            t.routes.iter().filter(|r| r.dest.is_default()).cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(defaults(&f.net.state().table), defaults(&before));
+
+        f.mgr.disconnect("acme").unwrap();
+        until(&f.mgr, "acme", |s| s.is_none()).await;
+        assert!(f.net.state().dns.is_empty());
+        assert!(!f.net.state().table.routes.iter().any(|r| r.dest == low || r.dest == high));
     }
 
     #[tokio::test]

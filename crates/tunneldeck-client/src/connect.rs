@@ -254,7 +254,8 @@ pub fn item_fields(stack: Stack) -> Vec<ItemField> {
 /// - `routes`, `routes_exclude`: networks, separated by spaces or commas
 ///   (none is discovery: the tunnel comes up and nothing is applied); a
 ///   profile whose routing is automatic takes the server's instead, and
-///   the server's DNS and domains for what is not given here;
+///   the server's DNS and domains for what is not given here; one whose
+///   routing is all sends everything through the tunnel;
 /// - `dns_servers`, `dns_domain`: the DNS that answers for those domains
 ///   only; without servers, the ones the server pushes (and for Cisco,
 ///   without domains, the gateway's). The domains are searched too, as the
@@ -271,6 +272,7 @@ pub fn routing(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Routi
         dns_match_only: matches!(profile.params, StackParams::Cisco { .. }),
         always_local: set.settings.always_local_hosts.clone(),
         follow,
+        all_traffic: profile.routing == RoutingMode::All,
     };
     routing.validate().map_err(|e| ConnectError::Field { field: "routes", reason: e.to_string() })?;
     Ok(routing)
@@ -395,6 +397,12 @@ mod tests {
         let Request::Connect { routing, .. } = request(&set, &auto, &full).unwrap() else { panic!() };
         assert!(routing.follow && routing.routes.is_empty() && !routing.is_discovery());
         assert_eq!((routing.exclude.len(), routing.dns_domains), (1, vec!["corp.example".to_owned()]));
+        // all of it, with the networks listed too
+        let all = Profile { routing: RoutingMode::All, ..set.profiles[0].clone() };
+        let Request::Connect { routing, .. } = request(&set, &all, &full).unwrap() else { panic!() };
+        assert!(routing.all_traffic && !routing.follow && routing.routes.len() == 3);
+        let Request::Connect { routing, .. } = request(&set, &all, &item(&[])).unwrap() else { panic!() };
+        assert!(!routing.is_discovery());
         assert!(request(&set, &set.profiles[0], &item(&[("routes", "10.0.0.0/33")])).is_err());
         assert!(request(&set, &set.profiles[0], &item(&[("dns_servers", "dns.example")])).is_err());
         fs::remove_dir_all(&dir).unwrap();

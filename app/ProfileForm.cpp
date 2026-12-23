@@ -907,9 +907,10 @@ QJsonObject ProfileForm::draft() const
         p[u"primary"_s] = true;
     else
         p.remove(u"primary"_s);
+    // "all" is not this switch's to take away
     if (m_follow && m_follow->isChecked())
         p[u"routing"_s] = u"automatic"_s;
-    else
+    else if (p.value(u"routing"_s).toString() == u"automatic")
         p.remove(u"routing"_s);
 
     if (m_local) {
