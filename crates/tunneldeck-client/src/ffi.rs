@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char};
 use std::fmt::Display;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 
 use serde::Serialize;
 use serde_json::json;
@@ -20,7 +21,9 @@ use zeroize::Zeroize;
 use crate::saml::Login;
 use crate::service::{self, Endpoint, Status};
 use crate::vault::VaultError;
-use crate::{clean, collect, connect, credential, doctor, history, license, paths, settings, store, update, vault};
+use crate::{
+    clean, collect, connect, credential, doctor, history, license, ovpn, paths, settings, store, update, vault,
+};
 
 #[derive(Serialize)]
 struct State {
@@ -310,6 +313,52 @@ pub unsafe extern "C" fn td_profile_put(profile_json: *const c_char, replacing: 
         match settings::put_profile(&paths::profiles(), profile, replacing) {
             Ok(id) => json!({"ok": true, "id": id}).to_string(),
             Err(e) => edit_failure(&e),
+        }
+    })
+}
+
+/// Reads an OpenVPN configuration someone was handed, with the files beside
+/// it. Returns `{"ok": true, "name", "server", "needs_auth", "has_routing",
+/// "has_credentials", "embedded": [...], "missing": [...], "problem"}`
+/// (`problem` is why it would not connect, or null), or
+/// `{"ok": false, "error": "..."}` when the file cannot be read.
+///
+/// # Safety
+///
+/// `path` must be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_ovpn_inspect(path: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let path = unsafe { borrow(path) };
+    guarded(|| {
+        let Some(path) = path else { return failure("no file given") };
+        match ovpn::inspect(Path::new(path)) {
+            Ok(found) => {
+                let mut out = serde_json::to_value(&found).unwrap_or_else(|_| json!({}));
+                out["ok"] = json!(true);
+                out.to_string()
+            }
+            Err(e) => failure(e),
+        }
+    })
+}
+
+/// Keeps a copy of an OpenVPN configuration, with the files beside it put
+/// inline, for a profile's `ovpn_file`. Returns `{"ok": true, "path": "..."}`
+/// or `{"ok": false, "error": "..."}`. Removing the profile removes the copy.
+///
+/// # Safety
+///
+/// `path` must be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_ovpn_adopt(path: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let path = unsafe { borrow(path) };
+    guarded(|| {
+        let Some(path) = path else { return failure("no file given") };
+        match ovpn::adopt(Path::new(path)) {
+            Ok(copy) => json!({"ok": true, "path": copy.to_string_lossy()}).to_string(),
+            Err(e) => failure(e),
         }
     })
 }

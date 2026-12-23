@@ -12,6 +12,7 @@ pub mod ffi;
 pub mod history;
 pub mod license;
 pub mod onepassword;
+pub mod ovpn;
 pub mod paths;
 pub mod run;
 pub mod saml;

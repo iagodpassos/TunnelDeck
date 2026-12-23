@@ -64,6 +64,18 @@ char *td_vault_unlock(const char *password);
 char *td_vault_change(const char *password);
 char *td_vault_lock(void);
 
+/* Reads an OpenVPN configuration someone was handed, with the files beside
+ * it: {"ok": true, "name": "...", "server": "...", "needs_auth": bool,
+ * "has_routing": bool, "has_credentials": bool, "embedded": [...],
+ * "missing": [...], "problem": "..." or null}, or {"ok": false, "error":
+ * "..."} when the file cannot be read. */
+char *td_ovpn_inspect(const char *path);
+
+/* Keeps a copy of that configuration, with its files inline, for a profile's
+ * ovpn_file: {"ok": true, "path": "..."} or {"ok": false, "error": "..."}.
+ * Removing the profile removes the copy. */
+char *td_ovpn_adopt(const char *path);
+
 /* Removes a profile. Returns as td_connect does. */
 char *td_profile_remove(const char *profile_id);
 

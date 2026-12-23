@@ -203,11 +203,20 @@ fn check_local(set: &ProfileSet, profile: &Profile) -> Result<(), Invalid> {
 pub fn remove_profile(path: &Path, id: &str) -> Result<(), EditError> {
     let mut set = store::load(path)?;
     let before = set.profiles.len();
+    let file_of = |p: &Profile| match &p.params {
+        StackParams::OpenVpn { ovpn_file } => ovpn_file.clone(),
+        _ => None,
+    };
+    let configuration = set.get(id).and_then(file_of);
     set.profiles.retain(|p| p.id != id);
     if set.profiles.len() == before {
         return Err(EditError::NoProfile(id.into()));
     }
     store::save(path, &set)?;
+    // the copy of a configuration it brought in, unless another reads it
+    if let Some(file) = configuration.filter(|f| !set.profiles.iter().any(|p| file_of(p).as_ref() == Some(f))) {
+        crate::ovpn::forget(&file);
+    }
     // what it kept goes with it; a locked passwords file keeps it until a
     // profile with the same id saves its own
     let _ = vault::forget(&set.settings, id);
