@@ -121,6 +121,11 @@ public:
 
     QJsonObject putProfile(const QJsonObject &profile, const QString &replacing) override
     {
+        // what the real one cannot even read as a profile
+        for (const QString &needed : {u"id"_s, u"name"_s, u"stack"_s, u"credential"_s}) {
+            if (!profile.contains(needed))
+                return {{u"ok"_s, false}, {u"error"_s, u"missing field `%1`"_s.arg(needed)}};
+        }
         puts.append({profile, replacing});
         if (!refusal.isEmpty())
             return std::exchange(refusal, {});

@@ -913,7 +913,8 @@ void SetupAssistant::openTerminal()
 QJsonObject SetupAssistant::profile() const
 {
     QJsonObject fields;
-    QJsonObject p{{u"name"_s, text(u"name"_s)}, {u"stack"_s, m_kind}};
+    // a whole profile, as the form's: the id is made from the name when it is saved
+    QJsonObject p{{u"id"_s, u""_s}, {u"name"_s, text(u"name"_s)}, {u"stack"_s, m_kind}};
     const QString address = text(u"address"_s);
     if (m_kind == u"forti") {
         // a port after the last colon; an IPv6 address has more than one
@@ -943,6 +944,10 @@ QJsonObject SetupAssistant::profile() const
         fields[u"routes"_s] = m_routes->text().trimmed();
         break;
     }
+    // What an IPsec tunnel is asked to carry. Everything, for the server to
+    // narrow down to what it gives, which is what gets followed; or the list.
+    if (m_kind == u"ipsec")
+        fields[u"subnet"_s] = fields.contains(u"routes"_s) ? fields[u"routes"_s].toString() : u"0.0.0.0/0"_s;
     QJsonObject credential{{u"source"_s, u"local"_s}};
     if (!fields.isEmpty())
         credential[u"fields"_s] = fields;

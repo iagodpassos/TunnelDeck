@@ -122,7 +122,30 @@ pub fn editable_of(set: ProfileSet, path: &Path, op_found: Option<&Path>, secret
 /// Saves a profile: in place of `replacing`, which keeps its id, or as a new
 /// one, whose id comes from its name when it has none. The primary is the
 /// only one. Returns the id.
-pub fn put_profile(path: &Path, mut profile: Profile, replacing: Option<&str>) -> Result<String, EditError> {
+pub fn put_profile(path: &Path, profile: Profile, replacing: Option<&str>) -> Result<String, EditError> {
+    let configuration = match &profile.params {
+        StackParams::OpenVpn { ovpn_file } => ovpn_file.clone(),
+        _ => None,
+    };
+    let saved = save_profile(path, profile, replacing);
+    if let (Err(_), Some(file)) = (&saved, configuration) {
+        drop_unsaved_copy(path, file.trim(), &crate::ovpn::folder());
+    }
+    saved
+}
+
+/// A configuration copied in for a profile that was then refused belongs to
+/// no one: it goes, unless a profile that is saved reads it.
+fn drop_unsaved_copy(path: &Path, file: &str, folder: &Path) {
+    let read_by_one = store::load(path).is_ok_and(|set| {
+        set.profiles.iter().any(|p| matches!(&p.params, StackParams::OpenVpn { ovpn_file: Some(f) } if f == file))
+    });
+    if !read_by_one {
+        crate::ovpn::forget_in(file, folder);
+    }
+}
+
+fn save_profile(path: &Path, mut profile: Profile, replacing: Option<&str>) -> Result<String, EditError> {
     tidy(&mut profile);
     let mut set = store::load(path)?;
     let was_local = replacing.and_then(|id| set.get(id)).is_some_and(|p| matches!(p.credential, CredentialRef::Local { .. }));
@@ -474,6 +497,86 @@ mod tests {
                 "credential": {{"source": "1password", "vault": " Work ", "item": "VPN", "account": ""}},
                 "aliases": {{"port": " porta ", "host": "", "realm": "realm"}}}}"#
         ))
+    }
+
+    /// What the app's assistant writes, kind by kind: read as a profile and
+    /// saved, with the id made from the name.
+    #[test]
+    fn saves_what_the_assistant_writes() {
+        let dir = Dir::new("assistant");
+        let path = dir.path();
+        // the copy of a configuration the assistant keeps
+        fs::create_dir_all(&dir.0).unwrap();
+        let config = dir.0.join("0123456789abcdef.ovpn");
+        fs::write(&config, "client\ndev tun\nproto udp\nremote vpn.example.com 1194\nauth-user-pass\n").unwrap();
+        let kept = serde_json::to_string(config.to_str().unwrap()).unwrap();
+        let written = [
+            format!(
+                r#"{{"id": "", "name": "Branch", "stack": "openvpn", "routing": "automatic", "ovpn_file": {kept},
+                    "credential": {{"source": "local", "fields": {{"username": "ana"}}}}}}"#
+            ),
+            format!(
+                r#"{{"id": "", "name": "Branch item", "stack": "openvpn", "routing": "automatic", "ovpn_file": {kept},
+                    "credential": {{"source": "1password", "vault": "Work", "item": "VPN Branch"}}}}"#
+            ),
+            r#"{"id": "", "name": "Head", "stack": "forti", "routing": "all",
+                "credential": {"source": "local", "fields": {"host": "vpn.example.com", "port": "10443",
+                               "username": "ana"}}}"#
+            .to_owned(),
+            r#"{"id": "", "name": "Head item", "stack": "forti",
+                "credential": {"source": "1password", "vault": "Work", "item": "VPN Head"}}"#
+            .to_owned(),
+            r#"{"id": "", "name": "Staff", "stack": "cisco", "server": "vpn.example.com", "usergroup": "STAFF",
+                "routing": "automatic", "credential": {"source": "local", "fields": {"username": "ana@example.com"}}}"#
+            .to_owned(),
+            r#"{"id": "", "name": "Plant", "stack": "ipsec", "ike_version": 2, "ike": "aes256-sha256-modp2048",
+                "esp": "aes256-sha256", "credential": {"source": "local", "fields": {"host": "vpn.example.com",
+                               "username": "ana", "routes": "10.1.0.0/16", "subnet": "10.1.0.0/16"}}}"#
+            .to_owned(),
+            r#"{"id": "", "name": "Plant two", "stack": "ipsec", "ike_version": 2, "ike": "aes256-sha256-modp2048",
+                "esp": "aes256-sha256", "routing": "automatic", "credential": {"source": "local",
+                "fields": {"host": "vpn.example.com", "username": "ana", "subnet": "0.0.0.0/0"}}}"#
+            .to_owned(),
+        ];
+        let ids: Vec<String> = written.iter().map(|json| put_profile(&path, profile(json), None).unwrap()).collect();
+        assert_eq!(ids, ["branch", "branch-item", "head", "head-item", "staff", "plant", "plant-two"]);
+        // without the id it is not a profile at all, which is what the app was told
+        let bare = r#"{"name": "Bare", "stack": "forti", "credential": {"source": "local"}}"#;
+        assert!(serde_json::from_str::<Profile>(bare).unwrap_err().to_string().contains("missing field `id`"));
+    }
+
+    #[test]
+    fn a_refused_profile_does_not_leave_its_configuration_behind() {
+        let dir = Dir::new("unsaved");
+        let path = dir.path();
+        let folder = dir.0.join("ovpn");
+        fs::create_dir_all(&folder).unwrap();
+        let copy = |name: &str| {
+            let file = folder.join(name);
+            fs::write(&file, "client\ndev tun\nproto udp\nremote vpn.example.com 1194\n").unwrap();
+            file
+        };
+        let (kept, loose) = (copy("0123456789abcdef.ovpn"), copy("fedcba9876543210.ovpn"));
+        let openvpn = |name: &str, file: &Path| {
+            profile(&format!(
+                r#"{{"id": "", "name": "{name}", "stack": "openvpn", "ovpn_file": {},
+                    "credential": {{"source": "1password", "vault": "Work", "item": "VPN"}}}}"#,
+                serde_json::to_string(file.to_str().unwrap()).unwrap()
+            ))
+        };
+        put_profile(&path, openvpn("Branch", &kept), None).unwrap();
+
+        // one that a saved profile reads stays, whatever was refused with it
+        drop_unsaved_copy(&path, kept.to_str().unwrap(), &folder);
+        assert!(kept.exists());
+        // one that no profile reads goes
+        drop_unsaved_copy(&path, loose.to_str().unwrap(), &folder);
+        assert!(!loose.exists());
+        // and a file of the person's own, anywhere else, is never touched
+        let theirs = dir.0.join("theirs.ovpn");
+        fs::write(&theirs, "client\n").unwrap();
+        drop_unsaved_copy(&path, theirs.to_str().unwrap(), &folder);
+        assert!(theirs.exists());
     }
 
     #[test]
