@@ -9,7 +9,7 @@ repository.workspace = true
 [dependencies]
 libc = "0.2.191"
 thiserror = "2.0.21"
-tunneldeck-core = { version = "0.2.0", path = "../tunneldeck-core" }
+tunneldeck-core = { version = "0.3.0", path = "../tunneldeck-core" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10.1"
