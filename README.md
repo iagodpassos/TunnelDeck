@@ -242,9 +242,10 @@ that enough?</b></summary>
 Yes. **New Connection** asks one question at a time: drop the `.ovpn` you
 were sent (or open it from the Finder), or pick the program you were told
 to install and type the address, the user name and the password. The
-password goes to the keychain. If the VPN program is not on the computer
-yet, TunnelDeck says which one and opens the Terminal with the command
-that installs it. **Set Up Manually…** is the form with every field.
+password goes to the keychain; with 1Password turned on, the connection
+can read them from an item of a vault instead. If the VPN program is not
+on the computer yet, TunnelDeck says which one and opens the Terminal with
+the command that installs it. **Set Up Manually…** is the form with every field.
 </details>
 
 <details>

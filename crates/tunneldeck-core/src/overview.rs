@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use crate::audit::{Dirt, External, Report};
+use crate::profile::RoutingMode;
 use crate::profile::{ProfileSet, Stack};
 use crate::session::SessionInfo;
 use crate::session_file::is_connection_of;
@@ -24,6 +25,10 @@ pub struct Row {
     pub stack: Stack,
     pub stack_label: &'static str,
     pub primary: bool,
+    /// Whose word it is, what goes through the tunnel; left out when it is
+    /// the list of the credentials.
+    #[serde(skip_serializing_if = "RoutingMode::is_manual")]
+    pub routing: RoutingMode,
     pub state: State,
     pub iface: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,6 +123,7 @@ pub fn build(set: &ProfileSet, report: Report, sessions: &[SessionInfo]) -> Over
                 stack: p.stack(),
                 stack_label: p.stack().label(),
                 primary: p.primary,
+                routing: p.routing,
                 state,
                 iface,
                 session,

@@ -159,7 +159,7 @@ pub enum RoutingMode {
 }
 
 impl RoutingMode {
-    fn is_manual(&self) -> bool {
+    pub fn is_manual(&self) -> bool {
         *self == RoutingMode::Manual
     }
 }

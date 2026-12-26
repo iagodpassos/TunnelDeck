@@ -17,7 +17,7 @@ use tunneldeck_client::license::{self, Reason};
 use tunneldeck_client::{app_link, collect, connect, doctor, paths, saml, store};
 use tunneldeck_core::cisco;
 use tunneldeck_core::overview::{self, State};
-use tunneldeck_core::profile::StackParams;
+use tunneldeck_core::profile::{RoutingMode, StackParams};
 use tunneldeck_core::secret::Secret;
 use tunneldeck_core::session::{SessionInfo, SessionState};
 use tunneldeck_core::snapshot::{self, NetworkSnapshot};
@@ -286,7 +286,12 @@ fn status(socket: Option<PathBuf>) -> anyhow::Result<bool> {
             (State::Managed, _) => p.session.as_ref().map(describe).unwrap_or_default(),
         };
         let mark = if p.primary { "*" } else { " " };
-        outln!("{mark} {:<28} {:<20} {state}", p.id, p.stack_label);
+        let routing = match p.routing {
+            RoutingMode::Manual => "",
+            RoutingMode::Automatic => "  [automatic]",
+            RoutingMode::All => "  [all traffic]",
+        };
+        outln!("{mark} {:<28} {:<20} {state}{routing}", p.id, p.stack_label);
     }
     for u in &o.unmatched {
         let what = u.external.conn.as_deref().unwrap_or("unknown connection");
@@ -851,7 +856,9 @@ fn sessions(json: bool, endpoint: &Endpoint) -> anyhow::Result<bool> {
             let dns = [dns, p.domains.clone()].concat();
             outln!("  offered dns    {}", if dns.is_empty() { "-".into() } else { dns.join(" ") });
             if p.redirect_gateway {
-                outln!("  offered all traffic (ignored)");
+                // the two halves of everything are there when it was taken
+                let taken = s.routes.iter().any(|r| r.to_string() == "0.0.0.0/1");
+                outln!("  offered all traffic ({})", if taken { "applied" } else { "ignored" });
             }
         }
         for w in s.warnings_told(&sessions) {
