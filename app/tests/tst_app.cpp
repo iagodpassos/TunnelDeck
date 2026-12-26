@@ -2650,6 +2650,39 @@ private slots:
         QVERIFY(store.puts.isEmpty());
     }
 
+    // The panel of a Mac sits beside the main window: opening that window from
+    // it, or closing it, leaves the panel where it is.
+    void quickPanelStaysByTheMainWindow()
+    {
+        QuickPanel panel;
+        if (panel.windowType() == Qt::Popup)
+            QSKIP("a popup is gone at the first click in another window");
+        panel.setState(m_state);
+        panel.popUp(QRect(600, 0, 24, 24));
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        QSignalSpy opened(&panel, &QuickPanel::openRequested);
+        QSignalSpy settings(&panel, &QuickPanel::settingsRequested);
+        for (Ui::Button *b : panel.findChildren<Ui::Button *>()) {
+            if (b->text() == u"Open TunnelDeck" || b->text() == u"Settings")
+                b->click();
+        }
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(settings.size(), 1);
+        QVERIFY(panel.isVisible());
+
+        // the main window closes and the app leaves the Dock, which the system
+        // tells as the app no longer being the one in front
+        QWidget window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.close();
+        emit qApp->applicationStateChanged(Qt::ApplicationInactive);
+        QVERIFY(panel.isVisible());
+        // the person turning to another app is another matter
+        emit qApp->applicationStateChanged(Qt::ApplicationInactive);
+        QVERIFY(!panel.isVisible());
+    }
+
     // What the eye checks of the assistant, in the window: TD_SHOTS.
     void assistantLooks()
     {

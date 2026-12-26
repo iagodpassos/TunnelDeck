@@ -99,6 +99,7 @@ public slots:
     // A click elsewhere, or another app in front: gone, unless credentials
     // are being read.
     void leave();
+    void giveWay();
 
 signals:
     void connectRequested(const QString &profileId);
@@ -118,6 +119,7 @@ protected:
     void hideEvent(QHideEvent *event) override;
     void changeEvent(QEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void render();
@@ -129,6 +131,8 @@ private:
     bool m_failed = false;
     QTimer m_tick;
     QElapsedTimer m_closed;
+    // since a window of the app, not this one, was closed
+    QElapsedTimer m_windowClosed;
     QRect m_anchor;
     // over other apps, while it shows
     void *m_watch = nullptr;

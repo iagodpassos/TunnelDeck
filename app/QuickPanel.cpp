@@ -7,6 +7,7 @@
 #include "StarPrompt.h"
 #include "UpdateCheck.h"
 
+#include <QApplication>
 #include <QCursor>
 #include <QDateTime>
 #include <QGuiApplication>
@@ -253,7 +254,7 @@ QuickPanel::QuickPanel(QWidget *parent)
     m_summary = new Ui::Text({}, 0.92, QFont::Normal, Ui::Text::Ink::Secondary);
     auto *open = new Ui::IconButton(Icons::Name::Expand, tr("Open TunnelDeck"));
     connect(open, &QAbstractButton::clicked, this, [this] {
-        hide();
+        giveWay();
         emit openRequested({});
     });
     auto *words = new QVBoxLayout;
@@ -345,13 +346,13 @@ QuickPanel::QuickPanel(QWidget *parent)
     auto *openWindow = new Ui::Button(tr("Open TunnelDeck"), Ui::Button::Kind::Link);
     openWindow->setGlyph(Icons::Name::Expand);
     connect(openWindow, &QPushButton::clicked, this, [this] {
-        hide();
+        giveWay();
         emit openRequested({});
     });
     auto *settings = new Ui::Button(tr("Settings"), Ui::Button::Kind::Link);
     settings->setGlyph(Icons::Name::Gear);
     connect(settings, &QPushButton::clicked, this, [this] {
-        hide();
+        giveWay();
         emit settingsRequested();
     });
     auto *quit = new Ui::Button(tr("Quit"), Ui::Button::Kind::Link);
@@ -386,9 +387,19 @@ QuickPanel::QuickPanel(QWidget *parent)
 
     // another app in front; on a Mac, Qt keeps the panel the active window
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
-        if (state != Qt::ApplicationActive && windowType() != Qt::Popup && isVisible())
-            leave();
+        if (state == Qt::ApplicationActive || windowType() == Qt::Popup || !isVisible())
+            return;
+        if (m_windowClosed.isValid() && m_windowClosed.elapsed() < 1000) {
+            // the main window closed, and the app left the Dock with it: that
+            // is not the person turning to another app. The keyboard comes
+            // back, for Esc to go on closing it.
+            m_windowClosed.invalidate();
+            Platform::bringToFront(this);
+            return;
+        }
+        leave();
     });
+    qApp->installEventFilter(this);
     m_tick.setInterval(1s);
     connect(&m_tick, &QTimer::timeout, this, &QuickPanel::render);
     m_service->hide();
@@ -410,7 +421,7 @@ void QuickPanel::wire(ConnectionTile *tile)
         emit signInRequested(id);
     });
     connect(tile, &ConnectionTile::opened, this, [this](const QString &key) {
-        hide();
+        giveWay();
         emit openRequested(key);
     });
 }
@@ -561,6 +572,23 @@ bool QuickPanel::reading() const
                        [](const ConnectionRow &r) { return r.pending && r.pendingText.isEmpty(); });
 }
 
+// The main window is opening: a popup would be in its way, and gone at the
+// first click in it; the panel of a Mac floats beside it, and stays until
+// its icon is clicked again, or another app is.
+void QuickPanel::giveWay()
+{
+    if (windowType() == Qt::Popup)
+        hide();
+}
+
+bool QuickPanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::Close && isVisible() && watched != this && watched->isWidgetType()
+        && static_cast<QWidget *>(watched)->isWindow())
+        m_windowClosed.start();
+    return QWidget::eventFilter(watched, event);
+}
+
 void QuickPanel::leave()
 {
     if (!reading())
@@ -626,8 +654,10 @@ void QuickPanel::changeEvent(QEvent *event)
     if (active && !m_wasActive)
         // asked for before the app came forward, it got no keyboard
         activateWindow();
-    else if (!active && m_wasActive && isVisible())
-        // another window, or another app, in front: a popup would be gone
+    else if (!active && m_wasActive && isVisible() && !QApplication::activeWindow()
+             && !(m_windowClosed.isValid() && m_windowClosed.elapsed() < 1000))
+        // another app in front: a popup would be gone. A window of this app
+        // in front is the one the panel opened, or sits beside.
         leave();
     m_wasActive = active;
 }
