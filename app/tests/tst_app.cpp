@@ -2294,6 +2294,8 @@ private slots:
         SetupAssistant a(&store);
         a.setAnimated(false);
         a.resize(720, 620);
+        // as on a computer without 1Password: everything is typed here
+        store.data[u"onepassword_on"_s] = false;
         a.setData(store.data);
         a.show();
         using Step = SetupAssistant::Step;
@@ -2373,6 +2375,8 @@ private slots:
         QCOMPARE(a.step(), Step::Start);
 
         // a name taken, and an address that lacks its group
+        // as on a computer without 1Password: everything is typed here
+        store.data[u"onepassword_on"_s] = false;
         a.setData(store.data);
         a.choose(u"cisco"_s);
         a.field(u"name"_s)->setText(u"warehouse"_s);
@@ -2449,6 +2453,135 @@ private slots:
         QCOMPARE(connects[0][0].toString(), u"depot"_s);
     }
 
+    // With 1Password turned on in Settings, the credentials can be an item's.
+    void assistantTakesCredentialsFromAnItem()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        QVERIFY(store.data[u"onepassword_on"_s].toBool());
+        const QJsonObject tools = FakeStore::fixture(u"tools"_s);
+        SetupAssistant a(&store);
+        a.setAnimated(false);
+        a.resize(720, 620);
+        a.setData(store.data);
+        a.show();
+        using Step = SetupAssistant::Step;
+
+        store.inspection = {{u"ok"_s, true}, {u"name"_s, u"Branch"_s}, {u"server"_s, u"vpn.example.com"_s},
+                            {u"needs_auth"_s, true}, {u"missing"_s, QJsonArray{}}};
+        a.offerFile(u"/tmp/branch.ovpn"_s);
+        QCOMPARE(a.step(), Step::Details);
+        // 1Password is the first choice, as in the form: a vault and an item, and nothing to type
+        QVERIFY(a.source() && a.usesItem());
+        QVERIFY(a.field(u"vault"_s) && a.field(u"item"_s));
+        QVERIFY(!a.field(u"username"_s) && !a.field(u"password"_s));
+        QCOMPARE(a.field(u"name"_s)->text(), u"Branch"_s);
+
+        // on this computer instead, and back: the name typed stays
+        a.field(u"name"_s)->setText(u"Branch office"_s);
+        a.source()->setCurrent(1);
+        QTRY_VERIFY(a.field(u"username"_s));
+        QVERIFY(!a.usesItem() && !a.field(u"vault"_s) && a.field(u"password"_s));
+        QCOMPARE(a.field(u"name"_s)->text(), u"Branch office"_s);
+        a.source()->setCurrent(0);
+        QTRY_VERIFY(a.field(u"vault"_s));
+        QCOMPARE(a.field(u"name"_s)->text(), u"Branch office"_s);
+
+        // both names are needed, to go on and to read the item
+        a.next();
+        QCOMPARE(a.step(), Step::Details);
+        QCOMPARE(a.problem(), u"The vault's name is needed."_s);
+        a.field(u"vault"_s)->setText(u"Work"_s);
+        a.checkButton()->click();
+        QCOMPARE(a.problem(), u"The item's name is needed."_s);
+        QVERIFY(store.checks.isEmpty());
+        a.field(u"item"_s)->setText(u"VPN Branch"_s);
+
+        // reading the item says what it lacks, never what it holds
+        a.checkButton()->click();
+        QCOMPARE(store.checks.size(), 1);
+        const QJsonObject asked = store.checks[0].second;
+        QCOMPARE(asked[u"credential"_s].toObject()[u"source"_s].toString(), u"1password"_s);
+        QCOMPARE(asked[u"credential"_s].toObject()[u"item"_s].toString(), u"VPN Branch"_s);
+        QCOMPARE(asked[u"ovpn_file"_s].toString(), u"/tmp/branch.ovpn"_s);
+        // a whole profile, id and all: what reads it refuses less
+        QVERIFY(asked.contains(u"id"_s) && asked.contains(u"name"_s) && asked.contains(u"stack"_s));
+        QVERIFY(!a.checkButton()->isEnabled());
+        const auto found = [](const QString &name, const QString &as) {
+            return QJsonObject{{u"name"_s, name}, {u"found"_s, as}, {u"required"_s, true}};
+        };
+        emit store.checked(store.checks[0].first,
+                           QJsonObject{{u"ok"_s, true}, {u"title"_s, u"VPN Branch"_s},
+                                       {u"fields"_s, QJsonArray{found(u"ovpn_file"_s, {}), found(u"username"_s, {}),
+                                                                found(u"password"_s, u"password"_s)}}});
+        QVERIFY(a.checkButton()->isEnabled());
+        // the configuration is the one dropped here, so the item need not have it
+        QCOMPARE(a.checkNote(), u"VPN Branch was read, but it lacks: username."_s);
+        a.checkButton()->click();
+        emit store.checked(store.checks[1].first,
+                           QJsonObject{{u"ok"_s, true}, {u"title"_s, u"VPN Branch"_s},
+                                       {u"fields"_s, QJsonArray{found(u"username"_s, u"username"_s)}}});
+        QCOMPARE(a.checkNote(), u"VPN Branch was read: it has what this connection needs."_s);
+        a.checkButton()->click();
+        emit store.checked(store.checks[2].first, QJsonObject{{u"ok"_s, false}, {u"error"_s, u"no such item"_s}});
+        QCOMPARE(a.checkNote(), u"no such item"_s);
+
+        // listed networks are the item's too: nothing to type there
+        a.next();
+        QCOMPARE(a.step(), Step::Traffic);
+        a.traffic()->setCurrent(2);
+        a.next();
+        QCOMPARE(store.toolReads, 1);
+        a.traffic()->setCurrent(0);
+        emit store.toolsRead(tools);
+
+        // saved with the item, the copy of the configuration, and no secret kept here
+        QCOMPARE(store.puts.size(), 1);
+        const QJsonObject saved = store.puts[0].first;
+        QCOMPARE(saved[u"name"_s].toString(), u"Branch office"_s);
+        QCOMPARE(saved[u"routing"_s].toString(), u"automatic"_s);
+        QCOMPARE(saved[u"ovpn_file"_s].toString(), u"/kept/0a1b.ovpn"_s);
+        const QJsonObject credential = saved[u"credential"_s].toObject();
+        QCOMPARE(credential[u"source"_s].toString(), u"1password"_s);
+        QCOMPARE(credential[u"vault"_s].toString(), u"Work"_s);
+        QCOMPARE(credential[u"item"_s].toString(), u"VPN Branch"_s);
+        QVERIFY(!credential.contains(u"fields"_s));
+        QVERIFY(store.secretPuts.isEmpty());
+
+        // the address of a Cisco gateway is not the item's: it is still asked
+        a.choose(u"cisco"_s);
+        QVERIFY(a.usesItem() && a.field(u"address"_s) && a.field(u"vault"_s) && !a.field(u"username"_s));
+        // an IPsec one comes whole from the item
+        a.restart();
+        a.choose(u"ipsec"_s);
+        QVERIFY(a.usesItem() && !a.field(u"address"_s) && !a.field(u"psk"_s));
+        // and so does a FortiGate one
+        a.restart();
+        a.choose(u"forti"_s);
+        QVERIFY(a.usesItem() && !a.field(u"address"_s) && !a.field(u"password"_s));
+        a.field(u"name"_s)->setText(u"Plant"_s);
+        a.field(u"vault"_s)->setText(u"Work"_s);
+        a.field(u"item"_s)->setText(u"VPN Plant"_s);
+        a.next();
+        QCOMPARE(a.step(), Step::Traffic);
+        a.traffic()->setCurrent(2);
+        a.next();
+        emit store.toolsRead(tools);
+        QCOMPARE(store.puts.size(), 2);
+        const QJsonObject plant = store.puts[1].first;
+        // "only some networks": the list is the item's, so the profile says nothing
+        QVERIFY(!plant.contains(u"routing"_s));
+        QCOMPARE(plant[u"stack"_s].toString(), u"forti"_s);
+        QCOMPARE(plant[u"credential"_s].toObject()[u"item"_s].toString(), u"VPN Plant"_s);
+        QVERIFY(!plant[u"credential"_s].toObject().contains(u"fields"_s));
+
+        // a configuration that asks for no user name has nothing to keep anywhere
+        store.inspection = {{u"ok"_s, true}, {u"name"_s, u"Open"_s}, {u"missing"_s, QJsonArray{}}};
+        a.restart();
+        a.offerFile(u"/tmp/open.ovpn"_s);
+        QVERIFY(!a.source() && !a.usesItem() && !a.field(u"vault"_s));
+    }
+
     void assistantWorksFromTheKeyboard()
     {
         FakeStore store;
@@ -2456,6 +2589,8 @@ private slots:
         SetupAssistant a(&store);
         a.setAnimated(false);
         a.resize(720, 620);
+        // as on a computer without 1Password: everything is typed here
+        store.data[u"onepassword_on"_s] = false;
         a.setData(store.data);
         a.show();
         QVERIFY(QTest::qWaitForWindowExposed(&a));
@@ -2537,6 +2672,7 @@ private slots:
             const QString tail = dark ? u"-escuro"_s : u"-claro"_s;
             FakeStore store;
             store.data = FakeStore::fixture(u"editable"_s);
+            store.data[u"onepassword_on"_s] = false;
             MainWindow window(&store);
             window.resize(1040, 700);
             window.setState(m_state);
@@ -2545,6 +2681,35 @@ private slots:
             SetupAssistant *a = window.assistant();
             a->setAnimated(false);
             shot(&window, u"1-inicio"_s + tail);
+
+            // with 1Password turned on: the item in place of what would be typed
+            QJsonObject with = store.data;
+            with[u"onepassword_on"_s] = true;
+            a->setData(with);
+            store.inspection = {{u"ok"_s, true}, {u"name"_s, u"Filial"_s}, {u"server"_s, u"vpn.example.com"_s},
+                                {u"needs_auth"_s, true}, {u"missing"_s, QJsonArray{}}};
+            window.openFile(u"/tmp/filial.ovpn"_s);
+            a->field(u"vault"_s)->setText(u"Trabalho"_s);
+            a->field(u"item"_s)->setText(u"VPN Filial"_s);
+            shot(&window, u"2-ovpn-1password"_s + tail);
+            a->checkButton()->click();
+            emit store.checked(store.checks.last().first,
+                               QJsonObject{{u"ok"_s, true}, {u"title"_s, u"VPN Filial"_s},
+                                           {u"fields"_s, QJsonArray{}}});
+            shot(&window, u"2-ovpn-1password-lido"_s + tail);
+            a->source()->setCurrent(1);
+            QTest::qWait(20);
+            shot(&window, u"2-ovpn-1password-local"_s + tail);
+            a->restart();
+            a->choose(u"ipsec"_s);
+            a->field(u"name"_s)->setText(u"Matriz"_s);
+            a->field(u"vault"_s)->setText(u"Trabalho"_s);
+            a->field(u"item"_s)->setText(u"VPN Matriz"_s);
+            a->next();
+            a->traffic()->setCurrent(2);
+            shot(&window, u"3-trafego-1password"_s + tail);
+            a->restart();
+            a->setData(store.data);
 
             a->choose(u"forti"_s);
             a->field(u"name"_s)->setText(u"Matriz"_s);
@@ -2609,6 +2774,8 @@ private slots:
         SetupAssistant a(&store);
         a.setAnimated(false);
         a.resize(720, 620);
+        // as on a computer without 1Password: everything is typed here
+        store.data[u"onepassword_on"_s] = false;
         a.setData(store.data);
         a.show();
         using Step = SetupAssistant::Step;
@@ -3818,6 +3985,9 @@ private slots:
         QCOMPARE(QCoreApplication::translate("MainWindow", "Add your first VPN"), u"Adicione sua primeira VPN"_s);
         QCOMPARE(QCoreApplication::translate("Ui::Steps", "Step %1 of %2").arg(2).arg(3), u"Passo 2 de 3"_s);
         QCOMPARE(QCoreApplication::translate("SetupAssistant", "Add a VPN"), u"Adicionar uma VPN"_s);
+        QCOMPARE(QCoreApplication::translate("SetupAssistant", "%1 was read, but it lacks: %2.")
+                     .arg(u"VPN Acme"_s, u"username"_s),
+                 u"VPN Acme foi lido, mas falta nele: username."_s);
         QCOMPARE(QCoreApplication::translate("SetupAssistant", "%n file(s) that came with it included", nullptr, 2),
                  u"2 arquivos que vieram com ela incluídos"_s);
         QCOMPARE(ServiceText::translate(u"asking GitHub for the latest version: timeout: global"_s),

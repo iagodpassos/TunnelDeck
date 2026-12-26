@@ -3709,6 +3709,78 @@
             <source>Not added: %1</source>
             <translation>Não adicionada: %1</translation>
         </message>
+        <message>
+            <source>The networks are the ones in the item&apos;s routes field.</source>
+            <translation>As redes são as do campo routes do item.</translation>
+        </message>
+        <message>
+            <source>1Password keeps the user name and the password: TunnelDeck reads the item each time it connects, and keeps neither.</source>
+            <translation>O 1Password guarda o usuário e a senha: o TunnelDeck lê o item a cada conexão e não guarda nenhum dos dois.</translation>
+        </message>
+        <message>
+            <source>Credentials</source>
+            <translation>Credenciais</translation>
+        </message>
+        <message>
+            <source>This Computer</source>
+            <translation>Este Computador</translation>
+        </message>
+        <message>
+            <source>Vault</source>
+            <translation>Cofre</translation>
+        </message>
+        <message>
+            <source>Item</source>
+            <translation>Item</translation>
+        </message>
+        <message>
+            <source>VPN Acme</source>
+            <translation>VPN Acme</translation>
+        </message>
+        <message>
+            <source>Its fields: username and password.</source>
+            <translation>Os campos dele: username e password.</translation>
+        </message>
+        <message>
+            <source>Its fields: host, username, password and psk.</source>
+            <translation>Os campos dele: host, username, password e psk.</translation>
+        </message>
+        <message>
+            <source>Its fields: host, username and password, and port when it is not 443.</source>
+            <translation>Os campos dele: host, username e password, e port quando a porta não é a 443.</translation>
+        </message>
+        <message>
+            <source>Read the Item</source>
+            <translation>Ler o item</translation>
+        </message>
+        <message>
+            <source>Says whether the item has what the connection needs, never what is in it. 1Password may ask you to approve.</source>
+            <translation>Diz se o item tem o que a conexão precisa, nunca o que há nele. O 1Password pode pedir a sua aprovação.</translation>
+        </message>
+        <message>
+            <source>The vault&apos;s name is needed.</source>
+            <translation>Falta o nome do cofre.</translation>
+        </message>
+        <message>
+            <source>The item&apos;s name is needed.</source>
+            <translation>Falta o nome do item.</translation>
+        </message>
+        <message>
+            <source>Reading the item… 1Password may ask you to approve.</source>
+            <translation>Lendo o item… O 1Password pode pedir a sua aprovação.</translation>
+        </message>
+        <message>
+            <source>%1 was read, but it lacks: %2.</source>
+            <translation>%1 foi lido, mas falta nele: %2.</translation>
+        </message>
+        <message>
+            <source>%1 was read, but it would not connect: %2</source>
+            <translation>%1 foi lido, mas não conectaria: %2</translation>
+        </message>
+        <message>
+            <source>%1 was read: it has what this connection needs.</source>
+            <translation>%1 foi lido: tem o que esta conexão precisa.</translation>
+        </message>
     </context>
     <context>
         <name>Ui::CodeBlock</name>

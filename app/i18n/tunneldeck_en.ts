@@ -3709,6 +3709,78 @@
             <source>Not added: %1</source>
             <translation type="unfinished" />
         </message>
+        <message>
+            <source>The networks are the ones in the item&apos;s routes field.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>1Password keeps the user name and the password: TunnelDeck reads the item each time it connects, and keeps neither.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Credentials</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>This Computer</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Vault</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Item</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>VPN Acme</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Its fields: username and password.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Its fields: host, username, password and psk.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Its fields: host, username and password, and port when it is not 443.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Read the Item</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Says whether the item has what the connection needs, never what is in it. 1Password may ask you to approve.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The vault&apos;s name is needed.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The item&apos;s name is needed.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Reading the item… 1Password may ask you to approve.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 was read, but it lacks: %2.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 was read, but it would not connect: %2</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 was read: it has what this connection needs.</source>
+            <translation type="unfinished" />
+        </message>
     </context>
     <context>
         <name>Ui::CodeBlock</name>

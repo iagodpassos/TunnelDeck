@@ -20,6 +20,7 @@ class CodeBlock;
 class Field;
 class FlowLayout;
 class OptionGroup;
+class Segmented;
 class Steps;
 class Text;
 } // namespace Ui
@@ -27,8 +28,9 @@ class Text;
 // Adds a connection one question at a time, for someone who was handed a
 // file, or an address and a password, and no list of networks: how the VPN
 // came, the least it needs, what goes through it, and the program this
-// computer may still lack. What it saves is a profile like any other, kept
-// on this computer, which the Configuration tab edits afterwards.
+// computer may still lack. What it saves is a profile like any other, which
+// the Configuration tab edits afterwards: its credentials on this computer
+// or, with 1Password turned on in Settings, in an item of a vault.
 class SetupAssistant : public QWidget
 {
     Q_OBJECT
@@ -59,6 +61,11 @@ public:
     Ui::Button *againButton() const { return m_again; }
     Ui::OptionGroup *traffic() const { return m_traffic; }
     Ui::Avatar *preview() const { return m_avatar; }
+    // where the credentials are: there only with 1Password turned on
+    Ui::Segmented *source() const { return m_source; }
+    bool usesItem() const { return m_op; }
+    Ui::Button *checkButton() const { return m_check; }
+    QString checkNote() const;
     // a step fades in after another, unless the person asked the system
     // for less motion; off for pictures of it
     void setAnimated(bool animated) { m_animated = animated; }
@@ -95,7 +102,11 @@ protected:
 
 private:
     void go(Step step);
-    void buildDetails();
+    // `keep` what was typed as the name: the same question, asked another way
+    void buildDetails(bool keep = false);
+    void describeDetails();
+    void checkItem();
+    void checked(int token, const QJsonObject &result);
     Ui::Field *addField(const QString &name, const QString &label, const QString &placeholder, const QString &hint = {},
                         bool secret = false);
     // `field` is where it is shown, when it is one field's
@@ -144,10 +155,17 @@ private:
     QGridLayout *m_grid;
     QHash<QString, Ui::Field *> m_fields;
     QHash<QString, Ui::Text *> m_problems;
+    // rebuilt with the fields
+    Ui::Segmented *m_source = nullptr;
+    Ui::Button *m_check = nullptr;
+    Ui::Text *m_checkText = nullptr;
+    bool m_op = false;
+    int m_checkToken = 0;
 
     Ui::OptionGroup *m_traffic;
     Ui::Field *m_routes;
     Ui::Text *m_routesProblem;
+    Ui::Text *m_routesItem;
 
     Ui::Text *m_prepareText;
     Ui::CodeBlock *m_command;

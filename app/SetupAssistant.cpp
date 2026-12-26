@@ -212,6 +212,7 @@ SetupAssistant::SetupAssistant(SettingsStore *store, QWidget *parent) : QWidget(
 {
     setAcceptDrops(true);
     connect(m_store, &SettingsStore::toolsRead, this, &SetupAssistant::toolsRead);
+    connect(m_store, &SettingsStore::checked, this, &SetupAssistant::checked);
     connect(m_store, &SettingsStore::secretsSaved, this, &SetupAssistant::secretsSaved);
 
     // ---- what every step starts with
@@ -336,7 +337,17 @@ SetupAssistant::SetupAssistant(SettingsStore *store, QWidget *parent) : QWidget(
         m_routes->setProblem(false);
         clearProblem();
     });
-    some->setExtra(m_routes);
+    // with the credentials in 1Password, the list is the item's
+    m_routesItem = new Ui::Text(tr("The networks are the ones in the item's routes field."), 0.92, QFont::Normal,
+                                Ui::Text::Ink::Secondary);
+    m_routesItem->setWordWrap(true);
+    m_routesItem->hide();
+    auto *listed = new QWidget;
+    auto *listedLayout = new QVBoxLayout(listed);
+    listedLayout->setContentsMargins(0, 0, 0, 0);
+    listedLayout->addWidget(m_routes);
+    listedLayout->addWidget(m_routesItem);
+    some->setExtra(listed);
     for (Ui::OptionCard *c : {automatic, everything, some}) {
         m_traffic->add(c);
         trafficLayout->addWidget(c);
@@ -347,7 +358,7 @@ SetupAssistant::SetupAssistant(SettingsStore *store, QWidget *parent) : QWidget(
     trafficLayout->addWidget(m_routesProblem);
     connect(m_traffic, &Ui::OptionGroup::currentChanged, this, [this](int index) {
         clearProblem();
-        if (index == 2)
+        if (index == 2 && !m_op)
             m_routes->edit()->setFocus();
     });
 
@@ -499,6 +510,8 @@ void SetupAssistant::restart()
     m_inspected = {};
     m_noteText.clear();
     m_savedId.clear();
+    m_op = false;
+    ++m_checkToken;
     m_waitingTools = false;
     m_wasMissing = false;
     ++m_token;
@@ -547,13 +560,12 @@ void SetupAssistant::go(Step step)
     case Step::Details:
         m_badge->set(l.icon, l.from, l.to);
         m_title->setText(m_kind == u"openvpn" ? tr("Your configuration") : tr("Your account"));
-        m_subtitle->setText(m_kind == u"cisco"
-                                ? tr("You sign in on your company's page, inside TunnelDeck. With the account here, "
-                                     "it fills the page in for you.")
-                                : tr("As they were given to you. The password is kept in this computer's keychain."));
+        describeDetails();
         break;
     case Step::Traffic:
         m_badge->set(Icons::Name::Route, QColor(0x34c759), QColor(0x30b0c7));
+        m_routes->setVisible(!m_op);
+        m_routesItem->setVisible(m_op);
         m_title->setText(tr("What goes through the VPN?"));
         m_subtitle->setText(tr("You can change it later, in the connection's Configuration."));
         break;
@@ -658,14 +670,83 @@ Ui::Field *SetupAssistant::addField(const QString &name, const QString &label, c
     return field;
 }
 
-void SetupAssistant::buildDetails()
+// what the step says under its title: where the credentials go
+void SetupAssistant::describeDetails()
 {
+    m_subtitle->setText(m_op ? tr("1Password keeps the user name and the password: TunnelDeck reads the item each "
+                                  "time it connects, and keeps neither.")
+                             : m_kind == u"cisco"
+                             ? tr("You sign in on your company's page, inside TunnelDeck. With the account here, "
+                                  "it fills the page in for you.")
+                             : tr("As they were given to you. The password is kept in this computer's keychain."));
+}
+
+void SetupAssistant::buildDetails(bool keep)
+{
+    const QString typed = keep ? text(u"name"_s) : QString();
+    const QString address = keep ? text(u"address"_s) : QString();
     m_fields.clear();
     m_problems.clear();
+    m_source = nullptr;
+    m_check = nullptr;
+    m_checkText = nullptr;
+    ++m_checkToken;
     Ui::clear(m_grid);
-    Ui::clear(m_chipsLayout);
+    if (!keep)
+        Ui::clear(m_chipsLayout);
     Ui::Field *name = addField(u"name"_s, tr("Name"), tr("Work"));
-    if (m_kind == u"openvpn") {
+    // a configuration that asks for no user name has nothing to keep anywhere
+    const bool asks = m_kind != u"openvpn" || m_inspected[u"needs_auth"_s].toBool();
+    if (!asks)
+        m_op = false;
+    if (asks && m_data.value(u"onepassword_on"_s).toBool()) {
+        const int row = m_grid->rowCount();
+        auto *words = new Ui::Text(tr("Credentials"), 1.0, QFont::Normal, Ui::Text::Ink::Secondary);
+        words->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_source = new Ui::Segmented({u"1Password"_s, tr("This Computer")});
+        m_source->setAccessibleName(tr("Credentials"));
+        m_source->setCurrent(m_op ? 0 : 1);
+        connect(m_source, &Ui::Segmented::currentChanged, this, [this](int index) {
+            if (m_op == (index == 0))
+                return;
+            m_op = index == 0;
+            // not from inside the control that is about to go
+            QTimer::singleShot(0, this, [this] {
+                buildDetails(true);
+                describeDetails();
+                clearProblem();
+            });
+        });
+        m_grid->addWidget(words, row, 0);
+        m_grid->addWidget(m_source, row, 1, Qt::AlignLeft);
+        m_grid->addItem(new QSpacerItem(0, 6, QSizePolicy::Minimum, QSizePolicy::Fixed), row + 1, 1);
+    }
+    if (m_op) {
+        if (m_kind == u"openvpn")
+            name->setText(m_inspected[u"name"_s].toString());
+        if (m_kind == u"cisco")
+            addField(u"address"_s, tr("Address"), u"vpn.example.com/STAFF"_s,
+                     tr("The server's, with the part after the slash."));
+        addField(u"vault"_s, tr("Vault"), tr("Work"));
+        addField(u"item"_s, tr("Item"), tr("VPN Acme"),
+                 m_kind == u"openvpn" ? tr("Its fields: username and password.")
+                 : m_kind == u"cisco" ? tr("Its fields: username and password.")
+                 : m_kind == u"ipsec" ? tr("Its fields: host, username, password and psk.")
+                                      : tr("Its fields: host, username and password, and port when it is not 443."));
+        m_check = new Ui::Button(tr("Read the Item"), Ui::Button::Kind::Tinted);
+        m_check->setGlyph(Icons::Name::Key);
+        connect(m_check, &QPushButton::clicked, this, &SetupAssistant::checkItem);
+        m_checkText = new Ui::Text(tr("Says whether the item has what the connection needs, never what is in it. "
+                                      "1Password may ask you to approve."),
+                                   0.88, QFont::Normal, Ui::Text::Ink::Faint);
+        m_checkText->setWordWrap(true);
+        const int row = m_grid->rowCount();
+        // room around the button: what it says stands apart from it
+        m_grid->addItem(new QSpacerItem(0, 4, QSizePolicy::Minimum, QSizePolicy::Fixed), row, 1);
+        m_grid->addWidget(m_check, row + 1, 1, Qt::AlignLeft);
+        m_grid->addItem(new QSpacerItem(0, 6, QSizePolicy::Minimum, QSizePolicy::Fixed), row + 2, 1);
+        m_grid->addWidget(m_checkText, row + 3, 1);
+    } else if (m_kind == u"openvpn") {
         name->setText(m_inspected[u"name"_s].toString());
         if (m_inspected[u"needs_auth"_s].toBool()) {
             addField(u"username"_s, tr("User name"), {});
@@ -688,15 +769,80 @@ void SetupAssistant::buildDetails()
         addField(u"psk"_s, tr("Shared key"), {}, tr("Also called pre-shared key or PSK: the same for everyone."), true);
     }
     m_previewKind->setText(look(m_kind).name);
-    m_chips->hide();
-    m_creds->hide();
+    if (keep) {
+        name->setText(typed);
+        if (Ui::Field *f = m_fields.value(u"address"_s))
+            f->setText(address);
+    } else {
+        m_chips->hide();
+        m_creds->hide();
+    }
     fillPreview();
-    if (Ui::Field *first = m_fields.value(m_kind == u"openvpn" ? u"username"_s : u"name"_s))
-        first->edit()->setFocus();
+    const QString first = m_op ? u"vault"_s : m_kind == u"openvpn" ? u"username"_s : u"name"_s;
+    if (Ui::Field *f = m_fields.value(name->text().isEmpty() ? u"name"_s : first))
+        f->edit()->setFocus();
+}
+
+QString SetupAssistant::checkNote() const
+{
+    return m_checkText ? m_checkText->text() : QString();
+}
+
+// Asks 1Password for the item, to say now what would only show when
+// connecting: a name mistyped, a field that is not there.
+void SetupAssistant::checkItem()
+{
+    for (const QString &field : {u"vault"_s, u"item"_s}) {
+        if (text(field).isEmpty()) {
+            fail(field == u"vault" ? tr("The vault's name is needed.") : tr("The item's name is needed."), field);
+            return;
+        }
+    }
+    clearProblem();
+    m_check->setEnabled(false);
+    m_checkText->setTone(Tone::Busy);
+    m_checkText->setText(tr("Reading the item… 1Password may ask you to approve."));
+    QJsonObject draft = profile();
+    if (m_kind == u"openvpn")
+        draft[u"ovpn_file"_s] = m_file;
+    m_store->check(++m_checkToken, draft);
+}
+
+void SetupAssistant::checked(int token, const QJsonObject &result)
+{
+    if (token != m_checkToken || !m_check)
+        return;
+    m_check->setEnabled(true);
+    if (!result[u"ok"_s].toBool()) {
+        m_checkText->setTone(Tone::Failed);
+        m_checkText->setText(ServiceText::translate(result[u"error"_s].toString()));
+        return;
+    }
+    const QString title = result[u"title"_s].toString();
+    QStringList lacking;
+    for (const QJsonValue &v : result[u"fields"_s].toArray()) {
+        // the configuration is the one that was dropped here
+        const QString name = v[u"name"_s].toString();
+        if (v[u"required"_s].toBool() && v[u"found"_s].toString().isEmpty() && name != u"ovpn_file")
+            lacking.append(name);
+    }
+    const QString problem = result[u"problem"_s].toString();
+    if (!lacking.isEmpty()) {
+        m_checkText->setTone(Tone::Failed);
+        m_checkText->setText(tr("%1 was read, but it lacks: %2.").arg(title, lacking.join(u", "_s)));
+    } else if (!problem.isEmpty()) {
+        m_checkText->setTone(Tone::Failed);
+        m_checkText->setText(tr("%1 was read, but it would not connect: %2")
+                                 .arg(title, ServiceText::translate(problem)));
+    } else {
+        m_checkText->setTone(Tone::Up);
+        m_checkText->setText(tr("%1 was read: it has what this connection needs.").arg(title));
+    }
 }
 
 void SetupAssistant::choose(const QString &kind)
 {
+    m_op = m_data.value(u"onepassword_on"_s).toBool();
     m_kind = kind;
     m_file.clear();
     m_inspected = {};
@@ -717,6 +863,7 @@ void SetupAssistant::chooseFile()
 void SetupAssistant::offerFile(const QString &path)
 {
     const QJsonObject found = m_store->inspectOvpn(path);
+    m_op = m_data.value(u"onepassword_on"_s).toBool();
     m_kind = u"openvpn"_s;
     m_file = path;
     m_inspected = found;
@@ -791,6 +938,13 @@ bool SetupAssistant::checkDetails()
         if (m_kind != u"cisco" && address.contains(u'/'))
             return refuse(u"address"_s, tr("Only the server's name or address, with nothing after it."));
     }
+    if (m_op) {
+        if (text(u"vault"_s).isEmpty())
+            return refuse(u"vault"_s, tr("The vault's name is needed."));
+        if (text(u"item"_s).isEmpty())
+            return refuse(u"item"_s, tr("The item's name is needed."));
+        return true;
+    }
     const bool asksUser = m_fields.contains(u"username"_s);
     if (asksUser && text(u"username"_s).isEmpty())
         return refuse(u"username"_s,
@@ -811,7 +965,7 @@ void SetupAssistant::next()
         return;
     }
     if (m_step == Step::Traffic) {
-        if (m_traffic->current() == 2 && m_routes->text().trimmed().isEmpty()) {
+        if (m_traffic->current() == 2 && !m_op && m_routes->text().trimmed().isEmpty()) {
             m_routes->setProblem(true);
             fail(tr("List at least one network, such as 10.1.0.0/16."));
             return;
@@ -916,14 +1070,18 @@ QJsonObject SetupAssistant::profile() const
     // a whole profile, as the form's: the id is made from the name when it is saved
     QJsonObject p{{u"id"_s, u""_s}, {u"name"_s, text(u"name"_s)}, {u"stack"_s, m_kind}};
     const QString address = text(u"address"_s);
-    if (m_kind == u"forti") {
+    if (m_op) {
+        // host, port, user name and networks are the item's
+    } else if (m_kind == u"forti") {
         // a port after the last colon; an IPv6 address has more than one
         const bool port = address.count(u':') == 1;
         fields[u"host"_s] = port ? address.section(u':', 0, 0) : address;
         if (port)
             fields[u"port"_s] = address.section(u':', 1);
-    } else if (m_kind == u"ipsec") {
-        fields[u"host"_s] = address;
+    }
+    if (m_kind == u"ipsec") {
+        if (!m_op)
+            fields[u"host"_s] = address;
         p[u"ike_version"_s] = 2;
         p[u"ike"_s] = u"aes256-sha256-modp2048"_s;
         p[u"esp"_s] = u"aes256-sha256"_s;
@@ -941,16 +1099,21 @@ QJsonObject SetupAssistant::profile() const
         p[u"routing"_s] = u"all"_s;
         break;
     default:
-        fields[u"routes"_s] = m_routes->text().trimmed();
+        if (!m_op)
+            fields[u"routes"_s] = m_routes->text().trimmed();
         break;
     }
     // What an IPsec tunnel is asked to carry. Everything, for the server to
     // narrow down to what it gives, which is what gets followed; or the list.
-    if (m_kind == u"ipsec")
+    if (m_kind == u"ipsec" && !m_op)
         fields[u"subnet"_s] = fields.contains(u"routes"_s) ? fields[u"routes"_s].toString() : u"0.0.0.0/0"_s;
-    QJsonObject credential{{u"source"_s, u"local"_s}};
-    if (!fields.isEmpty())
+    QJsonObject credential{{u"source"_s, m_op ? u"1password"_s : u"local"_s}};
+    if (m_op) {
+        credential[u"vault"_s] = text(u"vault"_s);
+        credential[u"item"_s] = text(u"item"_s);
+    } else if (!fields.isEmpty()) {
         credential[u"fields"_s] = fields;
+    }
     p[u"credential"_s] = credential;
     return p;
 }
