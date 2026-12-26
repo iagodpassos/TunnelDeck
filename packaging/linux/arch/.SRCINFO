@@ -1,6 +1,6 @@
 pkgbase = tunneldeck
 	pkgdesc = Connect and disconnect your VPNs from the tray: OpenVPN, FortiGate SSL VPN, IPsec and Cisco Secure Access
-	pkgver = 0.2.0
+	pkgver = 0.3.0
 	pkgrel = 1
 	url = https://github.com/iagodpassos/TunnelDeck
 	install = tunneldeck.install
@@ -30,7 +30,7 @@ pkgbase = tunneldeck
 	optdepends = 1password-cli: credentials kept in 1Password
 	optdepends = qt6-translations: Qt's own words, as on its dialogs' buttons, in Portuguese
 	options = !lto
-	source = tunneldeck-0.2.0.tar.gz::https://github.com/iagodpassos/TunnelDeck/archive/refs/tags/v0.2.0.tar.gz
-	sha256sums = d21ce7523b6ea32d13645688ae5762e355a928ae6a350d3458975eb4b64d4448
+	source = tunneldeck-0.3.0.tar.gz::https://github.com/iagodpassos/TunnelDeck/archive/refs/tags/v0.3.0.tar.gz
+	sha256sums = 4adc266d338b5c69f18a66a67e466342f465d68bd804fe36b333296a124df0c6
 
 pkgname = tunneldeck
