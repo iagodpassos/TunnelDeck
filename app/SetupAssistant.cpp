@@ -397,6 +397,19 @@ SetupAssistant::SetupAssistant(SettingsStore *store, QWidget *parent) : QWidget(
     prepareButtons->addWidget(m_again);
     prepareButtons->addStretch(1);
     lackLayout->addWidget(m_prepareText);
+#ifdef Q_OS_MACOS
+    // said before the click: a window that asks for a password, and shows nothing of what is typed, is what
+    // people are told to run from
+    auto *steps = new Ui::Text(tr("When you click Install in Terminal:\n"
+                                  "1. A window called Terminal opens, with the command below already typed.\n"
+                                  "2. It may ask for this Mac's password. Nothing shows while you type it, not even "
+                                  "dots: that is how the Terminal is. Press Return at the end.\n"
+                                  "3. When it is done, this page goes on by itself."),
+                               0.92, QFont::Normal, Ui::Text::Ink::Secondary);
+    steps->setWordWrap(true);
+    steps->setObjectName(u"installSteps"_s);
+    lackLayout->addWidget(steps);
+#endif
     lackLayout->addWidget(m_command);
     lackLayout->addLayout(prepareButtons);
     lackLayout->addWidget(m_prepareNote);
@@ -1025,9 +1038,9 @@ void SetupAssistant::toolsRead(const QJsonObject &result)
     go(Step::Prepare);
     const QString program = package(m_kind);
 #ifdef Q_OS_MACOS
-    m_prepareText->setText(tr("It is called %1, and it is free. TunnelDeck opens the Terminal with the command that "
-                              "installs it, and Homebrew with it if you do not have it. It asks for your password "
-                              "there.")
+    m_prepareText->setText(tr("It is called %1, and it is free. TunnelDeck can install it for you with Homebrew, a "
+                              "well-known installer of programs for the Mac, which it installs too if you do not "
+                              "have it.")
                                .arg(program));
     m_command->setText(u"brew install %1"_s.arg(program));
 #else

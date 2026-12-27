@@ -3682,8 +3682,18 @@
             <translation>Liste pelo menos uma rede, como 10.1.0.0/16.</translation>
         </message>
         <message>
-            <source>It is called %1, and it is free. TunnelDeck opens the Terminal with the command that installs it, and Homebrew with it if you do not have it. It asks for your password there.</source>
-            <translation>Ele se chama %1 e é gratuito. O TunnelDeck abre o Terminal com o comando que o instala, junto com o Homebrew se você não tiver. Ele pede a sua senha lá.</translation>
+            <source>It is called %1, and it is free. TunnelDeck can install it for you with Homebrew, a well-known installer of programs for the Mac, which it installs too if you do not have it.</source>
+            <translation>Ele se chama %1 e é gratuito. O TunnelDeck pode instalá-lo para você com o Homebrew, um instalador de programas bem conhecido no Mac, que ele também instala se você não tiver.</translation>
+        </message>
+        <message>
+            <source>When you click Install in Terminal:
+1. A window called Terminal opens, with the command below already typed.
+2. It may ask for this Mac&apos;s password. Nothing shows while you type it, not even dots: that is how the Terminal is. Press Return at the end.
+3. When it is done, this page goes on by itself.</source>
+            <translation>Ao clicar em Instalar pelo Terminal:
+1. Abre uma janela chamada Terminal, com o comando abaixo já digitado.
+2. Ela pode pedir a senha deste Mac. Nada aparece enquanto você digita, nem bolinhas: o Terminal é assim. Aperte Return no fim.
+3. Quando terminar, esta página segue sozinha.</translation>
         </message>
         <message>
             <source>It is called %1, and it is free. Install it with your system&apos;s package manager, then check again.</source>

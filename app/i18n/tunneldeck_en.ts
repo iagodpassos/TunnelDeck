@@ -3682,7 +3682,14 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>It is called %1, and it is free. TunnelDeck opens the Terminal with the command that installs it, and Homebrew with it if you do not have it. It asks for your password there.</source>
+            <source>It is called %1, and it is free. TunnelDeck can install it for you with Homebrew, a well-known installer of programs for the Mac, which it installs too if you do not have it.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>When you click Install in Terminal:
+1. A window called Terminal opens, with the command below already typed.
+2. It may ask for this Mac&apos;s password. Nothing shows while you type it, not even dots: that is how the Terminal is. Press Return at the end.
+3. When it is done, this page goes on by itself.</source>
             <translation type="unfinished" />
         </message>
         <message>
