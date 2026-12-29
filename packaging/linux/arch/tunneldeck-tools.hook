@@ -6,7 +6,6 @@ Operation = Upgrade
 Operation = Remove
 Type = Path
 Target = usr/bin/openvpn
-Target = usr/bin/openfortivpn
 Target = usr/bin/openconnect
 Target = usr/lib/strongswan/charon
 

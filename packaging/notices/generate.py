@@ -182,7 +182,7 @@ def notices():
     head = ["Third-party notices for TunnelDeck", "",
             "TunnelDeck itself is under the TunnelDeck License (LICENSE). Its builds include the third-party",
             "code below, under its own licenses; nothing in the TunnelDeck License limits the rights these",
-            "licenses give. The VPN programs TunnelDeck runs (OpenVPN, openfortivpn, strongSwan and",
+            "licenses give. The VPN programs TunnelDeck runs (OpenVPN, strongSwan and",
             "openconnect) are separate programs, installed on their own, and are not part of these builds.",
             "", "This file is written by packaging/notices/generate.py.", ""]
     with open(QT_TXT, encoding="utf-8") as f:
