@@ -1,7 +1,7 @@
 //! Starting the tunnel's programs and reaching them.
 //!
 //! In production those are openvpn (driven through its management interface),
-//! openfortivpn and openconnect (their standard input and output) and charon
+//! openconnect and the SonicWall tunnel (their standard input and output) and charon
 //! (VICI). Tests and the
 //! development mode use simulations that behave the same way and plug a
 //! made-up interface into a `FakeNet`, so that everything around them runs
@@ -37,7 +37,7 @@ pub type Output = mpsc::Receiver<Vec<u8>>;
 pub struct Spec<'a> {
     pub dir: &'a Path,
     pub config: &'a Path,
-    /// openvpn's management socket; for openfortivpn, the file its output
+    /// openvpn's management socket; for openconnect, the file its output
     /// goes to, which only root reads.
     pub socket: &'a Path,
     pub log: &'a Path,
@@ -65,8 +65,8 @@ pub const OTP_FILE: &str = "/etc/ipsec.otp";
 /// from starting, should its number be some other process's by then.
 const CHARON_PID: &str = "/var/run/charon.pid";
 
-/// openfortivpn or openconnect, with its standard input to answer it and
-/// what it prints.
+/// openconnect or the SonicWall tunnel, with its standard input to answer it
+/// and what it prints.
 pub struct Talking {
     pub launched: Launched,
     pub input: Input,
@@ -82,9 +82,8 @@ pub enum Launcher {
 pub fn program(stack: Stack) -> &'static str {
     match stack {
         Stack::OpenVpn => "openvpn",
-        Stack::Forti => "openfortivpn",
         Stack::Ipsec => "charon",
-        Stack::Cisco => "openconnect",
+        Stack::Forti | Stack::Cisco => "openconnect",
         // the service itself, as `tunneldeckd nx-tunnel`
         Stack::SonicWall => "the SonicWall tunnel",
     }
@@ -94,9 +93,8 @@ impl Launcher {
     fn tool(&self, stack: Stack) -> Option<&Tool> {
         match (self, stack) {
             (Launcher::Real(tools), Stack::OpenVpn) => tools.openvpn.as_ref(),
-            (Launcher::Real(tools), Stack::Forti) => tools.openfortivpn.as_ref(),
             (Launcher::Real(tools), Stack::Ipsec) => tools.charon.as_ref(),
-            (Launcher::Real(tools), Stack::Cisco) => tools.openconnect.as_ref(),
+            (Launcher::Real(tools), Stack::Forti | Stack::Cisco) => tools.openconnect.as_ref(),
             _ => None,
         }
     }
@@ -134,13 +132,34 @@ impl Launcher {
         }
     }
 
-    pub fn launch_forti(&self, spec: &Spec) -> io::Result<Talking> {
+    /// The hash of the public key of the certificate a FortiGate shows,
+    /// when the system or the profile trusts it: what openconnect is then
+    /// told to accept, and nothing else. It goes to the gateway to see.
+    pub fn pin(&self, gateway: &tunneldeck_core::forti::config::Gateway) -> Result<String, crate::tls::NoPin> {
+        match self {
+            Launcher::Real(_) => crate::tls::pin(&gateway.host, gateway.port, &gateway.trusted_certs),
+            // one whose name starts with "selfsigned" signed its own
+            Launcher::Sim(_) if gateway.host.starts_with("selfsigned") => {
+                let digest = "ab".repeat(32);
+                if gateway.trusted_certs.contains(&digest) {
+                    Ok(format!("sha256:{}", "cd".repeat(32)))
+                } else {
+                    Err(crate::tls::NoPin::Untrusted(digest))
+                }
+            }
+            Launcher::Sim(_) => Ok(format!("sha256:{}", "ef".repeat(32))),
+        }
+    }
+
+    /// openconnect for a FortiGate, with these arguments; the password
+    /// goes on its standard input, and a one-time code after it.
+    pub fn launch_forti(&self, spec: &Spec, args: &[String]) -> io::Result<Talking> {
         match self {
             Launcher::Real(_) => match self.tool(Stack::Forti) {
-                Some(tool) => spawn_forti(tool, spec),
-                None => Err(io::Error::new(io::ErrorKind::NotFound, "openfortivpn is not trusted")),
+                Some(tool) => spawn_talking(tool, spec, args.iter().map(OsString::from).collect(), "openconnect"),
+                None => Err(io::Error::new(io::ErrorKind::NotFound, "openconnect is not trusted")),
             },
-            Launcher::Sim(sim) => Ok(sim.launch_forti()),
+            Launcher::Sim(sim) => Ok(sim.launch_forti(args)),
         }
     }
 
@@ -232,7 +251,7 @@ impl Launcher {
         }
     }
 
-    /// What an openfortivpn, an openconnect or a charon taken back after a restart prints
+    /// What an openconnect, a SonicWall tunnel or a charon taken back after a restart prints
     /// from now on.
     pub fn follow_output(&self, output: &Path, log: &Path, log_owner: Option<u32>) -> io::Result<Output> {
         match self {
@@ -272,9 +291,6 @@ impl Launcher {
     }
 
     /// Asks it to stop. The signal goes to its whole group, which it leads.
-    /// openfortivpn's pppd is not in it (it has a terminal, and a session, of
-    /// its own): openfortivpn ends it when asked to stop, and it hangs up
-    /// when openfortivpn dies and its terminal closes.
     pub fn terminate(&self, pid: u32, started: u64) {
         self.signal(pid, started, libc::SIGTERM);
     }
@@ -421,18 +437,11 @@ fn spawn_openvpn(tool: &Tool, spec: &Spec) -> io::Result<Launched> {
     reap(child, "openvpn")
 }
 
-/// openfortivpn reads the password, and later a one-time code, on its
-/// standard input. What it prints goes to a file only root reads, which the
-/// service follows (it never reads what the user can write) and copies into
-/// the user's log; a file, not a pipe, so that it outlives the service.
-fn spawn_forti(tool: &Tool, spec: &Spec) -> io::Result<Talking> {
-    // always a file of the service's: without `-c` it would read one the
-    // user can write
-    spawn_talking(tool, spec, vec!["-c".into(), spec.config.into()], "openfortivpn")
-}
-
-/// openfortivpn and openconnect alike; `spec.socket` is the file for what
-/// it prints.
+/// openconnect and the SonicWall tunnel read what is secret on their
+/// standard input. What they print goes to a file only root reads, which
+/// the service follows (it never reads what the user can write) and copies
+/// into the user's log; a file, not a pipe, so that it outlives the service.
+/// `spec.socket` is that file.
 fn spawn_talking(tool: &Tool, spec: &Spec, args: Vec<OsString>, name: &'static str) -> io::Result<Talking> {
     let log = open_log(spec.log, spec.log_owner)?;
     let output = fs::OpenOptions::new()
@@ -449,7 +458,7 @@ fn spawn_talking(tool: &Tool, spec: &Spec, args: Vec<OsString>, name: &'static s
     Ok(Talking { launched: reap(child, name)?, input: Box::new(input), output })
 }
 
-/// What it logs goes to a file only root reads, as openfortivpn's does:
+/// What it logs goes to a file only root reads, as openconnect's does:
 /// each session's lines are copied to its log by who hands them out. The
 /// configuration names no other file of the user's: only the plugins it
 /// lists are loaded, and nothing is included.
@@ -482,7 +491,8 @@ pub fn silent() -> Output {
 }
 
 /// What of a program's output goes to the user's log: all of it but the
-/// lines of the openconnect hook, which carry the session's nonce.
+/// lines of the openconnect hook, which carry the session's nonce, and what
+/// openconnect says of each heartbeat of a FortiGate, every few seconds.
 #[derive(Default)]
 struct Censor {
     held: Vec<u8>,
@@ -497,9 +507,26 @@ enum At {
     Hidden,
 }
 
+/// Whether a line that starts so is kept from the log: `None` when it is
+/// too short yet to tell.
+fn hides(start: &[u8]) -> Option<bool> {
+    use tunneldeck_core::openconnect::{hook::MARK, output};
+    let mut undecided = false;
+    for mark in [MARK.as_bytes(), output::UNKNOWN_PACKET.as_bytes()] {
+        if start.starts_with(mark) {
+            return Some(true);
+        }
+        undecided |= mark.starts_with(start);
+    }
+    match output::is_dump(start) {
+        Some(true) => Some(true),
+        Some(false) if !undecided => Some(false),
+        _ => None,
+    }
+}
+
 impl Censor {
     fn pass(&mut self, chunk: &[u8]) -> Vec<u8> {
-        let mark = tunneldeck_core::openconnect::hook::MARK.as_bytes();
         let mut data = std::mem::take(&mut self.held);
         data.extend_from_slice(chunk);
         let mut out = Vec::new();
@@ -510,13 +537,16 @@ impl Censor {
                 None => (rest, false),
             };
             rest = &rest[line.len()..];
-            if self.at == At::Start && !complete && line.len() < mark.len() && mark.starts_with(line) {
-                // too short yet to tell
-                self.held = line.to_vec();
-                break;
-            }
             if self.at == At::Start {
-                self.at = if line.starts_with(mark) { At::Hidden } else { At::Shown };
+                self.at = match hides(line) {
+                    Some(true) => At::Hidden,
+                    None if !complete => {
+                        // too short yet to tell
+                        self.held = line.to_vec();
+                        break;
+                    }
+                    _ => At::Shown,
+                };
             }
             if self.at == At::Shown {
                 out.extend_from_slice(line);
@@ -578,7 +608,7 @@ pub fn watch(mgr: Arc<crate::session::Manager>, pid: u32, started: u64, name: &'
     rx
 }
 
-/// Simulated openvpn and openfortivpn processes.
+/// Simulated openvpn, openconnect, charon and SonicWall tunnel processes.
 pub struct Sim {
     /// A charon of someone else's, as far as the simulation goes.
     pub foreign_charon: AtomicU32,
@@ -587,6 +617,8 @@ pub struct Sim {
     net: Arc<FakeNet>,
     next: AtomicU32,
     live: Mutex<HashMap<u32, SimHandle>>,
+    /// The command line of the last openconnect.
+    args: Mutex<Vec<String>>,
 }
 
 struct SimHandle {
@@ -606,6 +638,7 @@ impl Sim {
             net,
             next: AtomicU32::new(0),
             live: Mutex::new(HashMap::new()),
+            args: Mutex::default(),
         })
     }
 
@@ -636,17 +669,38 @@ impl Sim {
         Launched { pid, started: 1, exited }
     }
 
-    fn launch_forti(self: &Arc<Self>) -> Talking {
+    /// How many of its programs run.
+    #[cfg(test)]
+    pub fn running(&self) -> usize {
+        self.lock().len()
+    }
+
+    #[cfg(test)]
+    pub fn last_args(&self) -> Vec<String> {
+        self.args.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The nonce of the hook a command line names, as the real openconnect
+    /// passes it to the hook it runs.
+    fn nonce_of(&self, args: &[String]) -> String {
+        *self.args.lock().unwrap_or_else(|e| e.into_inner()) = args.to_vec();
+        let script = args.iter().find_map(|a| a.strip_prefix("--script=")).map(str::to_owned);
+        let script = script.or_else(|| args.iter().skip_while(|a| *a != "--script").nth(1).cloned());
+        script.and_then(|s| s.rsplit(' ').next().map(str::to_owned)).unwrap_or_default()
+    }
+
+    fn launch_forti(self: &Arc<Self>, args: &[String]) -> Talking {
         let (pid, n, _) = self.next();
-        let iface = format!("ppp{}", n % 900);
+        let iface = format!("utun{}", 100 + n % 900);
         let local = std::net::Ipv4Addr::new(10, 98, (n % 250) as u8, 2);
+        let nonce = self.nonce_of(args);
         let (ours, theirs) = tokio::io::duplex(4096);
         let (out, output) = mpsc::channel(64);
         let (tx, exited) = oneshot::channel();
         let me = self.clone();
         let name = iface.clone();
         let task = tokio::spawn(async move {
-            let why = simulate_forti(theirs, out, &me.net, &name, local).await;
+            let why = simulate_forti(theirs, out, &me.net, &name, local, &nonce).await;
             me.end(pid);
             let _ = tx.send(why);
         });
@@ -672,14 +726,11 @@ impl Sim {
         Talking { launched: Launched { pid, started: 1, exited }, input: Box::new(ours), output }
     }
 
-    /// The nonce comes from the hook's command line, as the real one passes
-    /// it to the hook it runs.
     fn launch_openconnect(self: &Arc<Self>, args: &[String]) -> Talking {
         let (pid, n, _) = self.next();
         let iface = format!("utun{}", 100 + n % 900);
         let local = std::net::Ipv4Addr::new(10, 96, (n % 250) as u8, 2);
-        let script = args.iter().skip_while(|a| *a != "--script").nth(1);
-        let nonce = script.and_then(|s| s.rsplit(' ').next()).unwrap_or_default().to_owned();
+        let nonce = self.nonce_of(args);
         let (ours, theirs) = tokio::io::duplex(4096);
         let (out, output) = mpsc::channel(64);
         let (tx, exited) = oneshot::channel();
@@ -823,51 +874,95 @@ async fn simulate(mut clients: mpsc::Receiver<DuplexStream>, net: &FakeNet, ifac
     "openvpn stopped".to_owned()
 }
 
-/// One simulated openfortivpn. The password "wrong" is refused; "code"
-/// makes it ask for a one-time code, which must be "123456".
+/// One simulated openconnect for a FortiGate. The password "wrong" is
+/// refused, and it asks for another; "code" makes it ask for a one-time
+/// code, which must be "123456"; "options" logs in to a gateway that then
+/// gives no configuration for the tunnel; "all" meets a gateway that names no
+/// network, so that everything goes to it; "expires" connects, then finds
+/// its session gone as it reconnects.
 async fn simulate_forti(
     input: DuplexStream,
     out: mpsc::Sender<Vec<u8>>,
     net: &FakeNet,
     iface: &str,
     local: std::net::Ipv4Addr,
+    nonce: &str,
 ) -> String {
+    use tunneldeck_core::openconnect::hook;
     let say = |s: String| {
         let out = out.clone();
         async move { out.send(s.into_bytes()).await.is_ok() }
     };
-    let refused = "ERROR:  Could not authenticate to gateway. Please check the password, client certificate, etc.\n";
+    let stopped = || "openconnect stopped with status 1".to_owned();
     let mut lines = BufReader::new(input).lines();
-    say("VPN account password: ".into()).await;
-    let Ok(Some(password)) = lines.next_line().await else { return "openfortivpn stopped with status 1".into() };
-    say("\nINFO:   Connected to gateway.\n".into()).await;
+    // read as its options are, before anything else
+    let Ok(Some(password)) = lines.next_line().await else { return stopped() };
+    const HOST: &str = "https://vpn.example.com:10443";
+    const REFUSED: &str = "Got HTTP response: HTTP/1.1 405 Method Not Allowed\nInvalid credentials; try again.\n";
+    const NO_INPUT: &str = "\n***\nUser input required in non-interactive mode\nFailed to complete authentication\n";
+    say(format!("GET {HOST}/\nConnected to 198.51.100.8:10443\nSSL negotiation with vpn.example.com\n")).await;
+    say("Server certificate verify failed: signer not found\n".into()).await;
+    say("Connected to HTTPS on vpn.example.com with ciphersuite (TLS1.3)\n".into()).await;
+    say(format!("POST {HOST}/remote/logincheck\n")).await;
     if password == "wrong" {
-        say(refused.into()).await;
-        return "openfortivpn stopped with status 1".into();
+        say(format!("{REFUSED}Password: ")).await;
+        let _ = lines.next_line().await;
+        say(NO_INPUT.into()).await;
+        return stopped();
+    }
+    if password == "options" {
+        say(format!("GET {HOST}/remote/fortisslvpn_xml?dual_stack=1\n")).await;
+        say("Got HTTP response: HTTP/1.1 403 Forbidden\n".into()).await;
+        say("Fortinet server is rejecting request for connection options. This\n".into()).await;
+        say("has been observed after reconnection in some cases. Please report to\n".into()).await;
+        say("Creating SSL connection failed\nCookie was rejected by server; exiting.\n".into()).await;
+        return "openconnect stopped with status 2".into();
     }
     if password == "code" {
-        say("Two-factor authentication token: ".into()).await;
-        let Ok(Some(code)) = lines.next_line().await else { return "openfortivpn stopped with status 1".into() };
-        say("\n".into()).await;
+        say("Code: ".into()).await;
+        let Ok(Some(code)) = lines.next_line().await else { return stopped() };
+        say(format!("\nPOST {HOST}/remote/logincheck\n")).await;
         if code != "123456" {
-            say(refused.into()).await;
-            return "openfortivpn stopped with status 1".into();
+            say(format!("{REFUSED}Code: ")).await;
+            let _ = lines.next_line().await;
+            say(NO_INPUT.into()).await;
+            return stopped();
         }
     }
-    let gateway = std::net::Ipv4Addr::new(10, 98, local.octets()[2], 1);
-    say(format!(
-        "INFO:   Authenticated.\nINFO:   Remote gateway has allocated a VPN.\n\
-         INFO:   Registering route 10.98.0.0/255.255.0.0 via {gateway}\n\
-         INFO:   Got addresses: [{local}], ns [10.98.0.53, 0.0.0.0], ns_suffix [sim.example]\n\
-         INFO:   Negotiation complete.\n"
-    ))
-    .await;
+    let env = |reason: &str| {
+        let mut pairs = vec![
+            ("reason", reason.to_owned()),
+            ("TUNDEV", iface.to_owned()),
+            ("VPNGATEWAY", "198.51.100.8".to_owned()),
+            ("INTERNAL_IP4_ADDRESS", local.to_string()),
+            ("INTERNAL_IP4_NETMASK", "255.255.255.255".to_owned()),
+            ("INTERNAL_IP4_DNS", "10.98.0.53".to_owned()),
+            ("CISCO_DEF_DOMAIN", "sim.example".to_owned()),
+        ];
+        if password != "all" {
+            pairs.push(("CISCO_SPLIT_INC", "1".to_owned()));
+            pairs.push(("CISCO_SPLIT_INC_0_ADDR", "10.98.0.0".to_owned()));
+            pairs.push(("CISCO_SPLIT_INC_0_MASKLEN", "16".to_owned()));
+        }
+        hook::line(nonce, pairs.into_iter().map(|(k, v)| (k.to_owned(), v)))
+    };
+    say(format!("GET {HOST}/remote/fortisslvpn_xml?dual_stack=1\nDTLS is enabled on port 10443\n")).await;
+    say(format!("Got Legacy IP address {local}\nGot search domain sim.example\n")).await;
+    say("Got IPv4 DNS server 10.98.0.53\n".into()).await;
+    // as openconnect makes it, before it runs its script
     {
         let mut state = net.state();
         state.interfaces.retain(|i| i.name != iface);
-        state.interfaces.push(Interface { name: iface.into(), ipv4: vec![local] });
+        state.interfaces.push(Interface { name: iface.into(), ipv4: Vec::new() });
     }
-    say(format!("INFO:   Interface {iface} is UP.\nINFO:   Tunnel is up and running.\n")).await;
+    say(env("connect")).await;
+    say(format!("Configured as {local}, with SSL connected and DTLS in progress\n")).await;
+    if password == "expires" {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        say(format!("SSL read error: Error in the pull function.; reconnecting.\n{}", env("attempt-reconnect"))).await;
+        say(format!("Cookie is no longer valid, ending session\n{}", env("disconnect"))).await;
+        return stopped();
+    }
     // until it is stopped, which ends this task
     std::future::pending().await
 }
@@ -1051,6 +1146,24 @@ mod tests {
         assert_eq!(c.pass(hook.as_bytes()), hook.as_bytes());
         assert_eq!(c.pass(b"TUNNEL"), b"");
         assert_eq!(c.pass(b"S up\n"), b"TUNNELS up\n");
+    }
+
+    #[test]
+    fn keeps_a_fortigates_heartbeats_out_of_the_log() {
+        let text = "Configured as 10.70.3.4\n\
+                    Unexpected pre-PPP packet header for encap 5.\n\
+                    < 0000:  00 13 47 46 74 79 70 65  00 68 65 61 72 74 62 65  |..GFtype.heartbe|\n\
+                    < 0010:  61 74 00                                          |at.|\n\
+                    <\n< html>\nUnexpected end\nLogout successful.\n";
+        let kept = b"Configured as 10.70.3.4\n<\n< html>\nUnexpected end\nLogout successful.\n";
+        assert_eq!(Censor::default().pass(text.as_bytes()), kept);
+        for size in 1..9 {
+            let mut c = Censor::default();
+            let out: Vec<u8> = text.as_bytes().chunks(size).flat_map(|piece| c.pass(piece)).collect();
+            assert_eq!(out, kept, "in pieces of {size}");
+        }
+        // a prompt still shows at once
+        assert_eq!(Censor::default().pass(b"Code: "), b"Code: ");
     }
 
     #[test]

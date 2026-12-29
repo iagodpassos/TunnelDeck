@@ -2,7 +2,7 @@
 //! its own, so that it outlives a restart of the service as the other
 //! stacks' programs do.
 //!
-//! The service starts it and talks to it as it talks to openfortivpn. On
+//! The service starts it and talks to it as it talks to openconnect. On
 //! the standard input come, a line each: where to connect (JSON), the
 //! password, and later every code it asks for. What it does it prints, in
 //! the lines of [`tunneldeck_core::sonicwall::output`]. It sets no route
@@ -10,8 +10,7 @@
 //! rest.
 
 mod link;
-mod tls;
-mod web;
+pub(crate) mod web;
 
 use std::io::{self, BufRead, Write};
 use std::net::Ipv4Addr;
@@ -206,7 +205,7 @@ fn run(input: &mut dyn BufRead) -> Result<(), Line> {
     let program = std::env::current_exe().map_err(|e| Line::Error(format!("cannot find this program: {e}")))?;
 
     let gateway = &start.gateway;
-    let tls = tls::Tls::new(&gateway.host, gateway.port, &gateway.trusted_certs).map_err(Line::Error)?;
+    let tls = crate::tls::Tls::new(&gateway.host, gateway.port, &gateway.trusted_certs).map_err(Line::Error)?;
     // first of all, whether this is a gateway to give a password to
     if let Err(e) = tls.connect() {
         return Err(match tls.untrusted(&e) {

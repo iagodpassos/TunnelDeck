@@ -44,10 +44,6 @@ const OPENVPN: [&str; 2] = ["/opt/homebrew/sbin/openvpn", "/usr/local/sbin/openv
 #[cfg(not(target_os = "macos"))]
 const OPENVPN: [&str; 2] = ["/usr/sbin/openvpn", "/usr/bin/openvpn"];
 #[cfg(target_os = "macos")]
-const OPENFORTIVPN: [&str; 2] = ["/opt/homebrew/bin/openfortivpn", "/usr/local/bin/openfortivpn"];
-#[cfg(not(target_os = "macos"))]
-const OPENFORTIVPN: [&str; 2] = ["/usr/bin/openfortivpn", "/usr/sbin/openfortivpn"];
-#[cfg(target_os = "macos")]
 const OPENCONNECT: [&str; 2] = ["/opt/homebrew/bin/openconnect", "/usr/local/bin/openconnect"];
 #[cfg(not(target_os = "macos"))]
 const OPENCONNECT: [&str; 2] = ["/usr/sbin/openconnect", "/usr/bin/openconnect"];
@@ -63,8 +59,10 @@ const CHARON: &[&str] =
 pub struct Tools {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub openvpn: Option<Tool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub openfortivpn: Option<Tool>,
+    /// What a version that ran openfortivpn recorded: read, so that its
+    /// file still loads, and let go.
+    #[serde(default, skip_serializing, rename = "openfortivpn")]
+    pub retired: Option<serde_json::Value>,
     /// strongSwan's daemon, with the plugins it loads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charon: Option<Tool>,
@@ -269,7 +267,6 @@ fn version(path: &Path, bytes: &[u8]) -> Option<String> {
             let word = &word[..word.iter().position(|b| *b == b' ' || *b == 0).unwrap_or(word.len())];
             word.contains(&b'-') || word.starts_with(b"[git:")
         }),
-        "openfortivpn" => titled(bytes, b"openfortivpn ", |rest| ends(rest, b"\n\0")),
         "charon" | "charon-systemd" => titled(bytes, b"strongSwan ", |rest| ends(rest, b",\0")),
         // "v9.12-3+deb13u2" or "v9.21", after a byte that is not text
         "openconnect" => found(bytes, b"v", |before| before == 0 || !before.is_ascii(), |rest| ends(rest, b"-\0")),
@@ -315,7 +312,7 @@ pub fn describe_installed() -> Tools {
     };
     Tools {
         openvpn: find("openvpn", &OPENVPN),
-        openfortivpn: find("openfortivpn", &OPENFORTIVPN),
+        retired: None,
         openconnect: find("openconnect", &OPENCONNECT),
         charon: CHARON.iter().map(Path::new).find(|p| p.exists()).and_then(|p| match describe_charon(p) {
             Ok(tool) => Some(tool),
@@ -356,7 +353,7 @@ pub fn install(dest: &Path) -> io::Result<Tools> {
     };
     let tools = Tools {
         openvpn: copy(found.openvpn, "openvpn"),
-        openfortivpn: copy(found.openfortivpn, "openfortivpn"),
+        retired: None,
         charon: copy(found.charon, "charon"),
         openconnect: copy(found.openconnect, "openconnect"),
     };
@@ -542,6 +539,18 @@ mod tests {
     }
 
     #[test]
+    fn reads_what_a_version_with_openfortivpn_wrote() {
+        let old = r#"{"openvpn": {"path": "/x/openvpn", "files": {}},
+                      "openfortivpn": {"path": "/x/openfortivpn", "version": "1.24.2",
+                                       "files": {"/x/openfortivpn": "00"}}}"#;
+        let tools: Tools = serde_json::from_str(old).unwrap();
+        assert!(tools.openvpn.is_some() && tools.openconnect.is_none());
+        // and writes nothing of it back
+        assert!(!serde_json::to_string(&tools).unwrap().contains("openfortivpn"));
+        assert!(serde_json::from_str::<Tools>(r#"{"wireguard": null}"#).is_err());
+    }
+
+    #[test]
     fn versions() {
         let p = Path::new("/opt/homebrew/Cellar/openvpn/2.7.9/sbin/openvpn");
         assert_eq!(version(p, b""), Some("2.7.9".into()));
@@ -553,7 +562,6 @@ mod tests {
         assert_eq!(version(Path::new("/usr/sbin/openvpn"), git), Some("2.7.1".into()));
         assert_eq!(version(Path::new("/usr/sbin/openvpn"), b"nothing"), None);
         assert_eq!(version(Path::new("/usr/sbin/openvpn"), b"OpenVPN 2.6.14"), None);
-        assert_eq!(version(Path::new("/usr/bin/openfortivpn"), b"\0openfortivpn 1.23.1\n\0"), Some("1.23.1".into()));
         let charon = b"\0Starting IKE charon daemon (strongSwan 6.0.1, %s %s, %s)\0";
         assert_eq!(version(Path::new("/usr/lib/ipsec/charon"), charon), Some("6.0.1".into()));
         assert_eq!(version(Path::new("/usr/sbin/openconnect"), b"\0v9.12-3+deb13u2\0"), Some("9.12".into()));

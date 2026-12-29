@@ -104,7 +104,8 @@ pub enum StackRequest {
         #[serde(default)]
         password: Option<Secret>,
     },
-    /// openfortivpn: the service writes its configuration from these.
+    /// A FortiGate, through openconnect: the service makes its command line
+    /// from these.
     Forti {
         gateway: Gateway,
         username: Secret,
@@ -324,7 +325,7 @@ mod tests {
         let answer: RequestFrame =
             decode(br#"{"id":4,"request":{"op":"answer","profile":"acme","code":"123456"}}"#).unwrap();
         assert!(!format!("{answer:?}").contains("123456"));
-        // nothing the service would put in openfortivpn's file unchecked
+        // nothing the service would hand openconnect unchecked
         let extra = br#"{"id":3,"request":{"op":"connect","profile":"a","name":"A","routing":{"routes":[]},
             "stack":{"kind":"forti","gateway":{"host":"h","port":1,"pppd":"/tmp/sh"},"username":"u","password":"p"}}}"#;
         assert!(decode::<RequestFrame>(extra).is_err());

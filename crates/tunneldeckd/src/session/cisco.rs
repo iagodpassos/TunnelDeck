@@ -22,24 +22,30 @@ pub(super) fn nonce() -> io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// What openconnect printed so far that still matters.
+/// What openconnect printed so far that still matters, whatever the
+/// protocol it speaks.
 #[derive(Default)]
-struct Cisco {
+pub(super) struct Openconnect {
     /// The line it is printing.
-    partial: Vec<u8>,
+    pub(super) partial: Vec<u8>,
     /// Whether the tunnel was ever up: a session the gateway stops taking
     /// after that has expired, and a new login brings it back.
-    was_up: bool,
+    pub(super) was_up: bool,
     /// The first error since it was last up.
-    error: Option<String>,
+    pub(super) error: Option<String>,
 }
 
 impl Session {
-    pub(super) fn openconnect_args(&self, gateway: &Gateway) -> Result<Vec<String>, String> {
+    /// What openconnect runs at each step of the tunnel: this program, as
+    /// the hook that knows the session's nonce.
+    pub(super) fn hook_script(&self) -> Result<String, String> {
         let nonce = self.entry.nonce.as_deref().ok_or("no nonce for the hook")?;
         let exe = std::env::current_exe().map_err(|e| format!("cannot find the service's program: {e}"))?;
-        let script = openconnect::script(&exe, nonce).map_err(|e| e.to_string())?;
-        Ok(gateway.args(&script))
+        openconnect::script(&exe, nonce).map_err(|e| e.to_string())
+    }
+
+    pub(super) fn openconnect_args(&self, gateway: &Gateway) -> Result<Vec<String>, String> {
+        Ok(gateway.args(&self.hook_script()?))
     }
 
     pub(super) async fn converse_cisco(
@@ -49,7 +55,7 @@ impl Session {
         mut output: Output,
         exited: &mut oneshot::Receiver<String>,
     ) -> End {
-        let mut st = Cisco::default();
+        let mut st = Openconnect::default();
         if self.adopted {
             let ok = match self.entry.applied.iface.clone() {
                 Some(iface) => {
@@ -63,7 +69,7 @@ impl Session {
                 }
             };
             if !ok {
-                return self.end_cisco(End::Stop, &mut output, &mut st, exited).await;
+                return self.end_openconnect(End::Stop, &mut output, &mut st, exited).await;
             }
         } else {
             self.set_state(SessionState::Connecting { step: "CONNECT".into() });
@@ -75,7 +81,7 @@ impl Session {
             };
             if !sent {
                 self.fail("could not give openconnect the session");
-                return self.end_cisco(End::Stop, &mut output, &mut st, exited).await;
+                return self.end_openconnect(End::Stop, &mut output, &mut st, exited).await;
             }
         }
         drop(cookie);
@@ -100,10 +106,16 @@ impl Session {
                 }
             }
         };
-        self.end_cisco(end, &mut output, &mut st, exited).await
+        self.end_openconnect(end, &mut output, &mut st, exited).await
     }
 
-    async fn end_cisco(&mut self, end: End, output: &mut Output, st: &mut Cisco, exited: &mut oneshot::Receiver<String>) -> End {
+    pub(super) async fn end_openconnect(
+        &mut self,
+        end: End,
+        output: &mut Output,
+        st: &mut Openconnect,
+        exited: &mut oneshot::Receiver<String>,
+    ) -> End {
         match end {
             // SIGTERM: it logs out first, which frees the login on the gateway
             End::Stop => {
@@ -124,7 +136,7 @@ impl Session {
                     st.partial.extend_from_slice(&bytes);
                 }
                 for line in String::from_utf8_lossy(&std::mem::take(&mut st.partial)).lines() {
-                    self.on_cisco_message(line, st);
+                    self.on_openconnect_message(line, st);
                 }
                 if !self.stopping
                     && let Some(e) = st.error.take()
@@ -137,7 +149,7 @@ impl Session {
     }
 
     /// `false` to stop.
-    async fn on_cisco_output(&mut self, bytes: &[u8], st: &mut Cisco) -> bool {
+    async fn on_cisco_output(&mut self, bytes: &[u8], st: &mut Openconnect) -> bool {
         st.partial.extend_from_slice(bytes);
         while let Some(i) = st.partial.iter().position(|&b| b == b'\n') {
             let line: Vec<u8> = st.partial.drain(..=i).collect();
@@ -150,7 +162,7 @@ impl Session {
                     false
                 }
                 None => {
-                    self.on_cisco_message(&line, st);
+                    self.on_openconnect_message(&line, st);
                     true
                 }
             };
@@ -166,21 +178,31 @@ impl Session {
     }
 
     /// What openconnect itself says. When the gateway refuses the session it
-    /// ends by itself.
-    fn on_cisco_message(&mut self, line: &str, st: &mut Cisco) {
+    /// ends by itself. A Cisco session comes from a login in the app, which
+    /// does it again when the session has expired; a FortiGate's comes from
+    /// the password, and connecting again is all there is to it.
+    pub(super) fn on_openconnect_message(&mut self, line: &str, st: &mut Openconnect) {
+        let cisco = self.entry.stack == Stack::Cisco;
+        let again = if cisco { "sign in again" } else { "connect again" };
         match ocout::parse(line) {
             OcLine::Rejected if st.was_up => {
-                self.expired = true;
-                self.fail("the gateway no longer takes the session: sign in again");
+                self.expired = cisco;
+                self.fail(format!("the gateway no longer takes the session: {again}"));
             }
-            OcLine::Rejected => self.fail("the gateway refused the session: sign in again"),
+            // a FortiGate's session is seconds old by then: what openconnect
+            // said just before tells more
+            OcLine::Rejected => match st.error.take().filter(|_| !cisco) {
+                Some(e) => self.fail(format!("openconnect: {e}")),
+                None => self.fail(format!("the gateway refused the session: {again}")),
+            },
             // the login's time is up: the "Session terminated" that follows
             // says no more
             OcLine::TimeLimit => {
-                self.expired = true;
-                self.fail("the login reached the gateway's time limit: sign in again");
+                self.expired = cisco;
+                self.fail(format!("the login reached the gateway's time limit: {again}"));
             }
             OcLine::Terminated => self.fail("the gateway ended the session"),
+            OcLine::BadLogin => self.refuse("the gateway refused the username, password or code"),
             OcLine::Error(text) => {
                 eprintln!("{}: openconnect: {text}", self.entry.id);
                 st.error.get_or_insert(text);
@@ -190,7 +212,7 @@ impl Session {
     }
 
     /// `false` to stop.
-    async fn on_hook(&mut self, hook: Hook, st: &mut Cisco) -> bool {
+    pub(super) async fn on_hook(&mut self, hook: Hook, st: &mut Openconnect) -> bool {
         match hook.reason {
             Reason::PreInit => true,
             Reason::Connect | Reason::Reconnect => {
@@ -208,8 +230,9 @@ impl Session {
                 let pushed = hook.pushed();
                 self.entry.pushed = Some(pushed.clone());
                 self.update(|i| i.pushed = Some(pushed));
-                // the gateway's domains, unless the profile names its own
-                if self.entry.routing.dns_domains.is_empty() {
+                // the gateway's domains, unless the profile names its own; a
+                // FortiGate's are followed only when the profile says so
+                if self.entry.stack == Stack::Cisco && self.entry.routing.dns_domains.is_empty() {
                     self.entry.routing.dns_domains = hook.domains.clone();
                 }
                 self.device = Some(iface);

@@ -1,19 +1,21 @@
-//! The configuration openfortivpn reads, written whole by the service from
-//! typed fields: nothing the user wrote reaches it as text.
+//! Where a FortiGate is and how to log in to it, and the command line
+//! openconnect gets for it (`--protocol=fortinet`), made by the service from
+//! typed fields: each value is one argument of its own, none of them read as
+//! an option.
 //!
-//! openfortivpn reads `key = value` lines, each value running to the end of
-//! its line, trimmed. Without `-c` it would read a file in the Homebrew
-//! prefix, which the user can write (and its `pppd` and `pppd-plugin` keys
-//! run as root): the service always names its own.
+//! The password goes on openconnect's standard input, and so does a one-time
+//! code when the gateway asks for one. openconnect checks the gateway's
+//! certificate against the one the service saw and accepted, by the hash of
+//! its public key, and against nothing else.
 
 use serde::{Deserialize, Serialize};
 
 use crate::validate::{self, Invalid};
 
-/// openfortivpn's limits, in bytes.
+/// The limits, in bytes: those of the program that used to make these
+/// tunnels, which the gateways' own are within.
 pub const MAX_USERNAME: usize = 64;
-/// It reads up to 256 bytes and the line break: one more would leave the
-/// line break to be read as the one-time code.
+/// One line of openconnect's standard input.
 pub const MAX_PASSWORD: usize = 255;
 pub const MAX_REALM: usize = 63;
 
@@ -26,7 +28,7 @@ pub struct Gateway {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realm: Option<String>,
     /// SHA-256 digests of certificates to accept even when the system does
-    /// not trust them, as openfortivpn prints them.
+    /// not trust them: 64 hexadecimal digits each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trusted_certs: Vec<String>,
 }
@@ -35,8 +37,8 @@ fn invalid<T>(what: &'static str, reason: impl Into<String>) -> Result<T, Invali
     Err(Invalid { what, reason: reason.into() })
 }
 
-/// A certificate digest: 64 hexadecimal digits, the way openfortivpn wants
-/// them (lowercase). Colons, as some tools print them, are dropped.
+/// A certificate digest: 64 hexadecimal digits, lowercase. Colons, as some
+/// tools print them, are dropped.
 pub fn digest(s: &str) -> Result<String, Invalid> {
     let d: String = s.trim().chars().filter(|&c| c != ':').collect::<String>().to_ascii_lowercase();
     if d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -46,7 +48,7 @@ pub fn digest(s: &str) -> Result<String, Invalid> {
     }
 }
 
-/// A value openfortivpn would not trim or cut short. Never echoed back.
+/// A value with nothing to trim or cut short. Never echoed back.
 fn value(what: &'static str, s: &str, max: usize) -> Result<(), Invalid> {
     if s.is_empty() || s.len() > max {
         return invalid(what, format!("must have 1 to {max} bytes"));
@@ -64,7 +66,7 @@ pub fn username(s: &str) -> Result<(), Invalid> {
     value("username", s, MAX_USERNAME)
 }
 
-/// The password goes on openfortivpn's standard input, ended by a line
+/// The password goes on openconnect's standard input, ended by a line
 /// break: it can hold anything else.
 pub fn password(s: &str) -> Result<(), Invalid> {
     if s.is_empty() || s.len() > MAX_PASSWORD {
@@ -93,21 +95,53 @@ impl Gateway {
         Ok(())
     }
 
-    /// The whole file. Routes, DNS and the default route stay with the
-    /// service; `pppd-ipparam` only makes openfortivpn print the routes the
-    /// gateway offers.
-    pub fn render(&self, username_: &str) -> Result<String, Invalid> {
+    /// `https://host:port[/realm]`: the realm is the address's path, with
+    /// anything that could end the path or mean something else in it escaped.
+    pub fn url(&self) -> String {
+        let mut url = format!("https://{}:{}", self.host, self.port);
+        if let Some(realm) = &self.realm {
+            url.push('/');
+            for b in realm.bytes() {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    url.push(b as char);
+                } else {
+                    url.push_str(&format!("%{b:02X}"));
+                }
+            }
+        }
+        url
+    }
+
+    /// openconnect's command line. It never asks on a terminal: the
+    /// password is the first line of its input, a one-time code the next.
+    /// `pin` is the gateway's public key as the service saw it ([`pin`]):
+    /// naming it turns off every other way of trusting a certificate, the
+    /// GnuTLS trust file among them, which on a Mac the user can write.
+    /// Routes and DNS stay with the service: `script` is its hook.
+    pub fn args(&self, username_: &str, pin_: &str, script: &str) -> Result<Vec<String>, Invalid> {
         self.validate()?;
         username(username_)?;
-        let mut out = format!("host = {}\nport = {}\nusername = {username_}\n", self.host, self.port);
-        if let Some(realm) = &self.realm {
-            out.push_str(&format!("realm = {realm}\n"));
-        }
-        for d in &self.trusted_certs {
-            out.push_str(&format!("trusted-cert = {d}\n"));
-        }
-        out.push_str("set-routes = 0\nset-dns = 0\npppd-use-peerdns = 0\npppd-ipparam = openfortivpn\n");
-        Ok(out)
+        pin(pin_)?;
+        Ok(vec![
+            "--protocol=fortinet".into(),
+            "--non-inter".into(),
+            "--passwd-on-stdin".into(),
+            "--no-system-trust".into(),
+            format!("--servercert={pin_}"),
+            format!("--user={username_}"),
+            format!("--script={script}"),
+            self.url(),
+        ])
+    }
+}
+
+/// The hash of a certificate's public key, the way openconnect takes it:
+/// `sha256:` and the 64 hexadecimal digits of the SHA-256 of the key (its
+/// SubjectPublicKeyInfo), not of the whole certificate.
+pub fn pin(s: &str) -> Result<(), Invalid> {
+    match s.strip_prefix("sha256:") {
+        Some(hex) if hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => Ok(()),
+        _ => invalid("public key hash", "must be sha256: and 64 lowercase hexadecimal digits"),
     }
 }
 
@@ -121,36 +155,56 @@ mod tests {
         Gateway { host: "vpn.example.com".into(), port: 10443, realm: None, trusted_certs: vec![CERT.into()] }
     }
 
+    const PIN: &str = "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+    const SCRIPT: &str = "'/usr/libexec/td' vpnc-hook 0123";
+
     #[test]
-    fn renders_only_known_keys() {
-        let text = gateway().render("ana.souza").unwrap();
+    fn command_line() {
+        let args = gateway().args("ana.souza", PIN, SCRIPT).unwrap();
         assert_eq!(
-            text,
-            format!(
-                "host = vpn.example.com\nport = 10443\nusername = ana.souza\ntrusted-cert = {CERT}\n\
-                 set-routes = 0\nset-dns = 0\npppd-use-peerdns = 0\npppd-ipparam = openfortivpn\n"
-            )
+            args,
+            [
+                "--protocol=fortinet",
+                "--non-inter",
+                "--passwd-on-stdin",
+                "--no-system-trust",
+                &format!("--servercert={PIN}"),
+                "--user=ana.souza",
+                &format!("--script={SCRIPT}"),
+                "https://vpn.example.com:10443",
+            ]
         );
-        let with_realm = Gateway { realm: Some("staff".into()), trusted_certs: vec![], ..gateway() };
-        assert!(with_realm.render("ana").unwrap().contains("\nrealm = staff\n"));
-        // the password never goes in the file
-        assert!(!text.contains("password"));
+        // the password never goes on it, nor the digests the profile trusts
+        assert!(!args.iter().any(|a| a.contains("pass") && a != "--passwd-on-stdin" || a.contains(CERT)));
+        let with_realm = Gateway { realm: Some("staff".into()), ..gateway() };
+        let args = with_realm.args("ana", PIN, SCRIPT).unwrap();
+        assert_eq!(args.last().unwrap(), "https://vpn.example.com:10443/staff");
+        // a realm stays one piece of the path
+        let odd = Gateway { realm: Some("a b/c?d#e%é".into()), ..gateway() };
+        assert_eq!(odd.url(), "https://vpn.example.com:10443/a%20b%2Fc%3Fd%23e%25%C3%A9");
     }
 
     #[test]
-    fn nothing_breaks_out_of_its_line() {
-        for user in ["ana\npppd-plugin = /tmp/x.so", "", " ana", "ana ", "a\tb", &"a".repeat(65)] {
-            assert!(gateway().render(user).is_err(), "{user:?}");
+    fn nothing_becomes_an_option_of_its_own() {
+        // each stays inside the argument that names it
+        let args = gateway().args("--script=/tmp/sh", PIN, SCRIPT).unwrap();
+        assert_eq!(args[5], "--user=--script=/tmp/sh");
+        for user in ["ana\n--script=/tmp/x", "", " ana", "ana ", "a\tb", &"a".repeat(65)] {
+            assert!(gateway().args(user, PIN, SCRIPT).is_err(), "{user:?}");
         }
-        assert!(gateway().render("ana souza@example.com").is_ok());
-        let realm = Gateway { realm: Some("x\npppd = /tmp/sh".into()), ..gateway() };
-        assert!(realm.render("ana").is_err());
-        for host in ["vpn.example.com\nx", "vpn example", "1.2.3", ""] {
-            assert!(Gateway { host: host.into(), ..gateway() }.render("ana").is_err(), "{host:?}");
+        assert!(gateway().args("ana souza@example.com", PIN, SCRIPT).is_ok());
+        let realm = Gateway { realm: Some("x\n--script=/tmp/sh".into()), ..gateway() };
+        assert!(realm.args("ana", PIN, SCRIPT).is_err());
+        for host in ["vpn.example.com\nx", "vpn example", "1.2.3", "", "-vpn.example.com", "vpn.example.com/x"] {
+            assert!(Gateway { host: host.into(), ..gateway() }.args("ana", PIN, SCRIPT).is_err(), "{host:?}");
         }
-        assert!(Gateway { port: 0, ..gateway() }.render("ana").is_err());
-        let cert = Gateway { trusted_certs: vec![format!("{CERT}\nca-file = /tmp/ca")], ..gateway() };
-        assert!(cert.render("ana").is_err());
+        assert!(Gateway { port: 0, ..gateway() }.args("ana", PIN, SCRIPT).is_err());
+        let cert = Gateway { trusted_certs: vec![format!("{CERT}\n--no-check")], ..gateway() };
+        assert!(cert.args("ana", PIN, SCRIPT).is_err());
+        let (upper, more) = (PIN.to_uppercase(), format!("{PIN} --x"));
+        for bad in ["", CERT, "pin-sha256:AAAA", "sha256:abc", &upper, &more, "--servercert"] {
+            assert!(gateway().args("ana", bad, SCRIPT).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

@@ -57,7 +57,8 @@ impl Route {
 }
 
 /// Interfaces created by VPN clients: utun (macOS tun, libipsec, openconnect,
-/// openvpn), ppp (openfortivpn), tun/xfrm/ipsec on Linux.
+/// openvpn), ppp (pppd: the SonicWall tunnel's, or a script's openfortivpn's),
+/// tun/xfrm/ipsec on Linux.
 pub fn is_tunnel_iface(name: &str) -> bool {
     ["utun", "ppp", "tun", "ipsec", "xfrm", "wg"].iter().any(|p| {
         name.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.bytes().all(|b| b.is_ascii_digit()))

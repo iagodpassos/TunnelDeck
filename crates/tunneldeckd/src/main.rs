@@ -10,6 +10,7 @@ mod nx;
 mod server;
 mod session;
 mod simcharon;
+mod tls;
 mod tools;
 mod vici;
 

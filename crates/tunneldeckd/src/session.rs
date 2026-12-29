@@ -15,8 +15,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, WriteHalf
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{MissedTickBehavior, interval, sleep, timeout};
 use tunneldeck_core::apply::{self, Action, Routing, Warning};
-use tunneldeck_core::forti;
-use tunneldeck_core::forti::output::{self as fortiout, Offer, Prompt};
+use tunneldeck_core::forti::config as forticfg;
 use tunneldeck_core::history::{EndReason, Event, Settings};
 use tunneldeck_core::ipc::{ErrorCode, StackRequest};
 use tunneldeck_core::openvpn::mgmt::{self, Line, Password, State, StateName};
@@ -36,6 +35,7 @@ use crate::layout::{Layout, private_dir};
 
 mod charon;
 mod cisco;
+mod forti;
 mod ipsec;
 mod sonicwall;
 
@@ -210,10 +210,11 @@ impl Manager {
                 (prepared, Stack::OpenVpn, sanitized.dropped, username, password, (None, None))
             }
             StackRequest::Forti { gateway, username, password } => {
-                let text = gateway.render(username.expose()).map_err(|e| refused(&e))?;
-                forti::config::password(password.expose()).map_err(|e| refused(&e))?;
+                gateway.validate().map_err(|e| refused(&e))?;
+                forticfg::username(username.expose()).map_err(|e| refused(&e))?;
+                forticfg::password(password.expose()).map_err(|e| refused(&e))?;
                 let host = Some(gateway.host.clone());
-                (Prepared::Forti(Zeroizing::new(text)), Stack::Forti, Vec::new(), Some(username), Some(password), (host, None))
+                (Prepared::Forti(gateway), Stack::Forti, Vec::new(), Some(username), Some(password), (host, None))
             }
             StackRequest::Ipsec { gateway, username, password, psk } => {
                 let hosts = (Some(gateway.host.clone()), gateway.host_backup.clone());
@@ -404,6 +405,13 @@ impl Manager {
                     }
                 }
             }
+            if alive && entry.stack == Stack::Forti && entry.nonce.is_none() {
+                // from before FortiGates went through openconnect: what
+                // openfortivpn prints is no longer read
+                eprintln!("{}: its program is a previous version's, ending the tunnel: connect again", entry.id);
+                self.end_process(&entry).await;
+                alive = false;
+            }
             if alive {
                 taken.extend(entry.history.clone());
                 eprintln!("{}: taking the running tunnel back", entry.id);
@@ -480,11 +488,13 @@ impl Manager {
 /// A configuration the service wrote, ready for the program to read.
 enum Prepared {
     OpenVpn(Zeroizing<String>),
-    Forti(Zeroizing<String>),
+    /// No file: what openconnect needs is on its command line, made once
+    /// the gateway's certificate passed, and the password goes on its
+    /// standard input.
+    Forti(forticfg::Gateway),
     /// What goes to charon over VICI once it runs.
     Ipsec(Box<ipsec::Plan>),
-    /// No file: what openconnect needs is on its command line, and the
-    /// cookie goes on its standard input.
+    /// No file either, and the cookie goes on its standard input.
     Cisco { gateway: tunneldeck_core::openconnect::Gateway, cookie: Secret },
     /// No file either: where to connect is the first line the tunnel reads,
     /// and the code is the authenticator's when the client already had it.
@@ -501,7 +511,7 @@ enum Running {
     /// Through its management socket, reached once it is open.
     OpenVpn,
     /// Its standard input (none after a restart of the service) and what it
-    /// prints.
+    /// prints, its hook's lines among it.
     Forti { input: Option<Input>, output: Output },
     /// The shared charon's VICI socket, reached once it is open, and what
     /// charon logs about this session. What it is to load, unless it was
@@ -520,21 +530,6 @@ struct Ends {
     info: watch::Sender<SessionInfo>,
     stop: watch::Receiver<bool>,
     answers: mpsc::Receiver<Secret>,
-}
-
-/// What openfortivpn printed so far that still matters.
-#[derive(Default)]
-struct Forti {
-    /// The line it is printing, or a prompt.
-    partial: Vec<u8>,
-    offer: Offer,
-    local: Option<Ipv4Addr>,
-    /// Since when its configuration was read.
-    started: bool,
-    /// Until when a code is awaited.
-    code_until: Option<u64>,
-    untrusted: bool,
-    last_error: Option<String>,
 }
 
 /// How the conversation with the tunnel's program ended.
@@ -740,8 +735,8 @@ impl Session {
                 private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
                 let config = match &prepared {
                     Prepared::OpenVpn(c) => Some((dir.join("config.ovpn"), c.clone())),
-                    Prepared::Forti(c) => Some((dir.join("config"), c.clone())),
-                    Prepared::Ipsec(_) | Prepared::Cisco { .. } | Prepared::SonicWall { .. } => None,
+                    // what the others need goes on a command line or an input
+                    _ => None,
                 };
                 let path = match config {
                     Some((path, config)) => {
@@ -752,7 +747,7 @@ impl Session {
                     }
                     None => dir.clone(),
                 };
-                if let Prepared::Cisco { .. } = prepared {
+                if matches!(prepared, Prepared::Cisco { .. } | Prepared::Forti(_)) {
                     self.entry.nonce = Some(cisco::nonce().map_err(|e| format!("cannot make the hook's nonce: {e}"))?);
                 }
                 let _ = fs::remove_file(&self.entry.socket);
@@ -770,8 +765,9 @@ impl Session {
                 let cannot = |e: io::Error| format!("cannot start {}: {e}", self.program());
                 let (launched, running) = match prepared {
                     Prepared::OpenVpn(_) => (self.mgr.launcher.launch(&spec).map_err(cannot)?, Running::OpenVpn),
-                    Prepared::Forti(_) => {
-                        let t = self.mgr.launcher.launch_forti(&spec).map_err(cannot)?;
+                    Prepared::Forti(gateway) => {
+                        let args = self.forti_args(&gateway).await?;
+                        let t = self.mgr.launcher.launch_forti(&spec, &args).map_err(cannot)?;
                         (t.launched, Running::Forti { input: Some(t.input), output: t.output })
                     }
                     Prepared::Ipsec(_) => unreachable!("begun with the shared charon"),
@@ -919,179 +915,6 @@ impl Session {
                 End::Exited(why)
             }
         }
-    }
-
-    /// openfortivpn: the password on its input from the start, a code when
-    /// it asks for one, and what it prints, until the session ends. After a
-    /// restart of the service what it printed went with the old one: the
-    /// journal tells how far it got.
-    async fn converse_forti(
-        &mut self,
-        mut input: Option<Input>,
-        mut output: Output,
-        exited: &mut oneshot::Receiver<String>,
-    ) -> End {
-        let mut st = Forti::default();
-        if self.adopted {
-            let ok = match self.entry.applied.iface.clone() {
-                Some(iface) => {
-                    self.device = Some(iface);
-                    self.on_connected(None).await
-                }
-                None => {
-                    self.fail("the service restarted while it was connecting: connect again");
-                    false
-                }
-            };
-            if !ok {
-                return self.end_forti(End::Stop, &mut output, &mut st, exited).await;
-            }
-        } else {
-            self.set_state(SessionState::Connecting { step: "AUTH".into() });
-            let line = self.password.as_ref().map(|p| Zeroizing::new(format!("{}\n", p.expose())));
-            let sent = match (input.as_mut(), line) {
-                (Some(w), Some(line)) => send(w, line.as_bytes()).await,
-                _ => false,
-            };
-            if !sent {
-                self.fail("could not give openfortivpn the password");
-                return self.end_forti(End::Stop, &mut output, &mut st, exited).await;
-            }
-        }
-        let mut tick = interval(RECONCILE);
-        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let end = loop {
-            tokio::select! {
-                chunk = output.recv() => match chunk {
-                    Some(bytes) => {
-                        if !self.on_forti_output(&bytes, &mut st).await {
-                            break End::Stop;
-                        }
-                    }
-                    None => break End::Lost,
-                },
-                Some(code) = self.answers.recv(), if st.code_until.is_some() => {
-                    st.code_until = None;
-                    let line = Zeroizing::new(format!("{}\n", code.expose()));
-                    let sent = match input.as_mut() {
-                        Some(w) => send(w, line.as_bytes()).await,
-                        None => false,
-                    };
-                    if !sent {
-                        self.fail("could not give openfortivpn the code");
-                        break End::Stop;
-                    }
-                    self.set_state(SessionState::Connecting { step: "AUTH".into() });
-                }
-                why = &mut *exited => break End::Exited(why.unwrap_or_else(|_| "openfortivpn ended".into())),
-                _ = self.stop.changed() => break End::Stop,
-                _ = tick.tick() => {
-                    if st.code_until.is_some_and(|until| tunneldeck_core::session::now() > until) {
-                        self.fail("no code came in time");
-                        break End::Stop;
-                    }
-                    if self.connected && !self.entry.routing.is_discovery() {
-                        self.reconcile().await;
-                    }
-                }
-            }
-        };
-        self.end_forti(end, &mut output, &mut st, exited).await
-    }
-
-    async fn end_forti(&mut self, end: End, output: &mut Output, st: &mut Forti, exited: &mut oneshot::Receiver<String>) -> End {
-        match end {
-            End::Stop => {
-                self.stop_program(None, exited).await;
-                End::Stop
-            }
-            End::Lost => match timeout(Duration::from_secs(5), &mut *exited).await {
-                Ok(why) => End::Exited(why.unwrap_or_else(|_| "openfortivpn ended".into())),
-                Err(_) => {
-                    self.fail("lost track of what openfortivpn prints");
-                    self.stop_program(None, exited).await;
-                    End::Stop
-                }
-            },
-            // what it printed last may still be on its way, the reason among it
-            End::Exited(why) => {
-                while let Ok(Some(bytes)) = timeout(Duration::from_millis(500), output.recv()).await {
-                    self.on_forti_output(&bytes, st).await;
-                }
-                if !self.stopping
-                    && let Some(e) = st.last_error.take()
-                {
-                    self.fail(format!("openfortivpn: {e}"));
-                }
-                End::Exited(why)
-            }
-        }
-    }
-
-    /// `false` to stop.
-    async fn on_forti_output(&mut self, bytes: &[u8], st: &mut Forti) -> bool {
-        if !st.started {
-            // it prints once it has read its configuration
-            st.started = true;
-            let _ = fs::remove_file(self.mgr.layout.session_dir(&self.entry.id).join("config"));
-        }
-        st.partial.extend_from_slice(bytes);
-        while let Some(i) = st.partial.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = st.partial.drain(..=i).collect();
-            if !self.on_forti_line(&String::from_utf8_lossy(&line), st).await {
-                return false;
-            }
-        }
-        match fortiout::prompt(&String::from_utf8_lossy(&st.partial)) {
-            Some(Prompt::Code) => {
-                st.partial.clear();
-                let until = tunneldeck_core::session::now() + CODE_WAIT.as_secs();
-                st.code_until = Some(until);
-                self.set_state(SessionState::NeedsCode { until, kind: None, prompt: None });
-            }
-            // written before it was asked
-            Some(Prompt::Password) => st.partial.clear(),
-            // a line with no end would grow for ever
-            None if st.partial.len() > 64 * 1024 => st.partial.clear(),
-            None => {}
-        }
-        true
-    }
-
-    /// `false` to stop.
-    async fn on_forti_line(&mut self, line: &str, st: &mut Forti) -> bool {
-        let parsed = fortiout::parse(line);
-        if st.offer.take(&parsed)
-            && let Some(pushed) = st.offer.pushed()
-        {
-            self.entry.pushed = Some(pushed.clone());
-            self.update(|i| i.pushed = Some(pushed));
-        }
-        match parsed {
-            fortiout::Line::Authenticated => self.set_state(SessionState::Connecting { step: "GET_CONFIG".into() }),
-            fortiout::Line::Addresses { local, .. } => {
-                st.local = local;
-                self.set_state(SessionState::Connecting { step: "ASSIGN_IP".into() });
-            }
-            fortiout::Line::InterfaceUp(name) => self.device = Some(name),
-            fortiout::Line::Up => return self.on_connected(st.local).await,
-            fortiout::Line::Refused => self.refuse("the gateway refused the username, password or code"),
-            fortiout::Line::Untrusted => {
-                st.untrusted = true;
-                self.fail("the gateway's certificate is not trusted");
-            }
-            fortiout::Line::Digest(d) if st.untrusted => {
-                self.failure = Some(format!(
-                    "the gateway's certificate is not trusted: if this is the right gateway, put {d} in the item's trusted_cert field"
-                ));
-            }
-            fortiout::Line::Error(text) => {
-                eprintln!("{}: openfortivpn: {text}", self.entry.id);
-                st.last_error = Some(text);
-            }
-            _ => {}
-        }
-        true
     }
 
     /// Ends the program, when it is still there: through openvpn's
@@ -1765,17 +1588,17 @@ pub mod tests {
         };
         assert!(f.mgr.connect("acme".into(), "Acme".into(), routing(), no_password).is_err());
         assert!(f.mgr.connect("Bad Id".into(), "Acme".into(), routing(), request("pw")).is_err());
-        // nothing that would leave its line in openfortivpn's file
+        // nothing that would break out of openconnect's input or command line
         let StackRequest::Forti { gateway, password, .. } = forti_request("pw") else { unreachable!() };
-        let bad_user = StackRequest::Forti { gateway, username: Secret::new("ana\npppd = /tmp/sh"), password };
+        let bad_user = StackRequest::Forti { gateway, username: Secret::new("ana\n--script=/tmp/sh"), password };
         assert!(matches!(f.mgr.connect("acme".into(), "Acme".into(), routing(), bad_user), Err(ConnectError::Refused(_))));
         assert!(f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("a\nb")).is_err());
         assert!(f.mgr.sessions().is_empty());
     }
 
-    pub fn forti_request(password: &str) -> StackRequest {
+    fn forti_request(password: &str) -> StackRequest {
         StackRequest::Forti {
-            gateway: forti::config::Gateway {
+            gateway: forticfg::Gateway {
                 host: "vpn.example.com".into(),
                 port: 10443,
                 realm: None,
@@ -1784,64 +1607,6 @@ pub mod tests {
             username: Secret::new("ana"),
             password: Secret::new(password),
         }
-    }
-
-    #[tokio::test]
-    async fn connects_a_fortigate_and_undoes_it() {
-        let f = fixture();
-        f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("pw")).unwrap();
-        let s = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
-        assert_eq!(s.stack, Stack::Forti);
-        let iface = s.iface.clone().unwrap();
-        assert!(iface.starts_with("ppp"), "{iface}");
-        // the gateway's DNS server, through the tunnel
-        assert_eq!(s.routes, ["10.50.0.0/16".parse().unwrap(), "10.98.0.53/32".parse().unwrap()]);
-        assert_eq!(f.net.state().dns["tunneldeck-acme"].servers, [Ipv4Addr::new(10, 98, 0, 53)]);
-        let pushed = s.pushed.unwrap();
-        assert_eq!(pushed.routes, ["10.98.0.0/16".parse().unwrap()]);
-        assert_eq!(pushed.domains, ["sim.example"]);
-        assert!(!pushed.redirect_gateway);
-        // its configuration is gone once read
-        assert!(!f.mgr.layout.session_dir("acme").join("config").exists());
-
-        f.mgr.disconnect("acme").unwrap();
-        until(&f.mgr, "acme", |s| s.is_none()).await;
-        assert!(f.net.state().dns.is_empty());
-        assert!(!f.net.state().table.routes.iter().any(|r| r.iface == iface));
-        assert!(f.mgr.journal.load_all().is_empty());
-    }
-
-    #[tokio::test]
-    async fn asks_for_a_code() {
-        let f = fixture();
-        assert!(f.mgr.answer("acme", Secret::new("123456")).is_err());
-        f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("code")).unwrap();
-        let s = until(&f.mgr, "acme", |s| matches!(state(s), Some(SessionState::NeedsCode { .. }))).await.unwrap();
-        let SessionState::NeedsCode { until: deadline, .. } = s.state else { unreachable!() };
-        assert!(deadline > tunneldeck_core::session::now() + 100);
-        // only a code
-        assert!(matches!(f.mgr.answer("acme", Secret::new("12 34")), Err(ConnectError::Refused(_))));
-        f.mgr.answer("acme", Secret::new("123456")).unwrap();
-        until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;
-        assert!(f.mgr.answer("acme", Secret::new("123456")).is_err());
-
-        f.mgr.connect("beta".into(), "Beta".into(), Routing::default(), forti_request("code")).unwrap();
-        until(&f.mgr, "beta", |s| matches!(state(s), Some(SessionState::NeedsCode { .. }))).await;
-        f.mgr.answer("beta", Secret::new("654321")).unwrap();
-        let s = until(&f.mgr, "beta", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
-        assert_eq!(s.state, SessionState::Failed { reason: "the gateway refused the username, password or code".into() });
-        assert!(s.refused);
-    }
-
-    #[tokio::test]
-    async fn a_refused_fortigate_password_fails_once() {
-        let f = fixture();
-        f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("wrong")).unwrap();
-        let s = until(&f.mgr, "acme", |s| state(s).is_some_and(SessionState::is_over)).await.unwrap();
-        assert_eq!(s.state, SessionState::Failed { reason: "the gateway refused the username, password or code".into() });
-        assert!(s.refused);
-        assert!(f.net.state().done.is_empty());
-        assert!(f.mgr.journal.load_all().is_empty());
     }
 
     #[tokio::test]
@@ -1899,24 +1664,5 @@ pub mod tests {
         assert_eq!(page.marks.len(), 1);
         fresh.clear_history().unwrap();
         assert!(fresh.history(0, u64::MAX).records.is_empty());
-    }
-
-    #[tokio::test]
-    async fn takes_a_running_fortigate_back() {
-        let f = fixture();
-        f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("pw")).unwrap();
-        let before = until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
-        f.mgr.abandon_all();
-        let Launcher::Sim(sim) = &f.mgr.launcher else { unreachable!() };
-        let again = Manager::new(f.net.clone(), Launcher::Sim(sim.clone()), f.mgr.layout.clone()).unwrap();
-        again.recover().await;
-        let s = until(&again, "acme", |s| state(s) == Some(&SessionState::Connected)).await.unwrap();
-        assert_eq!((s.iface, s.routes.len(), s.pid), (before.iface, 2, before.pid));
-        let dest = "10.50.0.0/16".parse().unwrap();
-        assert_eq!(f.net.state().table.routes.iter().filter(|r| r.dest == dest).count(), 1);
-        again.disconnect("acme").unwrap();
-        until(&again, "acme", |s| s.is_none()).await;
-        assert!(f.net.state().dns.is_empty());
-        assert!(again.journal.load_all().is_empty());
     }
 }

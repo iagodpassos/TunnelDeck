@@ -1,5 +1,5 @@
 //! SonicWall's SSL VPN: the service's own program as the tunnel
-//! (`nx-tunnel`, see `crate::nx`), talked to as openfortivpn is.
+//! (`nx-tunnel`, see `crate::nx`), talked to as openconnect is.
 //!
 //! Where to connect and the password go on its standard input from the
 //! start, and each code when it asks for one. What it prints tells how the
