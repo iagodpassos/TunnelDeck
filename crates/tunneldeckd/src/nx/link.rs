@@ -106,6 +106,45 @@ pub fn pppd() -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// How much of what `pppd` says is kept: a link that flaps says it forever.
+const MAX_PPPD_LINES: usize = 200;
+
+/// A line for the connection's log.
+fn note(what: String) {
+    use std::io::Write;
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "{}", tunneldeck_core::sonicwall::output::Line::Note(what));
+    let _ = out.flush();
+}
+
+/// What went through the tunnel, for the log when it ends.
+#[derive(Default)]
+pub struct Carried {
+    pub pieces_in: u64,
+    pub bytes_in: u64,
+    pub pieces_out: u64,
+    pub bytes_out: u64,
+    /// How the first piece from each end begins: the framing, never data.
+    pub first_in: Vec<u8>,
+    pub first_out: Vec<u8>,
+}
+
+impl std::fmt::Display for Carried {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        write!(
+            f,
+            "from the gateway {} piece(s), {} byte(s), first {}; to it {} piece(s), {} byte(s), first {}",
+            self.pieces_in,
+            self.bytes_in,
+            hex(&self.first_in),
+            self.pieces_out,
+            self.bytes_out,
+            hex(&self.first_out)
+        )
+    }
+}
+
 /// A `pppd` at the other end of a terminal.
 pub struct Ppp {
     child: Child,
@@ -142,15 +181,28 @@ impl Ppp {
                 "10",
                 "lcp-echo-failure",
                 "3",
-                "nolog",
+                // what it negotiates goes to the connection's log: no
+                // password passes through it (`noauth`)
+                "debug",
+                "logfd",
+                "2",
             ])
             .env_clear()
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .current_dir("/")
             .stdin(Stdio::from(slave.try_clone()?))
             .stdout(Stdio::from(slave))
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
+        let mut child = child;
+        if let Some(said) = child.stderr.take() {
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                for line in io::BufReader::new(said).lines().map_while(Result::ok).take(MAX_PPPD_LINES) {
+                    note(format!("pppd: {line}"));
+                }
+            });
+        }
         Ok(Self { child, terminal: File::from(master) })
     }
 
@@ -202,7 +254,13 @@ fn write_all(fd: RawFd, mut bytes: &[u8]) -> io::Result<()> {
 /// Carries the tunnel until one of its ends is gone or `stop` is set (a
 /// signal interrupts the wait). `terminal` is pppd's; `address` hears the
 /// address the gateway gives this end.
-pub fn pump(wire: &mut dyn Wire, terminal: RawFd, stop: &AtomicBool, address: &mut dyn FnMut(Ipv4Addr)) -> End {
+pub fn pump(
+    wire: &mut dyn Wire,
+    terminal: RawFd,
+    stop: &AtomicBool,
+    address: &mut dyn FnMut(Ipv4Addr),
+    carried: &mut Carried,
+) -> End {
     let failed = |e: io::Error| End::Failed(e.to_string());
     let mut decoder = Decoder::default();
     let mut sniffer = Sniffer::default();
@@ -238,6 +296,11 @@ pub fn pump(wire: &mut dyn Wire, terminal: RawFd, stop: &AtomicBool, address: &m
             loop {
                 match decoder.piece() {
                     Ok(Some(piece)) => {
+                        if carried.pieces_in == 0 {
+                            carried.first_in = piece.iter().take(12).copied().collect();
+                        }
+                        carried.pieces_in += 1;
+                        carried.bytes_in += piece.len() as u64;
                         if let Some(addr) = sniffer.take(&piece) {
                             address(addr);
                         }
@@ -264,6 +327,11 @@ pub fn pump(wire: &mut dyn Wire, terminal: RawFd, stop: &AtomicBool, address: &m
                 }
                 return End::Hangup;
             }
+            if carried.pieces_out == 0 {
+                carried.first_out = buf[..n as usize].iter().take(12).copied().collect();
+            }
+            carried.pieces_out += 1;
+            carried.bytes_out += n as u64;
             framed.clear();
             encode(&buf[..n as usize], &mut framed);
             if let Err(e) = wire.queue(&framed) {
@@ -337,7 +405,7 @@ mod tests {
             let mut wire = Plain { sock: ours, out: Vec::new() };
             let mut seen = Vec::new();
             let stop = AtomicBool::new(false);
-            let end = pump(&mut wire, terminal.as_raw_fd(), &stop, &mut |a| seen.push(a));
+            let end = pump(&mut wire, terminal.as_raw_fd(), &stop, &mut |a| seen.push(a), &mut Carried::default());
             (end, seen)
         });
         (gateway, pppd, task)

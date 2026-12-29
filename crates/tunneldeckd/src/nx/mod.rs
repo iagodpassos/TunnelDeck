@@ -158,19 +158,23 @@ fn session(web: &mut Web<'_>, start: &Start) -> Result<(Session, Zeroizing<Strin
         return Err(Line::Refused(why));
     }
     let session = login::session(&answer.body);
-    let key = match &session.id {
-        Some(id) => Some(id.expose().to_owned()),
-        None => web.cookie(login::SESSION_COOKIE).map(str::to_owned),
-    };
+    // a gateway that names no tunnel version opens it by the cookie of the
+    // login, even when it sends a SessionId too; one that names it, by that
+    let (id, cookie) = (session.id.as_ref().map(|id| id.expose().to_owned()), web.cookie(login::SESSION_COOKIE));
+    let by_cookie = cookie.is_some() && (session.version.is_none() || id.is_none());
+    let key = if by_cookie { cookie.map(str::to_owned) } else { id };
     say(&Line::Note(format!(
-        "the session page answered {}; it offers: {}; tunnel version: {}; opened by: {}",
+        "the session page answered {}; it offers: {}",
         answer.status,
-        login::names(session.keys.iter().map(String::as_str)),
+        login::names(session.keys.iter().map(String::as_str))
+    )));
+    say(&Line::Note(format!(
+        "tunnel version: {}; opened by: {}",
         session.version.as_deref().map_or("not said".into(), login::text),
-        match (&session.id, &key) {
-            (Some(_), _) => "SessionId",
-            (None, Some(_)) => "the session cookie",
-            (None, None) => "nothing",
+        match (&key, by_cookie) {
+            (Some(_), true) => "the session cookie",
+            (Some(_), false) => "SessionId",
+            (None, _) => "nothing",
         }
     )));
     match key {
@@ -237,10 +241,13 @@ fn run(input: &mut dyn BufRead) -> Result<(), Line> {
             say(&Line::Address(addr));
         }
     };
+    let mut carried = link::Carried::default();
+    let began = std::time::Instant::now();
     let end = {
         use std::os::fd::AsRawFd;
-        link::pump(&mut wire, ppp.terminal.as_raw_fd(), &STOP, &mut address)
+        link::pump(&mut wire, ppp.terminal.as_raw_fd(), &STOP, &mut address, &mut carried)
     };
+    say(&Line::Note(format!("the tunnel ended after {} s: {carried}", began.elapsed().as_secs())));
     ppp.stop();
     drop(wire);
     // the gateway counts the sessions of a user: this one is given back
@@ -329,6 +336,13 @@ mod tests {
         assert!(sent[0].ends_with("username=ana&password=s3cret%261&domain=LocalDomain&login=true"), "{}", sent[0]);
         assert!(sent[1].starts_with("GET /cgi-bin/sslvpnclient?launchplatform=mac"));
         assert!(sent[1].contains("\r\nCookie: swap=abc\r\n"));
+    }
+
+    #[test]
+    fn the_cookie_opens_a_tunnel_of_no_named_version() {
+        let page = "SessionId = c2Vzc2lvbg==\nRoute = 10.20.0.0/255.255.0.0\n";
+        let (result, ..) = attempt(vec![answer("Set-Cookie: swap=abc; path=/\r\n", ""), answer("", page)], &[]);
+        assert_eq!(result.unwrap().1.as_str(), "abc");
     }
 
     #[test]
