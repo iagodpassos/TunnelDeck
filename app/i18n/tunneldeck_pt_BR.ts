@@ -862,16 +862,12 @@
             <translation>Faz as conexões OpenVPN</translation>
         </message>
         <message>
-            <source>Runs the FortiGate SSL connections</source>
-            <translation>Faz as conexões FortiGate SSL</translation>
-        </message>
-        <message>
             <source>Runs the IPsec connections (strongSwan)</source>
             <translation>Faz as conexões IPsec (strongSwan)</translation>
         </message>
         <message>
-            <source>Runs the Cisco Secure Access connections</source>
-            <translation>Faz as conexões Cisco Secure Access</translation>
+            <source>Runs the FortiGate SSL and Cisco Secure Access connections</source>
+            <translation>Faz as conexões FortiGate SSL e Cisco Secure Access</translation>
         </message>
         <message numerus="yes">
             <source>Not found, and %n connection(s) need it.</source>
@@ -2487,6 +2483,22 @@
             <translation>o login chegou ao limite de tempo do gateway: entre de novo</translation>
         </message>
         <message>
+            <source>the gateway refused the session: connect again</source>
+            <translation>o gateway recusou a sessão: conecte de novo</translation>
+        </message>
+        <message>
+            <source>the login reached the gateway's time limit: connect again</source>
+            <translation>o login chegou ao limite de tempo do gateway: conecte de novo</translation>
+        </message>
+        <message>
+            <source>cannot reach %1: %2</source>
+            <translation>não foi possível alcançar %1: %2</translation>
+        </message>
+        <message>
+            <source>the gateway's certificate could not be read</source>
+            <translation>não foi possível ler o certificado do gateway</translation>
+        </message>
+        <message>
             <source>the gateway keeps asking for a client certificate</source>
             <translation>o gateway continua pedindo um certificado de cliente</translation>
         </message>
@@ -2575,12 +2587,12 @@
             <translation>não foi possível passar a sessão ao openconnect</translation>
         </message>
         <message>
-            <source>could not give openfortivpn the password</source>
-            <translation>não foi possível passar a senha ao openfortivpn</translation>
+            <source>could not give openconnect the password</source>
+            <translation>não foi possível passar a senha ao openconnect</translation>
         </message>
         <message>
-            <source>could not give openfortivpn the code</source>
-            <translation>não foi possível passar o código ao openfortivpn</translation>
+            <source>could not give openconnect the code</source>
+            <translation>não foi possível passar o código ao openconnect</translation>
         </message>
         <message>
             <source>could not give charon the code: %1</source>

@@ -388,21 +388,23 @@ void HealthPage::setTools(const QJsonObject &result, const QJsonArray &profiles,
     }
     for (const QJsonValue &v : result[u"tools"_s].toArray()) {
         const QString name = v[u"name"_s].toString();
-        const QString stack = v[u"stack"_s].toString();
+        const QJsonArray stacks = v[u"stacks"_s].toArray();
+        const QString stack = stacks.size() == 1 ? stacks[0].toString() : QString();
+        int used = 0;
+        for (const QJsonValue &s : stacks)
+            used += uses.value(s.toString());
         const QString path = v[u"path"_s].toString();
         const QString version = v[u"version"_s].toString();
-        const int needed = name == u"op" ? (onePassword ? items : 0) : uses.value(stack);
+        const int needed = name == u"op" ? (onePassword ? items : 0) : used;
         QString purpose;
         if (name == u"op")
             purpose = tr("Reads the credentials from 1Password");
         else if (stack == u"openvpn")
             purpose = tr("Runs the OpenVPN connections");
-        else if (stack == u"forti")
-            purpose = tr("Runs the FortiGate SSL connections");
         else if (stack == u"ipsec")
             purpose = tr("Runs the IPsec connections (strongSwan)");
-        else if (stack == u"cisco")
-            purpose = tr("Runs the Cisco Secure Access connections");
+        else if (name == u"openconnect")
+            purpose = tr("Runs the FortiGate SSL and Cisco Secure Access connections");
         else if (stack == u"sonicwall")
             purpose = tr("Makes the link of the SonicWall SSL VPN connections");
 

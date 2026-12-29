@@ -862,15 +862,11 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Runs the FortiGate SSL connections</source>
-            <translation type="unfinished" />
-        </message>
-        <message>
             <source>Runs the IPsec connections (strongSwan)</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>Runs the Cisco Secure Access connections</source>
+            <source>Runs the FortiGate SSL and Cisco Secure Access connections</source>
             <translation type="unfinished" />
         </message>
         <message numerus="yes">
@@ -2487,6 +2483,22 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>the gateway refused the session: connect again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the login reached the gateway's time limit: connect again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>cannot reach %1: %2</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the gateway's certificate could not be read</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>the gateway keeps asking for a client certificate</source>
             <translation type="unfinished" />
         </message>
@@ -2575,11 +2587,11 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>could not give openfortivpn the password</source>
+            <source>could not give openconnect the password</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>could not give openfortivpn the code</source>
+            <source>could not give openconnect the code</source>
             <translation type="unfinished" />
         </message>
         <message>

@@ -355,7 +355,7 @@
       {
         "name": "op",
         "path": "/opt/homebrew/bin/op",
-        "stack": null,
+        "stacks": [],
         "version": "2.30.0"
       },
       {
@@ -366,13 +366,17 @@
           "current": false,
           "version": "2.7.0"
         },
-        "stack": "openvpn",
+        "stacks": [
+          "openvpn"
+        ],
         "version": "OpenVPN 2.7.1 arm64-apple-darwin"
       },
       {
         "name": "charon",
         "path": null,
-        "stack": "ipsec",
+        "stacks": [
+          "ipsec"
+        ],
         "version": null
       }
     ]

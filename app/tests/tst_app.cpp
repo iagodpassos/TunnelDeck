@@ -2333,7 +2333,9 @@ private slots:
         // the program is not there: said before anything is saved
         const auto with = [&tools](const QJsonValue &path) {
             QJsonArray list = tools[u"tools"_s].toArray();
-            list.append(QJsonObject{{u"name"_s, u"openfortivpn"_s}, {u"stack"_s, u"forti"_s}, {u"path"_s, path}});
+            list.append(QJsonObject{{u"name"_s, u"openconnect"_s},
+                                    {u"stacks"_s, QJsonArray{u"forti"_s, u"cisco"_s}},
+                                    {u"path"_s, path}});
             QJsonObject out = tools;
             out[u"tools"_s] = list;
             return out;
@@ -2342,15 +2344,15 @@ private slots:
         emit store.toolsRead(none);
         QCOMPARE(a.step(), Step::Prepare);
         QVERIFY(store.puts.isEmpty());
-        QVERIFY(SetupAssistant::installScript(u"forti"_s).contains(u"install openfortivpn"_s));
+        QVERIFY(SetupAssistant::installScript(u"forti"_s).contains(u"install openconnect"_s));
         shot(&a, u"assistant-prepare"_s);
         QSignalSpy found(&a, &SetupAssistant::toolFound);
         QSignalSpy finished(&a, &SetupAssistant::finished);
         a.againButton()->click();
         emit store.toolsRead(none);
-        QCOMPARE(a.problem(), u"openfortivpn is not there yet."_s);
+        QCOMPARE(a.problem(), u"openconnect is not there yet."_s);
         a.againButton()->click();
-        emit store.toolsRead(with(u"/opt/homebrew/bin/openfortivpn"_s));
+        emit store.toolsRead(with(u"/opt/homebrew/bin/openconnect"_s));
         QCOMPARE(found.size(), 1);
 
         QCOMPARE(store.puts.size(), 1);
@@ -2955,7 +2957,8 @@ private slots:
             a->next();
             QJsonObject tools = FakeStore::fixture(u"tools"_s);
             QJsonArray list = tools[u"tools"_s].toArray();
-            list.append(QJsonObject{{u"name"_s, u"openfortivpn"_s}, {u"stack"_s, u"forti"_s},
+            list.append(QJsonObject{{u"name"_s, u"openconnect"_s},
+                                    {u"stacks"_s, QJsonArray{u"forti"_s, u"cisco"_s}},
                                     {u"path"_s, QJsonValue::Null}});
             tools[u"tools"_s] = list;
             emit store.toolsRead(tools);

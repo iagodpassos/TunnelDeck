@@ -910,14 +910,14 @@ mod tests {
         let tools = vec![
             doctor::Tool {
                 name: "op",
-                stack: None,
+                stacks: vec![],
                 path: Some("/opt/homebrew/bin/op".into()),
                 version: Some("2.30.0".into()),
                 service: None,
             },
             doctor::Tool {
                 name: "openvpn",
-                stack: Some(tunneldeck_core::profile::Stack::OpenVpn),
+                stacks: vec![tunneldeck_core::profile::Stack::OpenVpn],
                 path: Some("/opt/homebrew/sbin/openvpn".into()),
                 version: Some("OpenVPN 2.7.1 arm64-apple-darwin".into()),
                 // Homebrew updated it after the service copied it
@@ -925,7 +925,7 @@ mod tests {
             },
             doctor::Tool {
                 name: "charon",
-                stack: Some(tunneldeck_core::profile::Stack::Ipsec),
+                stacks: vec![tunneldeck_core::profile::Stack::Ipsec],
                 path: None,
                 version: None,
                 service: None,

@@ -68,7 +68,8 @@ fn sessions(dir: &Path) -> Vec<SessionFile> {
     out
 }
 
-/// Temporary openfortivpn configurations left by a script that died: files
+/// Temporary configurations a script wrote for openfortivpn and left as it
+/// died: files
 /// named by `mktemp` with a `password = ` line.
 fn leaked_configs(dir: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };

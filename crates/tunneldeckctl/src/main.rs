@@ -919,7 +919,10 @@ fn doctor() -> anyhow::Result<bool> {
     let mut ok = true;
     for tool in doctor::tools(&set.settings) {
         // only what some profile uses has to be there
-        let needed = tool.stack.map_or(!set.profiles.is_empty(), |s| set.profiles.iter().any(|p| p.stack() == s));
+        let needed = match tool.stacks.as_slice() {
+            [] => !set.profiles.is_empty(),
+            stacks => set.profiles.iter().any(|p| stacks.contains(&p.stack())),
+        };
         match &tool.path {
             Some(path) => {
                 let version = tool.version.as_deref().unwrap_or("unknown version");

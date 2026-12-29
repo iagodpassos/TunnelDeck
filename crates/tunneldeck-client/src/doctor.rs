@@ -16,8 +16,8 @@ use crate::run::run;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Tool {
     pub name: &'static str,
-    /// The stack that needs it; `None` when they all do.
-    pub stack: Option<Stack>,
+    /// The stacks that need it; none when they all may.
+    pub stacks: Vec<Stack>,
     pub path: Option<PathBuf>,
     pub version: Option<String>,
     /// What the installed service runs in its place; `None` when it has
@@ -72,17 +72,17 @@ pub fn tools(settings: &Settings) -> Vec<Tool> {
     // the system's own, which the service runs for the tunnel it carries itself
     let pppd = ["/usr/sbin/pppd", "/usr/bin/pppd"].iter().map(PathBuf::from).find(|p| p.is_file());
     [
-        ("op", None, onepassword::locate(settings)),
-        ("openvpn", Some(Stack::OpenVpn), command("openvpn")),
-        ("openfortivpn", Some(Stack::Forti), command("openfortivpn")),
-        ("charon", Some(Stack::Ipsec), charon),
-        ("openconnect", Some(Stack::Cisco), command("openconnect")),
-        ("pppd", Some(Stack::SonicWall), pppd),
+        ("op", vec![], onepassword::locate(settings)),
+        ("openvpn", vec![Stack::OpenVpn], command("openvpn")),
+        ("charon", vec![Stack::Ipsec], charon),
+        // it speaks both gateways' protocols
+        ("openconnect", vec![Stack::Forti, Stack::Cisco], command("openconnect")),
+        ("pppd", vec![Stack::SonicWall], pppd),
     ]
     .into_iter()
-    .map(|(name, stack, path)| Tool {
+    .map(|(name, stacks, path)| Tool {
         name,
-        stack,
+        stacks,
         version: path.as_ref().and_then(version),
         service: service_tool(&service, name, path.as_deref()),
         path,
@@ -123,7 +123,10 @@ mod tests {
     #[test]
     fn lists_every_tool_even_when_missing() {
         let tools = tools(&Settings { op_path: Some("/nonexistent/op".into()), ..Default::default() });
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 5);
+        // one program for two kinds of gateway
+        let openconnect = tools.iter().find(|t| t.name == "openconnect").unwrap();
+        assert_eq!(openconnect.stacks, [Stack::Forti, Stack::Cisco]);
         assert_eq!((tools[0].name, &tools[0].path), ("op", &None));
         assert!(tools.iter().all(|t| t.path.is_some() || t.version.is_none()));
     }

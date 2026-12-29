@@ -184,9 +184,8 @@ QString SetupAssistant::package(const QString &kind)
 {
     if (kind == u"openvpn")
         return u"openvpn"_s;
-    if (kind == u"forti")
-        return u"openfortivpn"_s;
-    if (kind == u"cisco")
+    // one program speaks both
+    if (kind == u"forti" || kind == u"cisco")
         return u"openconnect"_s;
     if (kind == u"ipsec")
         return u"strongswan"_s;
@@ -1036,7 +1035,7 @@ void SetupAssistant::toolsRead(const QJsonObject &result)
     const bool quiet = std::exchange(m_quiet, false);
     bool known = false, found = false;
     for (const QJsonValue &v : result[u"tools"_s].toArray()) {
-        if (v[u"stack"_s].toString() == m_kind && v[u"name"_s].toString() != u"op") {
+        if (v[u"stacks"_s].toArray().contains(m_kind)) {
             known = true;
             found = !v[u"path"_s].toString().isEmpty();
         }
