@@ -89,13 +89,13 @@ means.
 
 SonicWall's SSL VPN has no open source client to drive, so the service
 carries that tunnel itself. Its protocol is not documented: what TunnelDeck
-speaks was learned from open source clients, was not tried with a real
-gateway yet, and may stop working with a new firmware. SMA 1000 appliances
-(Connect Tunnel) and the Global VPN Client's IPsec are other protocols,
-which it does not speak.
+speaks was learned from open source clients and tried with one real gateway
+(a firewall's SSL VPN, with an authenticator app, on macOS), and may stop
+working with a new firmware. SMA 1000 appliances (Connect Tunnel) and the
+Global VPN Client's IPsec are other protocols, which it does not speak.
 
 It is used every day on macOS with real gateways of the first four kinds,
-and was tried with real gateways on Debian 13, on GNOME and Plasma.
+which were also tried with real gateways on Debian 13, on GNOME and Plasma.
 
 ## Screenshots
 
