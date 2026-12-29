@@ -79,14 +79,23 @@ light or dark appearance.
 | FortiGate SSL VPN | `openfortivpn` | username and password, realm, one-time code; the gateway's certificate can be pinned |
 | IPsec with a pre-shared key: IKEv1 aggressive mode with XAuth, or IKEv2 with EAP-MSCHAPv2 | strongSwan | username and password; a one-time code (IKEv1) on macOS, with a patched strongSwan |
 | Cisco Secure Access (SAML) | `openconnect` | the identity provider's page (tried with Microsoft Entra ID), filled in from the credentials, with push approval |
+| SonicWall SSL VPN (what NetExtender and Mobile Connect connect to) | TunnelDeck itself, with the system's `pppd` | username, password and domain, and the code of an authenticator app (typed, or read from 1Password); the gateway's certificate can be pinned |
 
-TunnelDeck implements no VPN protocol: it drives these open source clients,
-installed from Homebrew or your distribution, the way you would by hand, and
-takes care of what they would otherwise change on their own (routes, DNS,
-scripts). It also shows the VPNs started by other means.
+For the first four, TunnelDeck implements no VPN protocol: it drives these
+open source clients, installed from Homebrew or your distribution, the way
+you would by hand, and takes care of what they would otherwise change on
+their own (routes, DNS, scripts). It also shows the VPNs started by other
+means.
 
-It is used every day on macOS with real gateways of all four kinds, and was
-tried with real gateways on Debian 13, on GNOME and Plasma.
+SonicWall's SSL VPN has no open source client to drive, so the service
+carries that tunnel itself. Its protocol is not documented: what TunnelDeck
+speaks was learned from open source clients, was not tried with a real
+gateway yet, and may stop working with a new firmware. SMA 1000 appliances
+(Connect Tunnel) and the Global VPN Client's IPsec are other protocols,
+which it does not speak.
+
+It is used every day on macOS with real gateways of the first four kinds,
+and was tried with real gateways on Debian 13, on GNOME and Plasma.
 
 ## Screenshots
 

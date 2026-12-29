@@ -118,6 +118,30 @@ anything of the user's is sent, and the user logs in with EAP-MSCHAPv2
 instead of XAuth. The profile has the same `ike_version`, beside `ike` and
 `esp`.
 
+Protocol 11 adds SonicWall's SSL VPN, whose tunnel the service carries
+itself (see [security.md](security.md#the-sonicwall-tunnel)):
+
+```json
+{"id": 15, "request": {"type": "connect", "profile": "gama", "name": "Gama",
+  "routing": {"follow": true},
+  "stack": {"type": "sonicwall", "gateway": {"host": "vpn.example.com",
+    "port": 4433, "domain": "LocalDomain", "trusted_certs": []},
+    "username": "ana", "password": "...", "code": "123456"}}}
+```
+
+- `trusted_certs` are SHA-256 digests of certificates to accept besides the
+  ones the system trusts, as for FortiGate; a certificate that is neither
+  fails with the same words, and its digest.
+- `code` is optional: the authenticator's code of the moment, when the
+  client has it already (an item of 1Password with a one-time password
+  field). It answers the gateway's first request; if the gateway turns it
+  down, or there is none, the session waits in `needs_code`.
+- `needs_code` gains two optional members: `kind` (`totp` when the code is
+  an authenticator app's; not there for any other) and `prompt`, the
+  gateway's own request, on one line. A code the gateway turns down is
+  asked for again, with what the gateway said of it as the `prompt`, three
+  codes at most.
+
 Protocol 9 adds the history of the connections, which the service writes
 down (see [security.md](security.md#the-history-of-the-connections)):
 
@@ -182,7 +206,8 @@ down (see [security.md](security.md#the-history-of-the-connections)):
 - `state` is `starting`, `connecting` (with `step`, openvpn's name for it,
   or the closest one for other stacks; `QUEUE` while an IPsec session waits
   for another's login to finish), `connected`, `reconnecting` (with
-  `reason`), `needs_code` (with `until`, in seconds since the epoch),
+  `reason`), `needs_code` (with `until`, in seconds since the epoch, and
+  from protocol 11 `kind` and `prompt` when they are known),
   `disconnecting`, `failed` or `expired` (both with `reason`). A failed or
   expired session stays listed until `disconnect` dismisses it or a new
   `connect` replaces it. The app dismisses one 12 hours after it failed,

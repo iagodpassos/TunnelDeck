@@ -254,6 +254,38 @@ alongside one the service did not start (a script's):
   loaded but not used: nothing names a PKCS#11 token and no trust store is
   read, so its module list (also in the prefix) is not either.
 
+### The SonicWall tunnel
+
+SonicWall's SSL VPN has no open source client that TunnelDeck could drive,
+so the tunnel is the service's own program in another mode (`tunneldeckd
+nx-tunnel`), a process of its own for each connection, started and stopped
+as openfortivpn is:
+
+- Where to connect, the password and each code go in on its standard input,
+  never on its command line. What it prints are a few fixed lines (login,
+  code wanted, what the gateway offers, the address it got), which go to a
+  file only root reads and are copied into the user's log. Its notes there
+  name the headers and the settings the gateway sent, never what they hold.
+- The gateway's certificate must be one the system trusts, or one whose
+  SHA-256 digest is in the profile. This is checked before anything is
+  sent, and again for the tunnel's own connection. Nothing is followed to
+  another address.
+- What the gateway says is text from the network: it is cut short and rid
+  of control characters before it is shown, and what it offers (networks,
+  DNS servers, domains) goes through the same checks as every other
+  stack's, and is only followed when the profile says so.
+- The link is `pppd`, the system's own (`/usr/sbin/pppd`, or `/usr/bin/pppd`
+  on Linux), accepted only when it and the folders above it are root's and
+  no one else's to write. It is told to set no route and no DNS server: the
+  service sets the routes and the DNS, as for every stack. What it reads
+  besides (`/etc/ppp`) is root's.
+- It runs as root for as long as the tunnel lasts, as openfortivpn does: it
+  reads what the gateway sends for all that time, in Rust, with no `unsafe`
+  code in what parses it.
+- It is stopped with SIGTERM, and then logs out: the gateway counts open
+  sessions. If it is killed, `pppd` hangs up with the terminal they share,
+  and the service removes the routes and the DNS.
+
 **The installation itself** runs a script from the app, which the user can
 write to, with an administrator's password. A malicious program could change
 the script just before that.

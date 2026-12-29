@@ -78,7 +78,7 @@ connections need (`xauth-generic`): there it has to be rebuilt with
   `cmake -S . -B build-deb -G Ninja -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF`, `cmake --build build-deb`,
   then `cpack -G DEB` in `build-deb`. It recommends openvpn, openfortivpn,
-  openconnect and Qt's translations, and only suggests the IPsec packages
+  openconnect, ppp and Qt's translations, and only suggests the IPsec packages
   (which bring `strongswan-starter`) and systemd-resolved (installing it while
   the system runs may leave it without DNS until a restart).
 - **Arch**: `packaging/linux/arch/PKGBUILD`, for the AUR.
