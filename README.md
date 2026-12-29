@@ -76,7 +76,7 @@ light or dark appearance.
 | VPN | Runs | Signs in with |
 | --- | --- | --- |
 | OpenVPN (WatchGuard's too) | `openvpn` | username and password |
-| FortiGate SSL VPN | `openfortivpn` | username and password, realm, one-time code; the gateway's certificate can be pinned |
+| FortiGate SSL VPN | `openconnect` | username and password, realm, a one-time code typed in (no FortiToken push yet); the gateway's certificate can be pinned |
 | IPsec with a pre-shared key: IKEv1 aggressive mode with XAuth, or IKEv2 with EAP-MSCHAPv2 | strongSwan | username and password; a one-time code (IKEv1) on macOS, with a patched strongSwan |
 | Cisco Secure Access (SAML) | `openconnect` | the identity provider's page (tried with Microsoft Entra ID), filled in from the credentials, with push approval |
 | SonicWall SSL VPN (what NetExtender and Mobile Connect connect to) | TunnelDeck itself, with the system's `pppd` | username, password and domain, and the code of an authenticator app (typed, or read from 1Password); the gateway's certificate can be pinned |
@@ -86,6 +86,13 @@ open source clients, installed from Homebrew or your distribution, the way
 you would by hand, and takes care of what they would otherwise change on
 their own (routes, DNS, scripts). It also shows the VPNs started by other
 means.
+
+A FortiGate's SSL VPN goes through openconnect's support for it. Of what
+openconnect leaves out: the DNS domains the gateway names for the tunnel
+are not passed on (name them in the connection, or follow the gateway's
+default domain), a FortiToken push cannot be asked for (the code is typed),
+and, going by its source, the 9.12 that Debian 13 has may not pass a realm
+on to FortiOS 7.4 or later.
 
 SonicWall's SSL VPN has no open source client to drive, so the service
 carries that tunnel itself. Its protocol is not documented: what TunnelDeck
@@ -140,7 +147,7 @@ macOS 14.4 or later, on Apple silicon or Intel.
    [latest release](https://github.com/iagodpassos/TunnelDeck/releases/latest),
    or use Homebrew: `brew install --cask iagodpassos/tap/tunneldeck`.
 2. Install the VPN clients your connections use, for instance with
-   `brew install openvpn openfortivpn openconnect strongswan`, and the
+   `brew install openvpn openconnect strongswan`, and the
    [1Password CLI](https://developer.1password.com/docs/cli/) if your
    credentials are there.
 3. Open TunnelDeck and choose **Install…**: its service asks for an
@@ -183,7 +190,7 @@ flowchart LR
     app["TunnelDeck<br/>menu bar and window"]
     ctl["tunneldeckctl"]
     svc["tunneldeckd<br/>the service, as root"]
-    clients["openvpn · openfortivpn<br/>strongSwan · openconnect"]
+    clients["openvpn · openconnect<br/>strongSwan"]
     net["routes and split DNS"]
     app -- "typed requests" --> svc
     ctl -- "typed requests" --> svc

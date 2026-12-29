@@ -43,9 +43,10 @@ client's behalf, and checks everything again (see `docs/security.md`).
 {"id": 5, "response": {"result": "accepted"}}
 ```
 
-Protocol 3 adds FortiGate SSL (openfortivpn) and one-time codes. The client
-sends the gateway and the credentials; the service writes openfortivpn's
-whole configuration from them. When the gateway asks for a code, the session
+Protocol 3 adds FortiGate SSL and one-time codes. The client sends the
+gateway and the credentials; the service makes openconnect's command line
+from them (it wrote openfortivpn's configuration from the same request,
+while it ran that program). When the gateway asks for a code, the session
 waits in `needs_code` until `until`, and `answer` gives it:
 
 ```json

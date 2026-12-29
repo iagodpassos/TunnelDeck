@@ -40,8 +40,8 @@ ID in the keychain and builds the dmg; with `TUNNELDECK_NOTARY_ITEM` naming a
 1Password item with the Apple ID and an app-specific password, Apple
 notarizes both.
 
-The VPN clients come from Homebrew: `brew install openvpn openfortivpn
-openconnect strongswan`, only those your connections use. The service runs
+The VPN clients come from Homebrew: `brew install openvpn openconnect
+strongswan`, only those your connections use. The service runs
 copies of its own of them, made when it is installed: after `brew upgrade`,
 Install Again (in Diagnostics) has it use the new ones. A gateway that asks
 for a one-time code over IPsec needs a strongSwan patched to pass it on.
@@ -59,7 +59,7 @@ app warns that the client's names do not resolve.
 ### VPN clients on Linux
 
 They come from the distribution. On Debian and Ubuntu: `openvpn`,
-`openfortivpn`, `openconnect` and, for IPsec, `strongswan-charon` with
+`openconnect` and, for IPsec, `strongswan-charon` with
 `strongswan-swanctl` (its VICI plugin), `libcharon-extauth-plugins` (XAuth and
 EAP-MSCHAPv2) and `libcharon-extra-plugins` (Unity and EAP identities). The service runs a charon of its own
 and refuses IPsec while another runs: `strongswan-starter` and
@@ -77,7 +77,7 @@ connections need (`xauth-generic`): there it has to be rebuilt with
 - **Debian and Ubuntu**: a `.deb` made by CPack, on the system it is for:
   `cmake -S . -B build-deb -G Ninja -DCMAKE_BUILD_TYPE=Release
   -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF`, `cmake --build build-deb`,
-  then `cpack -G DEB` in `build-deb`. It recommends openvpn, openfortivpn,
+  then `cpack -G DEB` in `build-deb`. It recommends openvpn,
   openconnect, ppp and Qt's translations, and only suggests the IPsec packages
   (which bring `strongswan-starter`) and systemd-resolved (installing it while
   the system runs may leave it without DNS until a restart).

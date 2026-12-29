@@ -70,7 +70,7 @@ Homebrew's files belong to the user. A program of that user could replace
 When the service is installed, it records the SHA-256 of `openvpn` and of
 every library it loads from outside the system (read from its load commands,
 following `@rpath` and `@loader_path`), and before each start it checks them
-all again and refuses to run anything that changed (openfortivpn and charon alike).
+all again and refuses to run anything that changed (openconnect and charon alike).
 
 The installer then copies each program, with every one of those libraries
 (charon's plugins included), into a folder of its own under
@@ -87,8 +87,8 @@ The diagnostics show which version the service runs and when Homebrew has
 another one. A program the system protects (signed with the hardened
 runtime, or marked restricted) ignores `DYLD_` variables: it is not copied,
 and runs from where it is, checked as before. The programs these start
-(`/bin/sh` for openconnect's hook, `/usr/sbin/pppd` for openfortivpn) are
-the system's, which drops the `DYLD_` variables too.
+(`/bin/sh` for openconnect's hook, `/usr/sbin/pppd` for the SonicWall
+tunnel) are the system's, which drops the `DYLD_` variables too.
 
 On Linux the VPN clients come from the distribution's packages, which belong
 to root and which its updates change. The installer records where each one
@@ -108,8 +108,8 @@ The tunnel's link never answers for every name (no default route for DNS).
 
 Homebrew's OpenSSL reads its configuration from `etc/openssl@3` in the
 prefix, which the user can write, and that configuration can load any
-library (a provider, an engine) into the program reading it: openvpn,
-openfortivpn and charon do. The service runs them with `OPENSSL_CONF` and
+library (a provider, an engine) into the program reading it: openvpn and
+charon do. The service runs them with `OPENSSL_CONF` and
 `GNUTLS_SYSTEM_PRIORITY_FILE` set to `/dev/null`, so that they use the
 built-in defaults. On Linux both files belong to root.
 
@@ -133,23 +133,6 @@ What the service runs openvpn with is not left to the client either:
   change in a journal only root can read, and undone on disconnection, when
   openvpn ends, or, after a crash, when the service starts again. Tunnels
   still running then are taken back, not torn down.
-
-openfortivpn gets the same treatment, with differences of its own:
-
-- Its configuration is written whole by the service from checked fields
-  (host, port, username, realm, certificate digests), with routes, DNS and
-  pppd's peer DNS turned off. It is always named with `-c`: without it,
-  openfortivpn reads a file in the Homebrew prefix that the user can write,
-  whose `pppd` and `pppd-plugin` keys run programs as root.
-- The password, and a one-time code when the gateway asks for one, go on its
-  standard input, never in a file or on the command line.
-- What it prints goes to a file only root reads, which the service follows
-  and copies into the user's log: the service never parses a file the user
-  can write. A file, not a pipe, so that the tunnel outlives a restart of the
-  service.
-- It is stopped by a signal to its process group; it logs out and ends pppd
-  itself, and pppd also hangs up if openfortivpn is killed, when the terminal
-  between them closes. An orphan pppd would show in the audit.
 
 IPsec runs through a charon (strongSwan's daemon) of the service's own,
 never the one the scripts start. The system takes one charon at a time (its
@@ -210,7 +193,7 @@ connection names of its own, and gets only the lines charon logs about them:
   option), so its build must raise that too (120 s covers the 90 s the
   patch waits for the code).
 - What it logs goes to a file only root reads, followed and copied into the
-  user's log, as with openfortivpn.
+  user's log, as with openconnect.
 - It is stopped through VICI (the gateway hears of it) and then by a
   signal; it takes its SAs, policies and interface with it. One that is
   killed leaves the SAs and policies in the kernel: the service removes
@@ -245,8 +228,8 @@ alongside one the service did not start (a script's):
   English, and no translation catalog (the Homebrew prefix's, the user's to
   write) is loaded into a process running as root.
 - What it prints goes to a file only root reads, followed and copied into
-  the user's log, as with openfortivpn, but for the hook's lines: the
-  nonce stays with root.
+  the user's log, but for the hook's lines: the nonce stays with root. A
+  file, not a pipe, so that the tunnel outlives a restart of the service.
 - It is stopped with SIGTERM, which makes it log out first: the gateway
   counts open sessions.
 - Homebrew's GnuTLS would read `etc/gnutls/config` in the prefix, which the
@@ -254,12 +237,36 @@ alongside one the service did not start (a script's):
   loaded but not used: nothing names a PKCS#11 token and no trust store is
   read, so its module list (also in the prefix) is not either.
 
+A FortiGate's SSL VPN runs through openconnect too (`--protocol=fortinet`),
+with the hook, the log, `LC_ALL=C` and the way of stopping it described
+above, and with differences of its own:
+
+- The service looks at the gateway's certificate before it starts anything:
+  it must be one the system trusts, or one whose SHA-256 digest is in the
+  profile. openconnect is then given the hash of that certificate's public
+  key (`--servercert`, with `--no-system-trust`) and accepts nothing else.
+  Left to itself it would go by GnuTLS's list of authorities, which with
+  Homebrew is a file the user can write. A gateway that shows another
+  certificate between the two looks is refused.
+- The username and the realm are each one argument of the command line
+  (`--user=...`, the path of the address), never read as an option; the
+  password goes on its standard input, and a one-time code after it, when
+  openconnect prints that the gateway asks for one.
+- A password or code the gateway refuses makes openconnect ask again: the
+  service ends it there, since the same answer would only be refused again
+  (and count against the account).
+- It may run beside another openconnect: FortiGates do not share the limit
+  on open sessions that keeps Cisco Secure Access to one.
+- A tunnel started by a version that still ran openfortivpn is ended when
+  the service is updated, and has to be connected again: what that program
+  prints is no longer read.
+
 ### The SonicWall tunnel
 
 SonicWall's SSL VPN has no open source client that TunnelDeck could drive,
 so the tunnel is the service's own program in another mode (`tunneldeckd
 nx-tunnel`), a process of its own for each connection, started and stopped
-as openfortivpn is:
+as openconnect is:
 
 - Where to connect, the password and each code go in on its standard input,
   never on its command line. What it prints are a few fixed lines (login,
@@ -284,7 +291,7 @@ as openfortivpn is:
   a tunnel that is killed leaves no `pppd`, and no interface, behind. What
   `pppd` negotiates is copied into the user's log; with no authentication
   on the link, no password is in it.
-- It runs as root for as long as the tunnel lasts, as openfortivpn does: it
+- It runs as root for as long as the tunnel lasts, as openconnect does: it
   reads what the gateway sends for all that time, in Rust, with no `unsafe`
   code in what parses it.
 - It is stopped with SIGTERM, and then logs out: the gateway counts open
