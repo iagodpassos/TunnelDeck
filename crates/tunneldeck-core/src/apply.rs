@@ -404,9 +404,14 @@ pub fn connect(
             add(half, &mut actions, &mut warnings);
         }
     }
+    // with all the traffic the tunnel's DNS answers for every name, when the
+    // tunnel has one: the network's own may not be reachable from the far end
+    let named = !routing.dns_domains.is_empty() || (all && !dns_servers.is_empty());
     // Each server gets a route of its own, or a broader VPN's catch-all
-    // (all of RFC1918, say) would take its queries.
-    for server in dns_servers {
+    // (all of RFC1918, say) would take its queries. Only the ones that will
+    // be asked: a gateway may offer a public server, which is nobody's to
+    // send through the tunnel when no name goes to it.
+    for server in dns_servers.iter().filter(|_| named) {
         if !routing.routes.iter().any(|r| r.contains_addr(*server)) {
             add(Ipv4Cidr::host(*server), &mut actions, &mut warnings);
         }
@@ -435,9 +440,7 @@ pub fn connect(
         }
     }
 
-    // with all the traffic the tunnel's DNS answers for every name, when the
-    // tunnel has one: the network's own may not be reachable from the far end
-    if !routing.dns_domains.is_empty() || (all && !dns_servers.is_empty()) {
+    if named {
         if dns_servers.is_empty() {
             warnings.push(Warning::NoDnsServers);
         } else {
@@ -739,18 +742,22 @@ mod tests {
     }
 
     #[test]
+    fn a_dns_server_for_no_name_gets_no_route() {
+        // a gateway that offers a public server and no domain
+        let routing = Routing { routes: vec![cidr("10.50.0.0/16")], ..Default::default() };
+        let (actions, warnings) = connect("acme", &routing, &[ip("8.8.8.8")], &[], "utun9", &sample());
+        assert_eq!(warnings, []);
+        assert_eq!(actions, [Action::AddRoute { dest: cidr("10.50.0.0/16"), iface: "utun9".into() }]);
+    }
+
+    #[test]
     fn all_the_traffic_needs_the_server_and_only_one_has_it() {
         let all = Routing { all_traffic: true, routes: vec![cidr("10.50.0.0/16")], ..Default::default() };
-        // without the server's address only the networks go
+        // without the server's address only the networks go, and no DNS
+        // server that nothing would then ask
         let (actions, warnings) = connect("acme", &all, &[ip("10.8.0.1")], &[], "utun9", &sample());
         assert_eq!(warnings, [Warning::NoServerAddress]);
-        assert_eq!(
-            actions,
-            [
-                Action::AddRoute { dest: cidr("10.50.0.0/16"), iface: "utun9".into() },
-                Action::AddRoute { dest: cidr("10.8.0.1/32"), iface: "utun9".into() },
-            ]
-        );
+        assert_eq!(actions, [Action::AddRoute { dest: cidr("10.50.0.0/16"), iface: "utun9".into() }]);
         // another tunnel has everything already
         let mut table = sample();
         table.routes.push(route("0.0.0.0/1", "utun7"));
