@@ -145,29 +145,30 @@ impl std::fmt::Display for Carried {
     }
 }
 
-/// A `pppd` at the other end of a terminal.
-pub struct Ppp {
-    child: Child,
-    pub terminal: File,
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn asked(_: libc::c_int) {
+    ASKED.store(true, Ordering::Relaxed);
 }
 
-impl Ppp {
-    /// The routes and the DNS stay with the service: `pppd` only makes the
-    /// link, with the address the gateway gives it.
-    pub fn start(program: &Path) -> io::Result<Self> {
-        let (mut master, mut slave) = (0, 0);
-        // SAFETY: both point at integers of this frame; the rest may be null.
-        let made = unsafe {
-            libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut())
-        };
-        if made != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: openpty just made them, and nothing else owns them.
-        let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-        // SAFETY: a file descriptor of this process, and flags only.
-        unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
-        let child = Command::new(program)
+/// `tunneldeckd nx-pppd`: runs `pppd` on the terminal it was given and ends
+/// it when asked to, or when the tunnel that started this is gone. A tunnel
+/// that is killed cannot end its `pppd`, and `pppd` (which takes the
+/// terminal for a line with no modem) would hold the interface until it
+/// gave the link up by itself. The exit status is `pppd`'s.
+///
+/// The routes and the DNS stay with the service: `pppd` only makes the
+/// link, with the address the gateway gives it.
+pub fn keep() -> i32 {
+    // SAFETY: plain system calls; the handler only sets an atomic.
+    let tunnel = unsafe {
+        libc::signal(libc::SIGTERM, asked as extern "C" fn(libc::c_int) as usize);
+        libc::signal(libc::SIGINT, asked as extern "C" fn(libc::c_int) as usize);
+        libc::signal(libc::SIGHUP, libc::SIG_IGN);
+        libc::getppid()
+    };
+    let started = pppd().and_then(|program| {
+        Command::new(program)
             .args([
                 "nodetach",
                 "noauth",
@@ -187,6 +188,67 @@ impl Ppp {
                 "logfd",
                 "2",
             ])
+            .spawn()
+            .map_err(|e| e.to_string())
+    });
+    let mut child = match started {
+        Ok(child) => child,
+        Err(e) => {
+            eprintln!("cannot start pppd: {e}");
+            return 1;
+        }
+    };
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.code().unwrap_or(1),
+            Ok(None) => {}
+            Err(_) => return 1,
+        }
+        // SAFETY: a plain system call.
+        let orphan = unsafe { libc::getppid() } != tunnel;
+        if orphan || ASKED.load(Ordering::Relaxed) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // SAFETY: the pid of a child not yet waited for.
+    unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+    let until = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < until {
+        if let Ok(Some(status)) = child.try_wait() {
+            return status.code().unwrap_or(1);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    1
+}
+
+/// A `pppd` at the other end of a terminal.
+pub struct Ppp {
+    child: Child,
+    pub terminal: File,
+}
+
+impl Ppp {
+    /// `keeper` is this program, which runs `pppd` as `nx-pppd` ([`keep`]):
+    /// what is at the other end of the terminal is that `pppd`.
+    pub fn start(keeper: &Path) -> io::Result<Self> {
+        let (mut master, mut slave) = (0, 0);
+        // SAFETY: both point at integers of this frame; the rest may be null.
+        let made = unsafe {
+            libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut())
+        };
+        if made != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: openpty just made them, and nothing else owns them.
+        let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        // SAFETY: a file descriptor of this process, and flags only.
+        unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+        let child = Command::new(keeper)
+            .arg("nx-pppd")
             .env_clear()
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .current_dir("/")

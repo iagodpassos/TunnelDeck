@@ -279,6 +279,11 @@ as openfortivpn is:
   no one else's to write. It is told to set no route and no DNS server: the
   service sets the routes and the DNS, as for every stack. What it reads
   besides (`/etc/ppp`) is root's.
+- `pppd` is started through one more mode of the service's program
+  (`tunneldeckd nx-pppd`), which ends it when the tunnel's process is gone:
+  a tunnel that is killed leaves no `pppd`, and no interface, behind. What
+  `pppd` negotiates is copied into the user's log; with no authentication
+  on the link, no password is in it.
 - It runs as root for as long as the tunnel lasts, as openfortivpn does: it
   reads what the gateway sends for all that time, in Rust, with no `unsafe`
   code in what parses it.

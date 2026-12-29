@@ -24,7 +24,7 @@ use tunneldeck_core::sonicwall::output::Line;
 use tunneldeck_core::sonicwall::{self, Gateway};
 use zeroize::Zeroizing;
 
-pub use link::pppd;
+pub use link::{keep as pppd_main, pppd};
 use web::Web;
 
 /// How many codes are asked for before giving up: a gateway locks the user
@@ -202,7 +202,8 @@ fn run(input: &mut dyn BufRead) -> Result<(), Line> {
     sonicwall::username(&start.username).map_err(|e| invalid(&e))?;
     let password = read_line(input).ok_or_else(|| invalid(&"no password came"))?;
     sonicwall::password(&password).map_err(|e| invalid(&e))?;
-    let program = pppd().map_err(Line::Error)?;
+    pppd().map_err(Line::Error)?;
+    let program = std::env::current_exe().map_err(|e| Line::Error(format!("cannot find this program: {e}")))?;
 
     let gateway = &start.gateway;
     let tls = tls::Tls::new(&gateway.host, gateway.port, &gateway.trusted_certs).map_err(Line::Error)?;

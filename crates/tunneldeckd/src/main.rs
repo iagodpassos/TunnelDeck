@@ -47,6 +47,9 @@ Usage: tunneldeckd            run as the installed service (needs root)
                               gave it, on one line, for the service
        tunneldeckd nx-tunnel  one SonicWall SSL VPN tunnel, as the service
                               starts it: what to do comes on its input
+       tunneldeckd nx-pppd    the pppd of such a tunnel, as the tunnel
+                              starts it: ended with the tunnel, however
+                              the tunnel ends
        tunneldeckd --version";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -59,6 +62,7 @@ enum Mode {
     Version,
     Hook { nonce: String },
     Tunnel,
+    Pppd,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Mode> {
@@ -77,6 +81,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Mode> {
         return match (args.next(), args.next()) {
             (_, None) => Ok(Mode::Tunnel),
             _ => bail!("nx-tunnel takes no argument\n{USAGE}"),
+        };
+    }
+    if args.peek().is_some_and(|a| a == "nx-pppd") {
+        return match (args.next(), args.next()) {
+            (_, None) => Ok(Mode::Pppd),
+            _ => bail!("nx-pppd takes no argument\n{USAGE}"),
         };
     }
     while let Some(arg) = args.next() {
@@ -133,6 +143,8 @@ fn run() -> anyhow::Result<()> {
             }
             return Ok(());
         }
+        // started by that tunnel, to keep its pppd no longer than itself
+        Mode::Pppd => std::process::exit(nx::pppd_main()),
         Mode::Version => {
             println!("tunneldeckd {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
