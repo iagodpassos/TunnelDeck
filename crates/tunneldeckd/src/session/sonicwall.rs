@@ -197,7 +197,7 @@ impl Session {
                 eprintln!("{}: SonicWall tunnel: {text}", self.entry.id);
                 st.last_error = Some(text);
             }
-            Line::Other => {}
+            Line::Note(_) | Line::Other => {}
         }
         true
     }

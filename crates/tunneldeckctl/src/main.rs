@@ -19,7 +19,7 @@ use tunneldeck_core::cisco;
 use tunneldeck_core::overview::{self, State};
 use tunneldeck_core::profile::{RoutingMode, StackParams};
 use tunneldeck_core::secret::Secret;
-use tunneldeck_core::session::{SessionInfo, SessionState};
+use tunneldeck_core::session::{CodeKind, SessionInfo, SessionState};
 use tunneldeck_core::snapshot::{self, NetworkSnapshot};
 use tunneldeck_core::{import, validate};
 
@@ -235,9 +235,13 @@ fn describe(s: &SessionInfo) -> String {
         SessionState::Connected if s.discovery => "connected, discovery (nothing applied)".to_owned(),
         SessionState::Connected => format!("connected, {} route(s)", s.routes.len()),
         SessionState::Reconnecting { reason } => format!("reconnecting ({reason})"),
-        SessionState::NeedsCode { until, .. } => {
+        SessionState::NeedsCode { until, kind, .. } => {
             let left = until.saturating_sub(tunneldeck_core::session::now());
-            format!("waiting for the one-time code ({left} s left)")
+            let code = match kind {
+                Some(CodeKind::Totp) => "the code of the authenticator app",
+                None => "the one-time code",
+            };
+            format!("waiting for {code} ({left} s left)")
         }
         SessionState::Disconnecting => "disconnecting".to_owned(),
         SessionState::Failed { reason } => format!("failed: {reason}"),
@@ -704,10 +708,14 @@ fn connect_profile(id: &str, wait: bool, endpoint: &Endpoint) -> anyhow::Result<
             }
             SessionState::Failed { .. } | SessionState::Expired { .. } => return Ok(false),
             // once per request of the gateway
-            SessionState::NeedsCode { until, .. } if asked != Some(until) => {
+            SessionState::NeedsCode { until, kind, ref prompt } if asked != Some(until) => {
                 asked = Some(until);
                 if io::stdin().is_terminal() {
-                    let code = read_code()?;
+                    // in the gateway's words, when it said something
+                    if let Some(prompt) = prompt {
+                        eprintln!("{prompt}");
+                    }
+                    let code = read_code(kind)?;
                     if let Err(e) = connect::answer(endpoint, id, &code) {
                         eprintln!("error: {e}");
                     }
@@ -806,8 +814,11 @@ fn open_app() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn read_code() -> anyhow::Result<String> {
-    eprint!("One-time code: ");
+fn read_code(kind: Option<CodeKind>) -> anyhow::Result<String> {
+    match kind {
+        Some(CodeKind::Totp) => eprint!("Code of the authenticator app: "),
+        None => eprint!("One-time code: "),
+    }
     let mut line = String::new();
     io::stdin().read_line(&mut line)?;
     Ok(line.trim().to_owned())
@@ -815,7 +826,7 @@ fn read_code() -> anyhow::Result<String> {
 
 fn answer(id: &str, endpoint: &Endpoint) -> anyhow::Result<bool> {
     let code = if io::stdin().is_terminal() {
-        read_code()?
+        read_code(None)?
     } else {
         let mut line = String::new();
         io::stdin().read_line(&mut line)?;

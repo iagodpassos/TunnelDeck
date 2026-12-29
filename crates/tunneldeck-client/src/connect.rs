@@ -195,7 +195,9 @@ pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Reque
             sonicwall::username(&username).map_err(bad("username"))?;
             let password = secret("password").ok_or(ConnectError::Missing("password"))?;
             sonicwall::password(password.expose()).map_err(bad("password"))?;
-            StackRequest::SonicWall { gateway, username: Secret::new(username), password, code: None }
+            // the authenticator's code, when the item keeps it: read in the same call
+            let code = item.one_time_code().cloned();
+            StackRequest::SonicWall { gateway, username: Secret::new(username), password, code }
         }
         StackParams::Ipsec { ike_version, ike, esp } => {
             let bad = |field: &'static str| move |e: validate::Invalid| ConnectError::Field { field, reason: e.reason };
@@ -471,6 +473,23 @@ mod tests {
             panic!()
         };
         assert_eq!(gateway.port, 443);
+
+        // an item with a one-time password field brings the code of the moment along
+        let otp = Item::parse(
+            r#"{"title": "VPN Gama", "fields": [
+                {"id": "host", "value": "vpn.example.com"}, {"id": "username", "value": "ana"},
+                {"id": "password", "value": "pw"}, {"id": "domain", "value": "D"},
+                {"id": "TOTP_1", "type": "OTP", "label": "one-time password", "value": "otpauth://totp/x",
+                 "totp": "654321"}
+            ]}"#,
+        )
+        .unwrap();
+        let Request::Connect { stack: StackRequest::SonicWall { code, .. }, .. } =
+            request(&set, &set.profiles[0], &otp).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(code.as_ref().map(Secret::expose), Some("654321"));
 
         for missing in ["host", "username", "password", "domain"] {
             let without: Vec<_> = fields.into_iter().filter(|(name, _)| *name != missing).collect();

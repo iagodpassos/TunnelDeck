@@ -87,6 +87,19 @@ fn read_line(input: &mut dyn BufRead) -> Option<Zeroizing<String>> {
     }
 }
 
+/// How the gateway answered, for the log: the status, which second factor
+/// it wants and the names of its headers. Never what a header holds.
+fn answered(what: &str, answer: &web::Answer) -> Line {
+    let header = |name: &str| answer.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim());
+    let factor = header("X-NE-tf").filter(|v| !v.is_empty() && v.len() <= 3 && v.bytes().all(|b| b.is_ascii_digit()));
+    let headers = login::names(answer.headers.iter().map(|(n, _)| n.as_str()));
+    Line::Note(format!(
+        "{what} answered {}; second factor: {}; headers: {headers}",
+        answer.status,
+        factor.unwrap_or("not said")
+    ))
+}
+
 /// Logs in. `ask` shows what the gateway waits for and returns the code;
 /// what goes wrong is the line to print.
 fn log_in(
@@ -103,6 +116,7 @@ fn log_in(
     // what the gateway said of the last code, shown with the next request
     let mut said: Option<String> = None;
     loop {
+        say(&answered("the login", &answer));
         if answer.status != 200 {
             return Err(Line::Error(format!("the gateway answered the login with status {}", answer.status)));
         }
@@ -148,6 +162,17 @@ fn session(web: &mut Web<'_>, start: &Start) -> Result<(Session, Zeroizing<Strin
         Some(id) => Some(id.expose().to_owned()),
         None => web.cookie(login::SESSION_COOKIE).map(str::to_owned),
     };
+    say(&Line::Note(format!(
+        "the session page answered {}; it offers: {}; tunnel version: {}; opened by: {}",
+        answer.status,
+        login::names(session.keys.iter().map(String::as_str)),
+        session.version.as_deref().map_or("not said".into(), login::text),
+        match (&session.id, &key) {
+            (Some(_), _) => "SessionId",
+            (None, Some(_)) => "the session cookie",
+            (None, None) => "nothing",
+        }
+    )));
     match key {
         Some(key) if answer.status == 200 && !session.keys.is_empty() => Ok((session, Zeroizing::new(key))),
         _ => Err(Line::Error("the gateway logged in but gave no tunnel: is the SSL VPN allowed for this user?".into())),
@@ -270,6 +295,27 @@ mod tests {
         let mut web = Web::new(&dial, start().gateway.authority());
         let result = prepare(&mut web, &start(), "s3cret&1", &mut ask);
         (result, asked, requests.try_iter().collect())
+    }
+
+    #[test]
+    fn notes_name_what_the_gateway_sent_and_never_what_it_holds() {
+        let answer = web::Answer {
+            status: 200,
+            headers: vec![
+                ("Set-Cookie".into(), "swap=s3cr3t".into()),
+                ("X-NE-tf".into(), " 1 ".into()),
+                ("X-NE-rsastate".into(), "st4te".into()),
+                ("bad name\u{7}".into(), "x".into()),
+            ],
+            body: String::new(),
+        };
+        let said = answered("the login", &answer).to_string();
+        assert_eq!(said, "note: the login answered 200; second factor: 1; headers: set-cookie, x-ne-rsastate, x-ne-tf");
+        let odd = web::Answer { status: 302, headers: vec![("X-NE-tf".into(), "1; drop".into())], body: String::new() };
+        assert_eq!(
+            answered("the login", &odd).to_string(),
+            "note: the login answered 302; second factor: not said; headers: x-ne-tf"
+        );
     }
 
     #[test]

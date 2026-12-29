@@ -157,6 +157,18 @@ fn bare(value: &str) -> &str {
     value.trim().trim_end_matches(';').trim().trim_matches(['"', '\''])
 }
 
+/// Names the gateway sent (of headers, of what it offers), for the log:
+/// only the ones that look like names, a few of them, and never a value.
+pub fn names<'a>(all: impl IntoIterator<Item = &'a str>) -> String {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_".contains(&b);
+    let named = |n: &&str| !n.is_empty() && n.len() <= 40 && n.bytes().all(plain);
+    let mut out: Vec<String> = all.into_iter().filter(named).map(str::to_ascii_lowercase).collect();
+    out.sort();
+    out.dedup();
+    out.truncate(40);
+    if out.is_empty() { "none".into() } else { out.join(", ") }
+}
+
 /// Reads the answer to [`SESSION_PATH`]: lines of `key = value` among the
 /// markup of a page.
 pub fn session(body: &str) -> Session {

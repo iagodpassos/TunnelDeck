@@ -31,6 +31,9 @@ pub enum Line {
     /// The gateway no longer takes the session: only a new login brings it back.
     Expired,
     Error(String),
+    /// Something for whoever reads the connection's log: how the gateway
+    /// answered, by the names of what it sent. The service does nothing with it.
+    Note(String),
     Other,
 }
 
@@ -54,6 +57,7 @@ impl fmt::Display for Line {
             Line::Address(addr) => write!(f, "address: {addr}"),
             Line::Expired => f.write_str("expired"),
             Line::Error(what) => write!(f, "error: {}", text(what)),
+            Line::Note(what) => write!(f, "note: {}", text(what)),
             Line::Other => Ok(()),
         }
     }
@@ -80,6 +84,7 @@ pub fn parse(line: &str) -> Line {
         "address" => rest.parse().map_or(Line::Other, Line::Address),
         "expired" => Line::Expired,
         "error" => Line::Error(rest.to_owned()),
+        "note" => Line::Note(rest.to_owned()),
         _ => Line::Other,
     }
 }
