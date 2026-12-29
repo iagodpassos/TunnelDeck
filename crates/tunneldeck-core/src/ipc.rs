@@ -24,7 +24,9 @@ use crate::session::SessionInfo;
 /// 8: IPsec over IKEv2 too (`ike_version`), with EAP-MSCHAPv2.
 /// 9: the history of the connections (`history`, `history_settings`,
 ///    `history_clear`).
-pub const PROTOCOL_VERSION: u32 = 10;
+/// 10: connections that follow what the server offers, all traffic included.
+/// 11: SonicWall SSL VPN, and what kind of code a connection waits for.
+pub const PROTOCOL_VERSION: u32 = 11;
 pub const MAX_FRAME: usize = 1 << 20;
 
 /// The service's configuration, which the installer writes as root: who may
@@ -121,6 +123,16 @@ pub enum StackRequest {
     Cisco {
         gateway: crate::openconnect::Gateway,
         cookie: Secret,
+    },
+    /// SonicWall's SSL VPN, which the service speaks itself. `code` is the
+    /// authenticator's, when the client already has it; without it, or if
+    /// the gateway turns it down, the connection asks (`needs_code`).
+    SonicWall {
+        gateway: crate::sonicwall::Gateway,
+        username: Secret,
+        password: Secret,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<Secret>,
     },
 }
 

@@ -1633,6 +1633,8 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "libc",
+ "rustls",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sha2",

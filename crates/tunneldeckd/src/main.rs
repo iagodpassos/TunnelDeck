@@ -6,6 +6,7 @@ mod journal;
 mod launch;
 mod layout;
 mod macho;
+mod nx;
 mod server;
 mod session;
 mod simcharon;
@@ -44,6 +45,8 @@ Usage: tunneldeckd            run as the installed service (needs root)
        tunneldeckd vpnc-hook NONCE
                               openconnect's script: prints what openconnect
                               gave it, on one line, for the service
+       tunneldeckd nx-tunnel  one SonicWall SSL VPN tunnel, as the service
+                              starts it: what to do comes on its input
        tunneldeckd --version";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -55,6 +58,7 @@ enum Mode {
     StopAll,
     Version,
     Hook { nonce: String },
+    Tunnel,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Mode> {
@@ -67,6 +71,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Mode> {
         return match (nonce, rest) {
             (Some(nonce), None) => Ok(Mode::Hook { nonce }),
             _ => bail!("vpnc-hook takes the nonce alone\n{USAGE}"),
+        };
+    }
+    if args.peek().is_some_and(|a| a == "nx-tunnel") {
+        return match (args.next(), args.next()) {
+            (_, None) => Ok(Mode::Tunnel),
+            _ => bail!("nx-tunnel takes no argument\n{USAGE}"),
         };
     }
     while let Some(arg) = args.next() {
@@ -114,6 +124,13 @@ fn run() -> anyhow::Result<()> {
             let mut out = std::io::stdout().lock();
             out.write_all(tunneldeck_core::openconnect::hook::line(&nonce, env).as_bytes())?;
             out.flush()?;
+            return Ok(());
+        }
+        // started by the service itself, for one SonicWall connection
+        Mode::Tunnel => {
+            if !nx::main() {
+                std::process::exit(1);
+            }
             return Ok(());
         }
         Mode::Version => {

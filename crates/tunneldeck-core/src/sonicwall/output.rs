@@ -28,8 +28,6 @@ pub enum Line {
     Offer(Pushed),
     /// The address this end of the link got.
     Address(Ipv4Addr),
-    /// The link dropped and is being dialed again in the same session.
-    Redial(String),
     /// The gateway no longer takes the session: only a new login brings it back.
     Expired,
     Error(String),
@@ -54,7 +52,6 @@ impl fmt::Display for Line {
                 write!(f, "offer: {}", serde_json::to_string(pushed).map_err(|_| fmt::Error)?)
             }
             Line::Address(addr) => write!(f, "address: {addr}"),
-            Line::Redial(why) => write!(f, "redial: {}", text(why)),
             Line::Expired => f.write_str("expired"),
             Line::Error(what) => write!(f, "error: {}", text(what)),
             Line::Other => Ok(()),
@@ -81,7 +78,6 @@ pub fn parse(line: &str) -> Line {
         "untrusted" => crate::forti::config::digest(rest).map_or(Line::Other, Line::Untrusted),
         "offer" => serde_json::from_str(rest).map_or(Line::Other, Line::Offer),
         "address" => rest.parse().map_or(Line::Other, Line::Address),
-        "redial" => Line::Redial(rest.to_owned()),
         "expired" => Line::Expired,
         "error" => Line::Error(rest.to_owned()),
         _ => Line::Other,
@@ -110,7 +106,6 @@ mod tests {
             Line::Untrusted("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into()),
             Line::Offer(pushed),
             Line::Address(Ipv4Addr::new(10, 20, 9, 7)),
-            Line::Redial("the gateway closed the tunnel".into()),
             Line::Expired,
             Line::Error("no answer from vpn.example.com:4433".into()),
         ];

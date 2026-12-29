@@ -769,7 +769,7 @@ mod tests {
         let mut store = SessionInfo::new("store", "Store", Stack::OpenVpn);
         store.set_state(SessionState::Failed { reason: "the server refused the username or password".into() });
         let mut yard = SessionInfo::new("yard", "Yard", Stack::Forti);
-        yard.set_state(SessionState::NeedsCode { until: 1_764_700_120 });
+        yard.set_state(SessionState::NeedsCode { until: 1_764_700_120, kind: None, prompt: None });
         for s in [&mut depot, &mut store, &mut yard] {
             s.since = 1_764_700_000;
         }

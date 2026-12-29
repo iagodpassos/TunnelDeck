@@ -23,6 +23,7 @@ pub enum Stack {
     Forti,
     Ipsec,
     Cisco,
+    SonicWall,
 }
 
 impl Stack {
@@ -32,6 +33,7 @@ impl Stack {
             Stack::Forti => "FortiGate SSL",
             Stack::Ipsec => "IPsec",
             Stack::Cisco => "Cisco Secure Access",
+            Stack::SonicWall => "SonicWall SSL VPN",
         }
     }
 }
@@ -112,6 +114,8 @@ pub enum StackParams {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         web_user_agent: Option<String>,
     },
+    /// Everything comes from the credentials.
+    SonicWall {},
 }
 
 impl StackParams {
@@ -121,6 +125,7 @@ impl StackParams {
             StackParams::Forti {} => Stack::Forti,
             StackParams::Ipsec { .. } => Stack::Ipsec,
             StackParams::Cisco { .. } => Stack::Cisco,
+            StackParams::SonicWall {} => Stack::SonicWall,
         }
     }
 }
@@ -250,7 +255,7 @@ impl Profile {
             }
         }
         match &self.params {
-            StackParams::OpenVpn { .. } | StackParams::Forti {} => Ok(()),
+            StackParams::OpenVpn { .. } | StackParams::Forti {} | StackParams::SonicWall {} => Ok(()),
             StackParams::Ipsec { ike, esp, .. } => {
                 validate::proposals(ike)?;
                 validate::proposals(esp)

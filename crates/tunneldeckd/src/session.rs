@@ -37,6 +37,7 @@ use crate::layout::{Layout, private_dir};
 mod charon;
 mod cisco;
 mod ipsec;
+mod sonicwall;
 
 const MAX_SESSIONS: usize = 16;
 /// How often the routes are checked against the system.
@@ -225,6 +226,19 @@ impl Manager {
                 let host = host_of(&gateway.url);
                 (Prepared::Cisco { gateway, cookie }, Stack::Cisco, Vec::new(), None, None, (host, None))
             }
+            StackRequest::SonicWall { gateway, username, password, code } => {
+                gateway.validate().map_err(|e| refused(&e))?;
+                tunneldeck_core::sonicwall::username(username.expose()).map_err(|e| refused(&e))?;
+                tunneldeck_core::sonicwall::password(password.expose()).map_err(|e| refused(&e))?;
+                if let Some(code) = &code {
+                    validate::otp(code.expose()).map_err(|e| refused(&e))?;
+                }
+                let host = Some(gateway.host.clone());
+                let start = crate::nx::Start { gateway, username: username.expose().to_owned() };
+                let start = serde_json::to_string(&start).map_err(|e| refused(&e))?;
+                let prepared = Prepared::SonicWall { start, code };
+                (prepared, Stack::SonicWall, Vec::new(), Some(username), Some(password), (host, None))
+            }
         };
         self.launcher.check(kind).map_err(ConnectError::Unavailable)?;
 
@@ -272,7 +286,7 @@ impl Manager {
         let (answer_tx, answer_rx) = mpsc::channel(1);
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let socket = match kind {
-            Stack::Forti | Stack::Cisco => self.layout.session_dir(&id).join("output"),
+            Stack::Forti | Stack::Cisco | Stack::SonicWall => self.layout.session_dir(&id).join("output"),
             Stack::Ipsec => self.layout.shared_charon().vici,
             _ => self.layout.socket(&id),
         };
@@ -472,6 +486,9 @@ enum Prepared {
     /// No file: what openconnect needs is on its command line, and the
     /// cookie goes on its standard input.
     Cisco { gateway: tunneldeck_core::openconnect::Gateway, cookie: Secret },
+    /// No file either: where to connect is the first line the tunnel reads,
+    /// and the code is the authenticator's when the client already had it.
+    SonicWall { start: String, code: Option<Secret> },
 }
 
 enum Start {
@@ -493,6 +510,9 @@ enum Running {
     /// What it prints, its hook's lines among it, and the cookie to give it
     /// (none once taken back).
     Cisco { input: Option<Input>, cookie: Option<Secret>, output: Output },
+    /// Its standard input, with what it reads first (nothing once taken
+    /// back), and what it prints.
+    SonicWall { input: Option<Input>, start: Option<(String, Option<Secret>)>, output: Output },
 }
 
 /// The session's side of what ties it to its handle.
@@ -721,7 +741,7 @@ impl Session {
                 let config = match &prepared {
                     Prepared::OpenVpn(c) => Some((dir.join("config.ovpn"), c.clone())),
                     Prepared::Forti(c) => Some((dir.join("config"), c.clone())),
-                    Prepared::Ipsec(_) | Prepared::Cisco { .. } => None,
+                    Prepared::Ipsec(_) | Prepared::Cisco { .. } | Prepared::SonicWall { .. } => None,
                 };
                 let path = match config {
                     Some((path, config)) => {
@@ -760,6 +780,11 @@ impl Session {
                         let t = self.mgr.launcher.launch_openconnect(&spec, &args).map_err(cannot)?;
                         (t.launched, Running::Cisco { input: Some(t.input), cookie: Some(cookie), output: t.output })
                     }
+                    Prepared::SonicWall { start, code } => {
+                        let t = self.mgr.launcher.launch_sonicwall(&spec).map_err(cannot)?;
+                        let start = Some((start, code));
+                        (t.launched, Running::SonicWall { input: Some(t.input), start, output: t.output })
+                    }
                 };
                 self.entry.pid = Some(launched.pid);
                 self.entry.started = Some(launched.started);
@@ -785,6 +810,9 @@ impl Session {
                 let running = match self.entry.stack {
                     Stack::Forti => Running::Forti { input: None, output: follow(&self.entry.socket) },
                     Stack::Cisco => Running::Cisco { input: None, cookie: None, output: follow(&self.entry.socket) },
+                    Stack::SonicWall => {
+                        Running::SonicWall { input: None, start: None, output: follow(&self.entry.socket) }
+                    }
                     _ => Running::OpenVpn,
                 };
                 Ok((launch::watch(self.mgr.clone(), pid, started, self.program()), running))
@@ -827,6 +855,9 @@ impl Session {
             Running::Forti { input, output } => self.converse_forti(input, output, &mut exited).await,
             Running::Ipsec { output, plan } => self.converse_ipsec(output, plan, &mut exited).await,
             Running::Cisco { input, cookie, output } => self.converse_cisco(input, cookie, output, &mut exited).await,
+            Running::SonicWall { input, start, output } => {
+                self.converse_sonicwall(input, start, output, &mut exited).await
+            }
         };
         if let End::Exited(why) = end
             && !self.stopping
@@ -1016,7 +1047,7 @@ impl Session {
                 st.partial.clear();
                 let until = tunneldeck_core::session::now() + CODE_WAIT.as_secs();
                 st.code_until = Some(until);
-                self.set_state(SessionState::NeedsCode { until });
+                self.set_state(SessionState::NeedsCode { until, kind: None, prompt: None });
             }
             // written before it was asked
             Some(Prompt::Password) => st.partial.clear(),
@@ -1786,7 +1817,7 @@ pub mod tests {
         assert!(f.mgr.answer("acme", Secret::new("123456")).is_err());
         f.mgr.connect("acme".into(), "Acme".into(), routing(), forti_request("code")).unwrap();
         let s = until(&f.mgr, "acme", |s| matches!(state(s), Some(SessionState::NeedsCode { .. }))).await.unwrap();
-        let SessionState::NeedsCode { until: deadline } = s.state else { unreachable!() };
+        let SessionState::NeedsCode { until: deadline, .. } = s.state else { unreachable!() };
         assert!(deadline > tunneldeck_core::session::now() + 100);
         // only a code
         assert!(matches!(f.mgr.answer("acme", Secret::new("12 34")), Err(ConnectError::Refused(_))));

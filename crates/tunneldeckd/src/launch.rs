@@ -85,6 +85,8 @@ pub fn program(stack: Stack) -> &'static str {
         Stack::Forti => "openfortivpn",
         Stack::Ipsec => "charon",
         Stack::Cisco => "openconnect",
+        // the service itself, as `tunneldeckd nx-tunnel`
+        Stack::SonicWall => "the SonicWall tunnel",
     }
 }
 
@@ -105,6 +107,8 @@ impl Launcher {
         let name = program(stack);
         match self {
             Launcher::Sim(_) => Ok(()),
+            // nothing to install but the system's pppd
+            Launcher::Real(_) if stack == Stack::SonicWall => crate::nx::pppd().map(|_| ()),
             Launcher::Real(_) => match self.tool(stack) {
                 None => Err(format!(
                     "{name} was not found when the service was installed: install it, then click Update… in TunnelDeck"
@@ -137,6 +141,24 @@ impl Launcher {
                 None => Err(io::Error::new(io::ErrorKind::NotFound, "openfortivpn is not trusted")),
             },
             Launcher::Sim(sim) => Ok(sim.launch_forti()),
+        }
+    }
+
+    /// The service's own program as one SonicWall tunnel: what to do goes
+    /// on its standard input.
+    pub fn launch_sonicwall(&self, spec: &Spec) -> io::Result<Talking> {
+        match self {
+            Launcher::Real(_) => {
+                let tool = Tool {
+                    path: std::env::current_exe()?,
+                    version: None,
+                    files: Default::default(),
+                    libs: None,
+                    source: None,
+                };
+                spawn_talking(&tool, spec, vec!["nx-tunnel".into()], "the SonicWall tunnel")
+            }
+            Launcher::Sim(sim) => Ok(sim.launch_sonicwall()),
         }
     }
 
@@ -632,6 +654,24 @@ impl Sim {
         Talking { launched: Launched { pid, started: 1, exited }, input: Box::new(ours), output }
     }
 
+    fn launch_sonicwall(self: &Arc<Self>) -> Talking {
+        let (pid, n, _) = self.next();
+        let iface = format!("ppp{}", n % 900);
+        let local = std::net::Ipv4Addr::new(10, 97, (n % 250) as u8, 2);
+        let (ours, theirs) = tokio::io::duplex(4096);
+        let (out, output) = mpsc::channel(64);
+        let (tx, exited) = oneshot::channel();
+        let me = self.clone();
+        let name = iface.clone();
+        let task = tokio::spawn(async move {
+            let why = simulate_sonicwall(theirs, out, &me.net, &name, local).await;
+            me.end(pid);
+            let _ = tx.send(why);
+        });
+        self.lock().insert(pid, SimHandle { management: None, task, iface, made: Arc::default() });
+        Talking { launched: Launched { pid, started: 1, exited }, input: Box::new(ours), output }
+    }
+
     /// The nonce comes from the hook's command line, as the real one passes
     /// it to the hook it runs.
     fn launch_openconnect(self: &Arc<Self>, args: &[String]) -> Talking {
@@ -828,6 +868,76 @@ async fn simulate_forti(
         state.interfaces.push(Interface { name: iface.into(), ipv4: vec![local] });
     }
     say(format!("INFO:   Interface {iface} is UP.\nINFO:   Tunnel is up and running.\n")).await;
+    // until it is stopped, which ends this task
+    std::future::pending().await
+}
+
+/// One simulated SonicWall tunnel. The password "wrong" is refused and
+/// "unbound" has no authenticator app; "code" makes the gateway ask for a
+/// code, which must be "123456" by the second try; "selfsigned" meets a
+/// certificate that only the profile can trust.
+async fn simulate_sonicwall(
+    input: DuplexStream,
+    out: mpsc::Sender<Vec<u8>>,
+    net: &FakeNet,
+    iface: &str,
+    local: std::net::Ipv4Addr,
+) -> String {
+    use tunneldeck_core::sonicwall::login::CodeKind;
+    use tunneldeck_core::sonicwall::output::Line;
+    let say = |line: Line| {
+        let out = out.clone();
+        async move { out.send(format!("{line}\n").into_bytes()).await.is_ok() }
+    };
+    let stopped = || "the SonicWall tunnel stopped with status 1".to_owned();
+    let mut lines = BufReader::new(input).lines();
+    let Ok(Some(start)) = lines.next_line().await else { return stopped() };
+    let Ok(Some(password)) = lines.next_line().await else { return stopped() };
+    let trusts = start.contains("trusted_certs");
+    if password == "selfsigned" && !trusts {
+        say(Line::Untrusted("ab".repeat(32))).await;
+        return stopped();
+    }
+    say(Line::Login).await;
+    match password.as_str() {
+        "wrong" => {
+            say(Line::Refused("Login failed - Incorrect username/password".into())).await;
+            return stopped();
+        }
+        "unbound" => {
+            say(Line::Unbound).await;
+            return stopped();
+        }
+        "code" => {
+            let mut prompt = "Enter the code of your authenticator app";
+            for attempt in 0.. {
+                say(Line::Code { kind: CodeKind::Totp, prompt: Some(prompt.into()) }).await;
+                let Ok(Some(code)) = lines.next_line().await else { return stopped() };
+                if code == "123456" {
+                    break;
+                }
+                if attempt == 1 {
+                    say(Line::Refused("Incorrect code".into())).await;
+                    return stopped();
+                }
+                prompt = "Incorrect code";
+            }
+        }
+        _ => {}
+    }
+    let pushed = tunneldeck_core::openvpn::push::Pushed {
+        routes: vec!["10.97.0.0/16".parse().expect("a network")],
+        dns: vec![std::net::Ipv4Addr::new(10, 97, 0, 53)],
+        domains: vec!["sim.example".into()],
+        redirect_gateway: false,
+    };
+    say(Line::Offer(pushed)).await;
+    {
+        let mut state = net.state();
+        state.interfaces.retain(|i| i.name != iface);
+        state.interfaces.push(Interface { name: iface.into(), ipv4: vec![local] });
+    }
+    say(Line::Address(local)).await;
     // until it is stopped, which ends this task
     std::future::pending().await
 }

@@ -218,6 +218,48 @@
           "name": "dns_domain",
           "required": false
         }
+      ],
+      "sonicwall": [
+        {
+          "name": "host",
+          "required": true
+        },
+        {
+          "name": "port",
+          "required": false
+        },
+        {
+          "name": "username",
+          "required": true
+        },
+        {
+          "name": "password",
+          "required": true
+        },
+        {
+          "name": "domain",
+          "required": true
+        },
+        {
+          "name": "trusted_cert",
+          "required": false
+        },
+        {
+          "name": "routes",
+          "required": false
+        },
+        {
+          "name": "routes_exclude",
+          "required": false
+        },
+        {
+          "name": "dns_servers",
+          "required": false
+        },
+        {
+          "name": "dns_domain",
+          "required": false
+        }
       ]
     },
     "ok": true,

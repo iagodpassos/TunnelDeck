@@ -370,7 +370,7 @@ impl Session {
                 st.code_prompt = None;
                 let until = tunneldeck_core::session::now() + CODE_WAIT.as_secs();
                 st.code_until = Some(until);
-                self.set_state(SessionState::NeedsCode { until });
+                self.set_state(SessionState::NeedsCode { until, kind: None, prompt: None });
             }
             IpsecLine::CodeTimedOut => {
                 self.fail("no code came in time");
@@ -1016,7 +1016,7 @@ mod tests {
         let f = fixture();
         f.mgr.connect("acme".into(), "Acme".into(), routing(), ipsec_request("vpn.example.com", None, "code")).unwrap();
         let s = until(&f.mgr, "acme", |s| matches!(state(s), Some(SessionState::NeedsCode { .. }))).await.unwrap();
-        let SessionState::NeedsCode { until: deadline } = s.state else { unreachable!() };
+        let SessionState::NeedsCode { until: deadline, .. } = s.state else { unreachable!() };
         assert!(deadline > tunneldeck_core::session::now() + 80);
         f.mgr.answer("acme", Secret::new("123456")).unwrap();
         until(&f.mgr, "acme", |s| state(s) == Some(&SessionState::Connected)).await;

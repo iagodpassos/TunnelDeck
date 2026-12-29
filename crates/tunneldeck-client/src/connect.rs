@@ -19,6 +19,7 @@ use tunneldeck_core::openconnect;
 use tunneldeck_core::openvpn::config::MAX_CONFIG;
 use tunneldeck_core::profile::{CredentialRef, Profile, ProfileSet, RoutingMode, Stack, StackParams};
 use tunneldeck_core::secret::Secret;
+use tunneldeck_core::sonicwall;
 use tunneldeck_core::validate;
 
 use crate::credential::{self, CredentialError};
@@ -174,6 +175,28 @@ pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Reque
             forti::password(password.expose()).map_err(bad("password"))?;
             StackRequest::Forti { gateway, username: Secret::new(username), password }
         }
+        StackParams::SonicWall {} => {
+            let bad = |field: &'static str| move |e: validate::Invalid| ConnectError::Field { field, reason: e.reason };
+            let port = field("port").filter(|p| !p.is_empty());
+            let gateway = sonicwall::Gateway {
+                host: field("host").ok_or(ConnectError::Missing("host"))?,
+                port: port.map_or(Ok(sonicwall::DEFAULT_PORT), |p| validate::port(&p)).map_err(bad("port"))?,
+                // the gateway tells capitals apart, and a name may have spaces inside
+                domain: field("domain").filter(|d| !d.is_empty()).ok_or(ConnectError::Missing("domain"))?,
+                trusted_certs: words(field("trusted_cert"))
+                    .iter()
+                    .map(|w| forti::digest(w))
+                    .collect::<Result<_, _>>()
+                    .map_err(bad("trusted_cert"))?,
+            };
+            sonicwall::domain(&gateway.domain).map_err(bad("domain"))?;
+            gateway.validate()?;
+            let username = field("username").ok_or(ConnectError::Missing("username"))?;
+            sonicwall::username(&username).map_err(bad("username"))?;
+            let password = secret("password").ok_or(ConnectError::Missing("password"))?;
+            sonicwall::password(password.expose()).map_err(bad("password"))?;
+            StackRequest::SonicWall { gateway, username: Secret::new(username), password, code: None }
+        }
         StackParams::Ipsec { ike_version, ike, esp } => {
             let bad = |field: &'static str| move |e: validate::Invalid| ConnectError::Field { field, reason: e.reason };
             let optional = |name: &'static str| field(name).filter(|v| !v.is_empty());
@@ -240,6 +263,14 @@ pub fn item_fields(stack: Stack) -> Vec<ItemField> {
         ],
         // to fill the login page in
         Stack::Cisco => vec![field("username", false), field("password", false)],
+        Stack::SonicWall => vec![
+            field("host", true),
+            field("port", false),
+            field("username", true),
+            field("password", true),
+            field("domain", true),
+            field("trusted_cert", false),
+        ],
     };
     out.extend([
         field("routes", false),
@@ -406,6 +437,49 @@ mod tests {
         assert!(request(&set, &set.profiles[0], &item(&[("routes", "10.0.0.0/33")])).is_err());
         assert!(request(&set, &set.profiles[0], &item(&[("dns_servers", "dns.example")])).is_err());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn builds_a_sonicwall_request() {
+        let set: ProfileSet = serde_json::from_str(
+            r#"{"version": 1, "profiles": [{"id": "gama", "name": "Gama", "stack": "sonicwall", "routing": "automatic",
+                "credential": {"source": "1password", "vault": "Work", "item": "VPN Gama"}}]}"#,
+        )
+        .unwrap();
+        let full = item(&[
+            ("host", "vpn.example.com"),
+            ("username", " ana "),
+            ("password", " pw with spaces "),
+            ("domain", " Head Office "),
+        ]);
+        let Request::Connect { routing, stack: StackRequest::SonicWall { gateway, username, password, code }, .. } =
+            request(&set, &set.profiles[0], &full).unwrap()
+        else {
+            panic!()
+        };
+        // the port the SSL VPN listens on when none is given
+        assert_eq!((gateway.host.as_str(), gateway.port), ("vpn.example.com", 4433));
+        assert_eq!(gateway.domain, "Head Office");
+        assert_eq!((username.expose(), password.expose()), ("ana", " pw with spaces "));
+        assert!(code.is_none() && routing.follow);
+
+        let fields = [("host", "vpn.example.com"), ("username", "a"), ("password", "p"), ("domain", "D")];
+        let with_port = item(&[&fields[..], &[("port", "443")]].concat());
+        let Request::Connect { stack: StackRequest::SonicWall { gateway, .. }, .. } =
+            request(&set, &set.profiles[0], &with_port).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(gateway.port, 443);
+
+        for missing in ["host", "username", "password", "domain"] {
+            let without: Vec<_> = fields.into_iter().filter(|(name, _)| *name != missing).collect();
+            let result = request(&set, &set.profiles[0], &item(&without));
+            assert!(matches!(result, Err(ConnectError::Missing(m)) if m == missing), "{missing}");
+        }
+        let bad = item(&[&fields[..], &[("trusted_cert", "abc")]].concat());
+        let result = request(&set, &set.profiles[0], &bad);
+        assert!(matches!(result, Err(ConnectError::Field { field: "trusted_cert", .. })));
     }
 
     #[test]

@@ -69,12 +69,15 @@ pub fn tools(settings: &Settings) -> Vec<Tool> {
     let service: Value =
         fs::read(SERVICE_CONFIG).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     let service = service.get("tools").cloned().unwrap_or(Value::Null);
+    // the system's own, which the service runs for the tunnel it carries itself
+    let pppd = ["/usr/sbin/pppd", "/usr/bin/pppd"].iter().map(PathBuf::from).find(|p| p.is_file());
     [
         ("op", None, onepassword::locate(settings)),
         ("openvpn", Some(Stack::OpenVpn), command("openvpn")),
         ("openfortivpn", Some(Stack::Forti), command("openfortivpn")),
         ("charon", Some(Stack::Ipsec), charon),
         ("openconnect", Some(Stack::Cisco), command("openconnect")),
+        ("pppd", Some(Stack::SonicWall), pppd),
     ]
     .into_iter()
     .map(|(name, stack, path)| Tool {
@@ -120,7 +123,7 @@ mod tests {
     #[test]
     fn lists_every_tool_even_when_missing() {
         let tools = tools(&Settings { op_path: Some("/nonexistent/op".into()), ..Default::default() });
-        assert_eq!(tools.len(), 5);
+        assert_eq!(tools.len(), 6);
         assert_eq!((tools[0].name, &tools[0].path), ("op", &None));
         assert!(tools.iter().all(|t| t.path.is_some() || t.version.is_none()));
     }

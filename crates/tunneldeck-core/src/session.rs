@@ -74,6 +74,12 @@ pub enum SessionState {
     /// (seconds since the epoch); then it fails.
     NeedsCode {
         until: u64,
+        /// What kind of code, when the gateway tells.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<CodeKind>,
+        /// What the gateway said as it asked, when it said anything.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
     },
     Disconnecting,
     /// Over; it stays listed so that the user sees why.
@@ -85,6 +91,14 @@ pub enum SessionState {
     Expired {
         reason: String,
     },
+}
+
+/// What kind of one-time code a gateway asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeKind {
+    /// The six digits an authenticator app shows.
+    Totp,
 }
 
 impl SessionState {

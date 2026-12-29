@@ -100,7 +100,7 @@ pub fn editable(path: &Path) -> Result<Editable, StoreError> {
 
 pub fn editable_of(set: ProfileSet, path: &Path, op_found: Option<&Path>, secrets: Secrets) -> Editable {
     let onepassword_on = set.onepassword_on();
-    let fields = [Stack::OpenVpn, Stack::Forti, Stack::Ipsec, Stack::Cisco]
+    let fields = [Stack::OpenVpn, Stack::Forti, Stack::Ipsec, Stack::Cisco, Stack::SonicWall]
         .into_iter()
         .map(|s| (s, connect::item_fields(s)))
         .collect();
@@ -360,7 +360,7 @@ fn tidy(profile: &mut Profile) {
         StackParams::OpenVpn { ovpn_file } => {
             *ovpn_file = ovpn_file.take().map(|f| f.trim().to_owned()).filter(|f| !f.is_empty());
         }
-        StackParams::Forti {} => {}
+        StackParams::Forti {} | StackParams::SonicWall {} => {}
         StackParams::Ipsec { ike, esp, .. } => {
             *ike = ike.trim().to_owned();
             *esp = esp.trim().to_owned();
@@ -753,11 +753,12 @@ mod tests {
         let dir = Dir::new("editable");
         let editable = editable(&dir.path()).unwrap();
         assert!(editable.profiles.is_empty());
-        assert_eq!(editable.fields.len(), 4);
+        assert_eq!(editable.fields.len(), 5);
         assert_eq!(editable.defaults.idp_hosts, cisco::DEFAULT_IDP_HOSTS);
         let json = serde_json::to_value(&editable).unwrap();
         assert_eq!(json["fields"]["ipsec"][0], serde_json::json!({"name": "host", "required": true}));
         assert!(json["fields"]["cisco"].is_array());
+        assert_eq!(json["fields"]["sonicwall"][4], serde_json::json!({"name": "domain", "required": true}));
     }
 
     #[test]

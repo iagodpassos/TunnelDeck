@@ -188,7 +188,13 @@ fn dirt(input: &Input) -> Vec<DirtKind> {
         out.push(DirtKind::ResolvConfPrepended);
     }
 
-    let (pppd, openfortivpn) = (running("pppd"), running("openfortivpn"));
+    // one started by another program still running, such as the service's
+    // own tunnel of a SonicWall connection, is that program's to end
+    let kept = |p: &&crate::system::Process| {
+        p.ppid > 1 && input.processes.iter().any(|parent| parent.pid == p.ppid && parent.name != "openfortivpn")
+    };
+    let pppd = running("pppd") - input.processes.iter().filter(|p| p.name == "pppd").filter(kept).count();
+    let openfortivpn = running("openfortivpn");
     if pppd > openfortivpn {
         out.push(DirtKind::OrphanPppd { pppd, openfortivpn });
     }
@@ -352,6 +358,13 @@ mod tests {
         ]);
         i.processes.push(proc(2, "openfortivpn"));
         assert_eq!(kinds(&i), vec![DirtKind::ResolvConfPrepended]);
+
+        // the one the service's own SonicWall tunnel runs is that tunnel's
+        i.processes = vec![proc(40, "tunneldeckd"), Process { pid: 41, ppid: 40, name: "pppd".into() }];
+        assert!(!kinds(&i).iter().any(|k| matches!(k, DirtKind::OrphanPppd { .. })));
+        // until the tunnel is gone and it stays
+        i.processes.remove(0);
+        assert!(kinds(&i).contains(&DirtKind::OrphanPppd { pppd: 1, openfortivpn: 0 }));
     }
 
     #[test]
