@@ -22,6 +22,7 @@ pub mod secret;
 pub mod session;
 pub mod session_file;
 pub mod snapshot;
+pub mod sonicwall;
 pub mod system;
 pub mod validate;
 pub mod vici;
