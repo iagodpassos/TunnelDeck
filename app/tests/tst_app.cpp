@@ -2684,6 +2684,199 @@ private slots:
     }
 
     // What the eye checks of the assistant, in the window: TD_SHOTS.
+    void authenticatorCode()
+    {
+        using Kind = CodeEntry::Kind;
+        QVERIFY(CodeEntry::acceptable(u"123456"_s, Kind::Authenticator));
+        QVERIFY(CodeEntry::acceptable(u"12345678"_s, Kind::Authenticator));
+        for (const QString &bad : {u"12345"_s, u"123456789"_s, u"12345a"_s, u"１２３４５６"_s})
+            QVERIFY2(!CodeEntry::acceptable(bad, Kind::Authenticator), qPrintable(bad));
+
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        AppState state = m_state;
+        state.profiles[5].codeUntil = now + 120;
+        state.profiles[5].codeKind = u"totp"_s;
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        MainWindow window(&store);
+        window.resize(1000, 700);
+        QSignalSpy answered(&window, &MainWindow::codeAnswered);
+        window.setState(state);
+        QCOMPARE(window.page()->row().id, u"yard"_s);
+        CodeEntry *entry = window.page()->codeEntry();
+        QVERIFY(entry->isVisible());
+        // the label, outside the field, names where the code comes from
+        QCOMPARE(entry->label()->text(), u"Code from your authenticator app"_s);
+        QCOMPARE(entry->field()->accessibleName(), entry->label()->text());
+        QVERIFY(entry->said()->isHidden());
+        bool named = false;
+        for (auto *l : window.page()->findChildren<QLabel *>())
+            named |= l->isVisible() && l->text() == u"Yard asks for the code from your authenticator app"_s;
+        QVERIFY(named);
+
+        // digits only, and nothing to send before the six of them
+        QTest::keyClicks(entry->field(), u"12a 345"_s);
+        QCOMPARE(entry->field()->text(), u"12345"_s);
+        QVERIFY(!entry->sendButton()->isEnabled());
+        QTest::keyClick(entry->field(), Qt::Key_Return);
+        QCOMPARE(answered.size(), 0);
+        shot(&window, u"window-authenticator"_s);
+        QTest::keyClicks(entry->field(), u"6"_s);
+        QVERIFY(entry->sendButton()->isEnabled());
+        QTest::keyClick(entry->field(), Qt::Key_Return);
+        QCOMPARE(answered.size(), 1);
+        QCOMPARE(answered[0][1].toString(), u"123456"_s);
+
+        // turned down: said where the next one is typed, in the gateway's words
+        state.profiles[5].codeUntil = now + 240;
+        state.profiles[5].codePrompt = u"Incorrect code"_s;
+        window.setState(state);
+        QVERIFY(entry->turnedDown() && !entry->sent());
+        QVERIFY(entry->field()->text().isEmpty() && entry->field()->isEnabled());
+        QVERIFY(entry->said()->isVisible());
+        QCOMPARE(entry->said()->text(), u"That code was not accepted: Incorrect code"_s);
+        shot(&window, u"window-authenticator-refused"_s);
+
+        // what is not a code of the app stays out, and one that is goes at once
+        QGuiApplication::clipboard()->setText(u"AB12CD"_s);
+        entry->pasteButton()->click();
+        QVERIFY(entry->field()->text().isEmpty());
+        QCOMPARE(answered.size(), 1);
+        QGuiApplication::clipboard()->setText(u" 654 321 "_s);
+        entry->pasteButton()->click();
+        QCOMPARE(answered.size(), 2);
+        QCOMPARE(answered[1][1].toString(), u"654321"_s);
+
+        // another connection's request, of the other kind, is its own
+        state.profiles[5].codeUntil = now + 360;
+        state.profiles[5].codeKind.clear();
+        state.profiles[5].codePrompt.clear();
+        window.setState(state);
+        QCOMPARE(entry->label()->text(), u"One-time code"_s);
+        QTest::keyClicks(entry->field(), u"AB12"_s);
+        QVERIFY(entry->sendButton()->isEnabled());
+
+        // and the service's words reach it
+        const QJsonObject asked{{u"state"_s, u"needs_code"_s}, {u"until"_s, 5}, {u"kind"_s, u"totp"_s},
+                                {u"prompt"_s, u" Enter  the\ncode "_s}};
+        const QJsonObject profile{{u"id"_s, u"gate"_s}, {u"name"_s, u"Gate"_s}, {u"stack"_s, u"sonicwall"_s},
+                                  {u"state"_s, u"managed"_s}, {u"session"_s, asked}};
+        const QJsonObject whole{{u"service"_s, QJsonObject{{u"state"_s, u"running"_s}}},
+                                {u"profiles"_s, QJsonArray{profile}}};
+        const auto read = AppState::fromJson(QJsonDocument(whole).toJson());
+        QVERIFY(read && read->profiles.size() == 1);
+        QCOMPARE(read->profiles[0].codeKind, u"totp"_s);
+        QCOMPARE(read->profiles[0].codePrompt, u"Enter the code"_s);
+        QVERIFY(read->profiles[0].needsCode());
+    }
+
+    void authenticatorCodeLooks()
+    {
+        if (qEnvironmentVariableIsEmpty("TD_SHOTS"))
+            QSKIP("only draws pictures: set TD_SHOTS");
+        const QPalette before = QApplication::palette();
+        const auto restore = qScopeGuard([&before] {
+            QApplication::setPalette(before);
+            Translations::uninstall();
+            QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        });
+        QVERIFY(Translations::install(QLocale(QLocale::Portuguese, QLocale::Brazil)));
+        QLocale::setDefault(QLocale(QLocale::Portuguese, QLocale::Brazil));
+        for (const bool dark : {false, true}) {
+            QPalette palette = Theme::palette(dark);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+            palette.setColor(QPalette::Accent, palette.color(QPalette::Highlight));
+#endif
+            QApplication::setPalette(palette);
+            const QString tail = dark ? u"-escuro"_s : u"-claro"_s;
+            const qint64 now = QDateTime::currentSecsSinceEpoch();
+            AppState state = m_state;
+            state.profiles[5].codeUntil = now + 75;
+            state.profiles[5].codeKind = u"totp"_s;
+            FakeStore store;
+            store.data = FakeStore::fixture(u"editable"_s);
+            store.data[u"onepassword_on"_s] = false;
+            MainWindow window(&store);
+            window.resize(1040, 700);
+            window.setState(state);
+            window.show();
+            CodeEntry *entry = window.page()->codeEntry();
+            shot(&window, u"codigo-1-vazio"_s + tail);
+            QTest::keyClicks(entry->field(), u"123"_s);
+            shot(&window, u"codigo-2-digitando"_s + tail);
+            QTest::keyClicks(entry->field(), u"456"_s);
+            shot(&window, u"codigo-3-completo"_s + tail);
+            entry->sendButton()->click();
+            window.setState(state);
+            shot(&window, u"codigo-4-enviado"_s + tail);
+            state.profiles[5].codeUntil = now + 110;
+            state.profiles[5].codePrompt = u"Incorrect code"_s;
+            window.setState(state);
+            shot(&window, u"codigo-5-recusado"_s + tail);
+
+            window.showAssistant();
+            SetupAssistant *a = window.assistant();
+            a->setAnimated(false);
+            shot(&window, u"sonicwall-1-inicio"_s + tail);
+            a->choose(u"sonicwall"_s);
+            a->field(u"name"_s)->setText(u"Matriz"_s);
+            a->field(u"address"_s)->setText(u"vpn.example.com"_s);
+            a->field(u"username"_s)->setText(u"ana"_s);
+            a->field(u"password"_s)->setText(u"s3cret"_s);
+            shot(&window, u"sonicwall-2-dados"_s + tail);
+            a->next();
+            shot(&window, u"sonicwall-2-dados-erro"_s + tail);
+        }
+    }
+
+    void assistantAddsASonicWall()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        store.data[u"onepassword_on"_s] = false;
+        SetupAssistant a(&store);
+        a.setAnimated(false);
+        a.resize(720, 620);
+        a.setData(store.data);
+        a.show();
+        using Step = SetupAssistant::Step;
+        a.kindButton(u"sonicwall"_s)->click();
+        QCOMPARE(a.step(), Step::Details);
+        a.field(u"name"_s)->setText(u"Harbor"_s);
+        a.field(u"address"_s)->setText(u"https://vpn.example.com:4433"_s);
+        a.field(u"username"_s)->setText(u"ana"_s);
+        a.field(u"password"_s)->setText(u"s3cret"_s);
+        a.next();
+        QCOMPARE(a.step(), Step::Details);
+        QCOMPARE(a.problem(), u"The domain is needed."_s);
+        QVERIFY(a.field(u"domain"_s)->hasProblem());
+        a.field(u"domain"_s)->setText(u"LocalDomain"_s);
+        a.next();
+        QCOMPARE(a.step(), Step::Traffic);
+        a.next();
+        // pppd is the system's: there is nothing to prepare
+        const QJsonObject tools = FakeStore::fixture(u"tools"_s);
+        emit store.toolsRead(tools);
+        QCOMPARE(store.puts.size(), 1);
+        const QJsonObject saved = store.puts[0].first;
+        QCOMPARE(saved[u"stack"_s].toString(), u"sonicwall"_s);
+        QCOMPARE(saved[u"routing"_s].toString(), u"automatic"_s);
+        const QJsonObject fields = saved[u"credential"_s].toObject()[u"fields"_s].toObject();
+        QCOMPARE(fields[u"host"_s].toString(), u"vpn.example.com"_s);
+        QCOMPARE(fields[u"port"_s].toString(), u"4433"_s);
+        QCOMPARE(fields[u"username"_s].toString(), u"ana"_s);
+        QCOMPARE(fields[u"domain"_s].toString(), u"LocalDomain"_s);
+        QVERIFY(!fields.contains(u"password"_s));
+        QCOMPARE(SetupAssistant::package(u"sonicwall"_s), u"ppp"_s);
+
+        // with 1Password the item has it all, the code too
+        store.data[u"onepassword_on"_s] = true;
+        a.restart();
+        a.setData(store.data);
+        a.choose(u"sonicwall"_s);
+        QVERIFY(a.usesItem() && !a.field(u"address"_s) && !a.field(u"domain"_s));
+    }
+
     void assistantLooks()
     {
         if (qEnvironmentVariableIsEmpty("TD_SHOTS"))

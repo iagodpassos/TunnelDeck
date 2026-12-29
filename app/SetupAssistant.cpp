@@ -63,6 +63,8 @@ Look look(const QString &kind)
         return {Icons::Name::Globe, QColor(0x32ade6), QColor(0x0a84ff), u"Cisco Secure Access"_s};
     if (kind == u"ipsec")
         return {Icons::Name::Key, QColor(0xaf52de), QColor(0x5856d6), u"IPsec"_s};
+    if (kind == u"sonicwall")
+        return {Icons::Name::Server, QColor(0x34c759), QColor(0x00a37a), u"SonicWall SSL VPN"_s};
     return {Icons::Name::Plus, QColor(0x0a84ff), QColor(0x5856d6), {}};
 }
 
@@ -188,6 +190,9 @@ QString SetupAssistant::package(const QString &kind)
         return u"openconnect"_s;
     if (kind == u"ipsec")
         return u"strongswan"_s;
+    // pppd, which macOS has
+    if (kind == u"sonicwall")
+        return u"ppp"_s;
     return {};
 }
 
@@ -244,21 +249,23 @@ SetupAssistant::SetupAssistant(SettingsStore *store, QWidget *parent) : QWidget(
     orPick->setAlignment(Qt::AlignCenter);
     startLayout->addSpacing(8);
     startLayout->addWidget(orPick);
-    auto *kinds = new QHBoxLayout;
+    // two by two: four side by side would cut their names short
+    auto *kinds = new QGridLayout;
     kinds->setSpacing(10);
     const QList<std::array<QString, 3>> programs{
         {u"forti"_s, u"FortiClient"_s, tr("For a FortiGate, by Fortinet")},
         {u"cisco"_s, u"Cisco Secure Client"_s, tr("Also called AnyConnect")},
         {u"ipsec"_s, u"IPsec"_s, tr("With a shared key, or PSK")},
+        {u"sonicwall"_s, u"SonicWall"_s, tr("NetExtender or Mobile Connect")},
     };
     for (const auto &program : programs) {
         const QString kind = program[0];
         const Look l = look(kind);
         auto *card = new Ui::OptionCard(l.icon, l.from, l.to, program[1], program[2]);
-        card->setUpright(true);
         connect(card, &QAbstractButton::clicked, this, [this, kind] { this->choose(kind); });
         m_kinds[kind] = card;
-        kinds->addWidget(card, 1, Qt::AlignTop);
+        const int at = kinds->count();
+        kinds->addWidget(card, at / 2, at % 2);
     }
     startLayout->addLayout(kinds);
 
@@ -745,6 +752,9 @@ void SetupAssistant::buildDetails(bool keep)
                  m_kind == u"openvpn" ? tr("Its fields: username and password.")
                  : m_kind == u"cisco" ? tr("Its fields: username and password.")
                  : m_kind == u"ipsec" ? tr("Its fields: host, username, password and psk.")
+                 : m_kind == u"sonicwall"
+                     ? tr("Its fields: host, username, password and domain. With a one-time password field, the "
+                          "code of the authenticator app is read from it too.")
                                       : tr("Its fields: host, username and password, and port when it is not 443."));
         m_check = new Ui::Button(tr("Read the Item"), Ui::Button::Kind::Tinted);
         m_check->setGlyph(Icons::Name::Key);
@@ -770,6 +780,14 @@ void SetupAssistant::buildDetails(bool keep)
                  tr("The server's. A port goes after a colon: vpn.example.com:10443."));
         addField(u"username"_s, tr("User name"), {});
         addField(u"password"_s, tr("Password"), {}, {}, true);
+    } else if (m_kind == u"sonicwall") {
+        addField(u"address"_s, tr("Address"), u"vpn.example.com"_s,
+                 tr("The server's. A port goes after a colon: vpn.example.com:4433."));
+        addField(u"username"_s, tr("User name"), {});
+        addField(u"password"_s, tr("Password"), {},
+                 tr("The code of the authenticator app, when the server wants one, is asked as it connects."), true);
+        addField(u"domain"_s, tr("Domain"), u"LocalDomain"_s,
+                 tr("The one NetExtender or Mobile Connect asks for, written the same way."));
     } else if (m_kind == u"cisco") {
         addField(u"address"_s, tr("Address"), u"vpn.example.com/STAFF"_s,
                  tr("The server's, with the part after the slash."));
@@ -966,6 +984,8 @@ bool SetupAssistant::checkDetails()
         return refuse(u"password"_s, tr("The password is needed."));
     if (m_kind == u"ipsec" && m_fields[u"psk"_s]->text().isEmpty())
         return refuse(u"psk"_s, tr("The shared key is needed."));
+    if (m_kind == u"sonicwall" && text(u"domain"_s).isEmpty())
+        return refuse(u"domain"_s, tr("The domain is needed."));
     return true;
 }
 
@@ -1085,12 +1105,14 @@ QJsonObject SetupAssistant::profile() const
     const QString address = text(u"address"_s);
     if (m_op) {
         // host, port, user name and networks are the item's
-    } else if (m_kind == u"forti") {
+    } else if (m_kind == u"forti" || m_kind == u"sonicwall") {
         // a port after the last colon; an IPv6 address has more than one
         const bool port = address.count(u':') == 1;
         fields[u"host"_s] = port ? address.section(u':', 0, 0) : address;
         if (port)
             fields[u"port"_s] = address.section(u':', 1);
+        if (m_kind == u"sonicwall")
+            fields[u"domain"_s] = text(u"domain"_s);
     }
     if (m_kind == u"ipsec") {
         if (!m_op)

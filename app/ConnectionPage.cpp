@@ -493,11 +493,16 @@ void ConnectionPage::fillNote(qint64 now)
     } else if (row.needsCode()) {
         tone = Tone::Input;
         ring = true;
-        title = tr("%1 asks for a one-time code").arg(Describe::name(row));
-        m_code->ask(row.id, row.codeUntil, now);
+        const bool app = row.codeKind == u"totp";
+        title = app ? tr("%1 asks for the code from your authenticator app").arg(Describe::name(row))
+                    : tr("%1 asks for a one-time code").arg(Describe::name(row));
+        m_code->ask(row.id, row.codeUntil, now, app ? CodeEntry::Kind::Authenticator : CodeEntry::Kind::Any,
+                    row.codePrompt);
         const qint64 left = qMax<qint64>(0, row.codeUntil - now);
         if (m_code->sent())
             text = tr("Code sent: waiting for the server to take it.");
+        else if (left > 0 && app)
+            text = tr("It is the second step of the sign-in: %n second(s) left.", nullptr, int(left));
         else if (left > 0)
             text = tr("Type the code sent to you, or shown by your authenticator app: %n second(s) left.", nullptr,
                       int(left));

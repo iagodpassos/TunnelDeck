@@ -11,6 +11,26 @@
     <context>
         <name>CodeEntry</name>
         <message>
+            <source>Code from your authenticator app</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>6 digits</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Open the authenticator app on your phone and type the code it shows for this VPN. Paste sends it right away.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>That code was not accepted. Type the one the app shows now.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>That code was not accepted: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>Code</source>
             <translation type="unfinished" />
         </message>
@@ -53,6 +73,17 @@
     </context>
     <context>
         <name>ConnectionPage</name>
+        <message>
+            <source>%1 asks for the code from your authenticator app</source>
+            <translation type="unfinished" />
+        </message>
+        <message numerus="yes">
+            <source>It is the second step of the sign-in: %n second(s) left.</source>
+            <translation>
+                <numerusform>It is the second step of the sign-in: %n second left.</numerusform>
+                <numerusform>It is the second step of the sign-in: %n seconds left.</numerusform>
+            </translation>
+        </message>
         <message>
             <source>Primary</source>
             <translation type="unfinished" />
@@ -703,6 +734,10 @@
     </context>
     <context>
         <name>HealthPage</name>
+        <message>
+            <source>Makes the link of the SonicWall SSL VPN connections</source>
+            <translation type="unfinished" />
+        </message>
         <message>
             <source>All clear: nothing left behind by old tunnels, and everything could be read.</source>
             <translation type="unfinished" />
@@ -1548,6 +1583,26 @@
     <context>
         <name>ProfileForm</name>
         <message>
+            <source>Domain</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The gateway's port; 4433 when empty</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The domain to sign in to, as the gateway's sign-in page names it</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>What NetExtender and Mobile Connect connect to. When the gateway asks for the code of an authenticator app, it is typed here as the connection comes up%1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>, or read from the item when it has a one-time password field.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>The .ovpn file, as a full path (~/ is your home folder)</source>
             <translation type="unfinished" />
         </message>
@@ -2323,6 +2378,46 @@
     </context>
     <context>
         <name>ServiceText</name>
+        <message>
+            <source>no authenticator app is bound to this user yet: sign in to the gateway's portal once to bind one</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the gateway no longer takes the session: connect again</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the gateway logged in but gave no tunnel: is the SSL VPN allowed for this user?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the gateway asks for a second factor TunnelDeck does not know (%1)</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the gateway did not open the tunnel: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the gateway closed the tunnel</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>pppd ended: the link did not come up, or dropped</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>could not tell the SonicWall tunnel where to connect</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>could not give the SonicWall tunnel the code</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the SonicWall tunnel ended</source>
+            <translation type="unfinished" />
+        </message>
         <message>
             <source>the server refused the username or password</source>
             <translation type="unfinished" />
@@ -3410,6 +3505,34 @@
     </context>
     <context>
         <name>SetupAssistant</name>
+        <message>
+            <source>NetExtender or Mobile Connect</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Its fields: host, username, password and domain. With a one-time password field, the code of the authenticator app is read from it too.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The server's. A port goes after a colon: vpn.example.com:4433.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The code of the authenticator app, when the server wants one, is asked as it connects.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Domain</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The one NetExtender or Mobile Connect asks for, written the same way.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The domain is needed.</source>
+            <translation type="unfinished" />
+        </message>
         <message>
             <source>Choose File…</source>
             <translation type="unfinished" />

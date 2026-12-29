@@ -11,6 +11,26 @@
     <context>
         <name>CodeEntry</name>
         <message>
+            <source>Code from your authenticator app</source>
+            <translation>Código do app autenticador</translation>
+        </message>
+        <message>
+            <source>6 digits</source>
+            <translation>6 dígitos</translation>
+        </message>
+        <message>
+            <source>Open the authenticator app on your phone and type the code it shows for this VPN. Paste sends it right away.</source>
+            <translation>Abra o app autenticador no celular e digite o código que ele mostra para esta VPN. Colar envia na hora.</translation>
+        </message>
+        <message>
+            <source>That code was not accepted. Type the one the app shows now.</source>
+            <translation>Esse código não foi aceito. Digite o que o app mostra agora.</translation>
+        </message>
+        <message>
+            <source>That code was not accepted: %1</source>
+            <translation>Esse código não foi aceito: %1</translation>
+        </message>
+        <message>
             <source>Code</source>
             <translation>Código</translation>
         </message>
@@ -53,6 +73,17 @@
     </context>
     <context>
         <name>ConnectionPage</name>
+        <message>
+            <source>%1 asks for the code from your authenticator app</source>
+            <translation>%1 pede o código do seu app autenticador</translation>
+        </message>
+        <message numerus="yes">
+            <source>It is the second step of the sign-in: %n second(s) left.</source>
+            <translation>
+                <numerusform>É a segunda etapa do login: falta %n segundo.</numerusform>
+                <numerusform>É a segunda etapa do login: faltam %n segundos.</numerusform>
+            </translation>
+        </message>
         <message>
             <source>Primary</source>
             <translation>Principal</translation>
@@ -703,6 +734,10 @@
     </context>
     <context>
         <name>HealthPage</name>
+        <message>
+            <source>Makes the link of the SonicWall SSL VPN connections</source>
+            <translation>Faz o enlace das conexões SonicWall SSL VPN</translation>
+        </message>
         <message>
             <source>All clear: nothing left behind by old tunnels, and everything could be read.</source>
             <translation>Tudo certo: nenhuma sobra de túneis antigos, e tudo pôde ser lido.</translation>
@@ -1548,6 +1583,26 @@
     <context>
         <name>ProfileForm</name>
         <message>
+            <source>Domain</source>
+            <translation>Domínio</translation>
+        </message>
+        <message>
+            <source>The gateway's port; 4433 when empty</source>
+            <translation>A porta do gateway; 4433 quando vazio</translation>
+        </message>
+        <message>
+            <source>The domain to sign in to, as the gateway's sign-in page names it</source>
+            <translation>O domínio do login, como a página de login do gateway o chama</translation>
+        </message>
+        <message>
+            <source>What NetExtender and Mobile Connect connect to. When the gateway asks for the code of an authenticator app, it is typed here as the connection comes up%1</source>
+            <translation>É onde o NetExtender e o Mobile Connect se conectam. Quando o gateway pede o código de um app autenticador, ele é digitado aqui durante a conexão%1</translation>
+        </message>
+        <message>
+            <source>, or read from the item when it has a one-time password field.</source>
+            <translation>, ou lido do item quando ele tem um campo de senha de uso único.</translation>
+        </message>
+        <message>
             <source>The .ovpn file, as a full path (~/ is your home folder)</source>
             <translation>O arquivo .ovpn, com o caminho completo (~/ é a sua pasta pessoal)</translation>
         </message>
@@ -2323,6 +2378,46 @@
     </context>
     <context>
         <name>ServiceText</name>
+        <message>
+            <source>no authenticator app is bound to this user yet: sign in to the gateway's portal once to bind one</source>
+            <translation>nenhum app autenticador está vinculado a este usuário ainda: entre uma vez no portal do gateway para vincular</translation>
+        </message>
+        <message>
+            <source>the gateway no longer takes the session: connect again</source>
+            <translation>o gateway não aceita mais a sessão: conecte de novo</translation>
+        </message>
+        <message>
+            <source>the gateway logged in but gave no tunnel: is the SSL VPN allowed for this user?</source>
+            <translation>o gateway aceitou o login, mas não deu túnel: o SSL VPN está liberado para este usuário?</translation>
+        </message>
+        <message>
+            <source>the gateway asks for a second factor TunnelDeck does not know (%1)</source>
+            <translation>o gateway pede um segundo fator que o TunnelDeck não conhece (%1)</translation>
+        </message>
+        <message>
+            <source>the gateway did not open the tunnel: %1</source>
+            <translation>o gateway não abriu o túnel: %1</translation>
+        </message>
+        <message>
+            <source>the gateway closed the tunnel</source>
+            <translation>o gateway fechou o túnel</translation>
+        </message>
+        <message>
+            <source>pppd ended: the link did not come up, or dropped</source>
+            <translation>o pppd encerrou: o enlace não subiu ou caiu</translation>
+        </message>
+        <message>
+            <source>could not tell the SonicWall tunnel where to connect</source>
+            <translation>não foi possível dizer ao túnel SonicWall onde conectar</translation>
+        </message>
+        <message>
+            <source>could not give the SonicWall tunnel the code</source>
+            <translation>não foi possível entregar o código ao túnel SonicWall</translation>
+        </message>
+        <message>
+            <source>the SonicWall tunnel ended</source>
+            <translation>o túnel SonicWall encerrou</translation>
+        </message>
         <message>
             <source>the server refused the username or password</source>
             <translation>o servidor recusou o usuário ou a senha</translation>
@@ -3410,6 +3505,34 @@
     </context>
     <context>
         <name>SetupAssistant</name>
+        <message>
+            <source>NetExtender or Mobile Connect</source>
+            <translation>NetExtender ou Mobile Connect</translation>
+        </message>
+        <message>
+            <source>Its fields: host, username, password and domain. With a one-time password field, the code of the authenticator app is read from it too.</source>
+            <translation>Os campos dele: host, username, password e domain. Com um campo de senha de uso único, o código do app autenticador também é lido dele.</translation>
+        </message>
+        <message>
+            <source>The server's. A port goes after a colon: vpn.example.com:4433.</source>
+            <translation>O do servidor. A porta vai depois de dois-pontos: vpn.example.com:4433.</translation>
+        </message>
+        <message>
+            <source>The code of the authenticator app, when the server wants one, is asked as it connects.</source>
+            <translation>O código do app autenticador, quando o servidor pede, é solicitado na hora de conectar.</translation>
+        </message>
+        <message>
+            <source>Domain</source>
+            <translation>Domínio</translation>
+        </message>
+        <message>
+            <source>The one NetExtender or Mobile Connect asks for, written the same way.</source>
+            <translation>O mesmo que o NetExtender ou o Mobile Connect pede, escrito igual.</translation>
+        </message>
+        <message>
+            <source>The domain is needed.</source>
+            <translation>Falta o domínio.</translation>
+        </message>
         <message>
             <source>Choose File…</source>
             <translation>Escolher Arquivo…</translation>

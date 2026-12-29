@@ -403,6 +403,8 @@ void HealthPage::setTools(const QJsonObject &result, const QJsonArray &profiles,
             purpose = tr("Runs the IPsec connections (strongSwan)");
         else if (stack == u"cisco")
             purpose = tr("Runs the Cisco Secure Access connections");
+        else if (stack == u"sonicwall")
+            purpose = tr("Makes the link of the SonicWall SSL VPN connections");
 
         const bool missing = path.isEmpty();
         const Tone tone = !missing ? Tone::Up : (needed > 0 ? Tone::Warning : Tone::Idle);

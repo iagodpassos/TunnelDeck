@@ -97,6 +97,8 @@ std::optional<AppState> AppState::fromJson(const QByteArray &json)
             row.detail = row.session == "connecting"_L1 ? session["step"_L1].toString()
                                                          : ServiceText::translate(session["reason"_L1].toString());
             row.codeUntil = session["until"_L1].toInteger();
+            row.codeKind = session["kind"_L1].toString();
+            row.codePrompt = session["prompt"_L1].toString().simplified().left(200);
             row.refused = session["refused"_L1].toBool();
             row.since = session["since"_L1].toInteger();
             row.routes = strings(session["routes"_L1]);

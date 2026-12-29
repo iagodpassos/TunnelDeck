@@ -88,6 +88,10 @@ struct ConnectionRow
     QString detail;
     // while it needs a one-time code: until when, in seconds since the epoch
     qint64 codeUntil = 0;
+    // and what kind of code: "totp" for an authenticator app's, else any
+    QString codeKind;
+    // the gateway's own request for it, when it made one
+    QString codePrompt;
     // when its state last changed, in seconds since the epoch
     qint64 since = 0;
     // installed through the tunnel
@@ -134,7 +138,8 @@ struct ConnectionRow
     // TunnelDeck can connect it: one of its profiles, of a stack it knows
     bool connectable() const
     {
-        const bool known = kind == u"openvpn" || kind == u"forti" || kind == u"ipsec" || kind == u"cisco";
+        const bool known = kind == u"openvpn" || kind == u"forti" || kind == u"ipsec" || kind == u"cisco"
+            || kind == u"sonicwall";
         return !id.isEmpty() && known && !external && !pending && (!managed || failed());
     }
 };

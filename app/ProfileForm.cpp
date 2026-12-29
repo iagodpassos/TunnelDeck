@@ -25,7 +25,7 @@ using Theme::Tone;
 
 namespace {
 
-const QStringList Stacks{u"openvpn"_s, u"forti"_s, u"ipsec"_s, u"cisco"_s};
+const QStringList Stacks{u"openvpn"_s, u"forti"_s, u"ipsec"_s, u"cisco"_s, u"sonicwall"_s};
 
 // the names the makers give them
 QString kindLabel(const QString &stack)
@@ -38,6 +38,8 @@ QString kindLabel(const QString &stack)
         return u"IPsec"_s;
     if (stack == u"cisco")
         return u"Cisco Secure Access"_s;
+    if (stack == u"sonicwall")
+        return u"SonicWall SSL VPN"_s;
     return stack;
 }
 
@@ -56,6 +58,8 @@ QString localLabel(const QString &field)
         return ProfileForm::tr("Password");
     if (field == u"realm")
         return ProfileForm::tr("Realm");
+    if (field == u"domain")
+        return ProfileForm::tr("Domain");
     if (field == u"trusted_cert")
         return ProfileForm::tr("Certificates");
     if (field == u"host_backup")
@@ -78,8 +82,12 @@ QString localLabel(const QString &field)
 }
 
 // an example where one says more than "needed"
-QString localExample(const QString &field)
+QString localExample(const QString &field, const QString &stack)
 {
+    if (field == u"port" && stack == u"sonicwall")
+        return u"4433"_s;
+    if (field == u"domain")
+        return u"LocalDomain"_s;
     if (field == u"host")
         return u"vpn.example.com"_s;
     if (field == u"host_backup")
@@ -117,7 +125,8 @@ QString localProblem(const QString &field)
 
 bool isMono(const QString &field)
 {
-    return !QStringList{u"username"_s, u"realm"_s, u"local_id"_s, u"password"_s, u"psk"_s}.contains(field);
+    static const QStringList words{u"username"_s, u"realm"_s, u"domain"_s, u"local_id"_s, u"password"_s, u"psk"_s};
+    return !words.contains(field);
 }
 
 QString fieldHint(const QString &field, const QString &stack)
@@ -135,7 +144,10 @@ QString fieldHint(const QString &field, const QString &stack)
     if (field == u"host")
         return ProfileForm::tr("The gateway's name or address");
     if (field == u"port")
-        return ProfileForm::tr("The gateway's port; 443 when empty");
+        return stack == u"sonicwall" ? ProfileForm::tr("The gateway's port; 4433 when empty")
+                                     : ProfileForm::tr("The gateway's port; 443 when empty");
+    if (field == u"domain")
+        return ProfileForm::tr("The domain to sign in to, as the gateway's sign-in page names it");
     if (field == u"realm")
         return ProfileForm::tr("The realm, when the gateway has one");
     if (field == u"trusted_cert")
@@ -600,6 +612,11 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
         g->addWidget(m_ikeVersion, versionAt, 1, Qt::AlignLeft);
         addField(g, u"ike"_s, tr("IKE proposals"), u"aes256-sha256-modp2048"_s, {}, true);
         addField(g, u"esp"_s, tr("ESP proposals"), u"aes256-sha256"_s, {}, true);
+    } else if (m_stack == u"sonicwall") {
+        addSection(u"SonicWall SSL VPN"_s,
+                   tr("What NetExtender and Mobile Connect connect to. When the gateway asks for the code of an "
+                      "authenticator app, it is typed here as the connection comes up%1")
+                       .arg(m_local ? u"."_s : tr(", or read from the item when it has a one-time password field.")));
     } else if (m_stack == u"cisco") {
         const QJsonObject defaults = m_data[u"defaults"_s].toObject();
         QGridLayout *g = addSection(u"Cisco Secure Access"_s,
@@ -825,7 +842,7 @@ void ProfileForm::addLocalFields(const QJsonArray &fields)
         const bool required = v[u"required"_s].toBool();
         const bool secret = Secrets.contains(name);
         const bool kept = m_stored.contains(name);
-        QString placeholder = localExample(name);
+        QString placeholder = localExample(name, m_stack);
         if (secret && kept)
             placeholder = tr("Saved: type to replace it");
         else if (placeholder.isEmpty() || secret)
