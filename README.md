@@ -325,6 +325,12 @@ credentials, logging) is left out and shown, and a directive it does not
 know, or one that would run a program, is refused, with its line.
 Certificates and keys go inline in the file (`<ca>`…`</ca>`), since no other
 file is read; encrypted private keys are not supported yet.
+
+With 1Password, the configuration lives in the item too, as a file attached
+to it: **Store in 1Password…**, in the connection's settings, puts it there
+(with the certificates and keys beside it inline), and each connection reads
+it from the item. No copy stays on the computer, and the file it came from
+can be deleted. The item must have exactly one `.ovpn` attached.
 </details>
 
 <details>

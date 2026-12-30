@@ -339,6 +339,18 @@ holds TunnelDeck responsible for it and keeps it out of the 1Password app's
 data, and `op` finds no account. This gives `op` no access it would not have
 from a terminal; 1Password still asks the user to approve each use.
 
+TunnelDeck reads items (`op item get`) and, for OpenVPN, the configuration
+attached to one (`op read`, by the ids the item gave, into memory only). It
+writes to 1Password in a single case, and only when the user asks for it by
+name: **Store in 1Password…** attaches an OpenVPN configuration to the
+profile's item (`op item edit`), in place of the `.ovpn` attachments the item
+had, and changes nothing else in it. 1Password attaches files, not text, so
+the configuration is written to a folder of its own under TunnelDeck's data
+(mode 0700, the file 0600) for the seconds the call takes, and removed
+whatever comes of it; only its path is on the command line. What is read
+back from an item is trusted no more than a file from anywhere: the service
+checks and rewrites it as it does every configuration.
+
 ## Credentials kept on this computer
 
 A profile reads its credentials from a 1Password item or keeps them here.

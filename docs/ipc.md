@@ -272,8 +272,10 @@ a complete example: it is checked by the tests of both sides, and
   people; `line_released` and `buy_url` come with it.
 
 `td_connect(id)` reads the profile's credentials (one call to 1Password,
-which may ask for approval, or the keychain) and, for OpenVPN, the `.ovpn` it
-names, and hands them to the service (a Cisco profile connects through its SAML login,
+which may ask for approval, or the keychain) and, for OpenVPN, its
+configuration (the file attached to the item, which is one more call to
+1Password, or the `.ovpn` a profile kept on this computer names), and hands
+them to the service (a Cisco profile connects through its SAML login,
 below); `td_disconnect(id)` ends a connection or dismisses a
 failed one; `td_answer(id, code)` gives a connection in `needs_code` its
 one-time code. All block, `td_connect` for minutes if 1Password waits for the
@@ -298,7 +300,7 @@ matched by label, then by id; a profile's `aliases` may name them otherwise):
 
 | Stack | Fields |
 | --- | --- |
-| OpenVPN | `ovpn_file` (unless the profile names it), `username`, `password` |
+| OpenVPN | `username`, `password`; the configuration is not a field: it is the one `.ovpn` (or `.conf`) file attached to the item, and a profile kept on this computer names a file in its `ovpn_file` instead |
 | FortiGate SSL | `host`, `port` (443 when empty), `username`, `password`, `trusted_cert` (SHA-256 digests of certificates to accept when the system does not trust the gateway's), `realm` |
 | IPsec | `host`, `host_backup` (tried when `host` does not answer), `username`, `password`, `psk`, `local_id` (the identity to show first, when it is not the username), `subnet` (the networks behind the gateway); the proposals are the profile's `ike` and `esp`, and the IKE version its `ike_version` |
 | Cisco | `username`, `password` (to fill in the login page) |
