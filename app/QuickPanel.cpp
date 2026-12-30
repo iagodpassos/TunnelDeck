@@ -370,7 +370,7 @@ QuickPanel::QuickPanel(QWidget *parent)
     foot->addWidget(quit);
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(10, 14, 10, 0);
+    layout->setContentsMargins(10, 14, 10, 6);
     layout->setSpacing(8);
     layout->addLayout(head);
     layout->addWidget(m_service);
