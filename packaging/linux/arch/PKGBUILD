@@ -4,7 +4,7 @@
 # both copied to the AUR at each release; sha256sums is the release tag's
 # tarball's, and the CI checks .SRCINFO against makepkg --printsrcinfo.
 pkgname=tunneldeck
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="Connect and disconnect your VPNs from the tray: OpenVPN, FortiGate SSL VPN, IPsec and Cisco Secure Access"
 arch=('x86_64' 'aarch64')
@@ -23,7 +23,7 @@ install=tunneldeck.install
 # ring's C parts, built as LTO bytecode, would not link into the Rust programs
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('4adc266d338b5c69f18a66a67e466342f465d68bd804fe36b333296a124df0c6')
+sha256sums=('ee49367e49c72a215bb4eea94beb714cea66a34fe62d0a3289fb49620dc1e98a')
 
 prepare() {
   cd "TunnelDeck-$pkgver"
