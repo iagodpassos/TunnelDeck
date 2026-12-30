@@ -1,5 +1,7 @@
 {
   "check": {
+    "configuration_problem": null,
+    "configurations": [],
     "dns_domains": 1,
     "dns_servers": 0,
     "excluded": 0,
@@ -55,6 +57,7 @@
         "required": false
       }
     ],
+    "former_file": null,
     "labels": [
       "host",
       "porta",
@@ -191,10 +194,6 @@
       ],
       "openvpn": [
         {
-          "name": "ovpn_file",
-          "required": true
-        },
-        {
           "name": "username",
           "required": false
         },
@@ -275,7 +274,6 @@
         },
         "id": "branch",
         "name": "Branch & Co",
-        "ovpn_file": "~/vpn/branch.ovpn",
         "stack": "openvpn"
       },
       {

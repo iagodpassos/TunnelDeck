@@ -3,7 +3,7 @@
 //! come out as an [`Item`], which the rest reads the same way.
 
 use tunneldeck_core::onepassword::Item;
-use tunneldeck_core::profile::{CredentialRef, Profile, ProfileSet, SECRET_FIELDS};
+use tunneldeck_core::profile::{CredentialRef, Profile, ProfileSet, SECRET_FIELDS, Stack};
 use tunneldeck_core::secret::Secret;
 
 use crate::connect;
@@ -20,9 +20,22 @@ pub enum CredentialError {
     Vault(#[from] VaultError),
 }
 
-/// For 1Password, one call, which may ask for approval; for a profile kept
-/// here, the secrets its kind reads, which the keychain may ask about.
+/// For 1Password, one call, which may ask for approval, and for OpenVPN one
+/// more, that reads the configuration attached to the item; for a profile
+/// kept here, the secrets its kind reads, which the keychain may ask about.
 pub fn fetch(set: &ProfileSet, profile: &Profile) -> Result<Item, CredentialError> {
+    let mut item = fetch_item(set, profile)?;
+    let onepassword = matches!(profile.credential, CredentialRef::OnePassword { .. });
+    // an item without exactly one is told about by what reads it
+    if let (true, Stack::OpenVpn, Ok(file)) = (onepassword, profile.stack(), item.configuration()) {
+        let text = onepassword::read_file(&set.settings, &profile.credential, &item, file)?;
+        item.keep_config(text);
+    }
+    Ok(item)
+}
+
+/// The item alone: what it has attached is named, not read.
+pub fn fetch_item(set: &ProfileSet, profile: &Profile) -> Result<Item, CredentialError> {
     match &profile.credential {
         CredentialRef::OnePassword { .. } => {
             if !set.onepassword_on() {

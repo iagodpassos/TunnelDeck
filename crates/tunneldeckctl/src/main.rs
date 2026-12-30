@@ -14,7 +14,7 @@ use tunneldeck_client::credential::{self, CredentialError};
 use tunneldeck_client::settings::{self, EditError};
 use tunneldeck_client::vault::{self, VaultError};
 use tunneldeck_client::license::{self, Reason};
-use tunneldeck_client::{app_link, collect, connect, doctor, paths, saml, store};
+use tunneldeck_client::{app_link, collect, connect, doctor, ovpn, paths, saml, store};
 use tunneldeck_core::cisco;
 use tunneldeck_core::overview::{self, State};
 use tunneldeck_core::profile::{RoutingMode, StackParams};
@@ -89,6 +89,10 @@ enum Cmd {
         #[arg(default_value = "password")]
         field: String,
     },
+    /// Attach an OpenVPN configuration to a profile's 1Password item, with
+    /// the files beside it inline, in place of the one the item has;
+    /// 1Password may ask for approval
+    OvpnStore { profile: String, file: PathBuf },
     /// Ask the gateway of a SAML profile how it logs in, without logging in
     SamlCheck { profile: String },
     /// Connect a profile through the service; 1Password may ask for approval.
@@ -188,6 +192,7 @@ fn main() -> ExitCode {
         }
         Cmd::Fetch { profile } => fetch(&profile),
         Cmd::Secret { profile, field } => put_secret(&profile, &field),
+        Cmd::OvpnStore { profile, file } => ovpn_store(&profile, &file),
         Cmd::SamlCheck { profile } => saml_check(&profile),
         Cmd::Connect { profile, no_wait, socket } => connect_profile(&profile, !no_wait, &endpoint(socket)),
         Cmd::Answer { profile, socket } => answer(&profile, &endpoint(socket)),
@@ -555,6 +560,21 @@ fn fetch(id: &str) -> anyhow::Result<bool> {
     let profile = set.get(id).with_context(|| format!("no profile {id:?}"))?;
     let item = with_vault(|| Ok(credential::fetch(&set, profile)?))?;
     outln!("{}: {}", item.title, item.filled_labels().join(", "));
+    for file in item.configurations() {
+        let read = if item.config().is_some() { "read" } else { "not read" };
+        outln!("configuration: {} ({} bytes, {read})", file.name, file.size);
+    }
+    Ok(true)
+}
+
+fn ovpn_store(id: &str, file: &Path) -> anyhow::Result<bool> {
+    let set = store::load(&paths::profiles())?;
+    let profile = set.get(id).with_context(|| format!("no profile {id:?}"))?;
+    let stored = ovpn::store(&set, profile, file)?;
+    outln!("{id}: {} is in the item ({} bytes)", stored.name, stored.size);
+    if !stored.embedded.is_empty() {
+        outln!("with, inline: {}", stored.embedded.join(", "));
+    }
     Ok(true)
 }
 

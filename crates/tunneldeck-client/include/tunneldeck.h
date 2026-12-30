@@ -76,6 +76,13 @@ char *td_ovpn_inspect(const char *path);
  * Removing the profile removes the copy. */
 char *td_ovpn_adopt(const char *path);
 
+/* Attaches that configuration, with its files inline, to the 1Password item
+ * of a profile (given as profiles.json has it, saved or not), in place of
+ * the one the item had: {"ok": true, "name": "...", "size": n, "embedded":
+ * [...]} or {"ok": false, "error": "..."}. Blocks while 1Password asks for
+ * approval: call it off the main thread. */
+char *td_ovpn_store(const char *profile_json, const char *path);
+
 /* Removes a profile. Returns as td_connect does. */
 char *td_profile_remove(const char *profile_id);
 

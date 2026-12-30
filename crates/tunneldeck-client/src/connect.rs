@@ -1,7 +1,8 @@
-//! Connecting a profile: its credential is read once, with the `.ovpn` it
-//! names for OpenVPN, and sent to the service, which checks everything
-//! again. Cisco profiles sign in through a browser first: the app does it
-//! (see `ffi`), and [`cisco_request`] builds what goes to the service.
+//! Connecting a profile: its credential is read once, with the OpenVPN
+//! configuration attached to its item (or the `.ovpn` a profile kept here
+//! names), and sent to the service, which checks everything again. Cisco
+//! profiles sign in through a browser first: the app does it (see `ffi`),
+//! and [`cisco_request`] builds what goes to the service.
 
 use std::fs;
 use std::io::Read;
@@ -14,7 +15,7 @@ use tunneldeck_core::cidr::Ipv4Cidr;
 use tunneldeck_core::forti::config::{self as forti, Gateway};
 use tunneldeck_core::ipc::{Request, Response, StackRequest};
 use tunneldeck_core::ipsec::config as ipsec;
-use tunneldeck_core::onepassword::Item;
+use tunneldeck_core::onepassword::{ConfigurationError, Item};
 use tunneldeck_core::openconnect;
 use tunneldeck_core::openvpn::config::MAX_CONFIG;
 use tunneldeck_core::profile::{CredentialRef, Profile, ProfileSet, RoutingMode, Stack, StackParams};
@@ -43,6 +44,8 @@ pub enum ConnectError {
     Field { field: &'static str, reason: String },
     #[error("{path}: {reason}")]
     File { path: String, reason: String },
+    #[error(transparent)]
+    Configuration(#[from] ConfigurationError),
     #[error(transparent)]
     Invalid(#[from] validate::Invalid),
     #[error(transparent)]
@@ -122,8 +125,9 @@ pub fn answer(endpoint: &Endpoint, id: &str, code: &str) -> Result<(), ConnectEr
 }
 
 /// The request for a profile, from its item. For OpenVPN:
-/// - `ovpn_file`: the configuration (`~/` is the home folder), unless the
-///   profile names one;
+/// - the configuration: the one `.ovpn` (or `.conf`) file attached to the
+///   item, and nothing else; a profile kept here names a file instead
+///   (`ovpn_file`, where `~/` is the home folder);
 /// - `username` and `password`, when the server asks for them.
 ///
 /// For FortiGate SSL:
@@ -145,12 +149,17 @@ pub fn request(set: &ProfileSet, profile: &Profile, item: &Item) -> Result<Reque
     let secret = |name: &'static str| item.resolve(name, &profile.aliases).cloned();
     let stack = match &profile.params {
         StackParams::OpenVpn { ovpn_file } => {
-            let path = match ovpn_file {
-                Some(path) => path.clone(),
-                None => field("ovpn_file").ok_or(ConnectError::Missing("ovpn_file"))?,
+            let config = match &profile.credential {
+                CredentialRef::OnePassword { .. } => {
+                    item.configuration()?;
+                    item.config().cloned().ok_or(ConfigurationError::None)?
+                }
+                CredentialRef::Local { .. } => {
+                    read_config(ovpn_file.as_deref().ok_or(ConnectError::Missing("ovpn_file"))?)?
+                }
             };
             StackRequest::OpenVpn {
-                config: read_config(&path)?,
+                config,
                 username: secret("username"),
                 password: secret("password"),
             }
@@ -245,7 +254,8 @@ pub struct ItemField {
 pub fn item_fields(stack: Stack) -> Vec<ItemField> {
     let field = |name, required| ItemField { name, required };
     let mut out = match stack {
-        Stack::OpenVpn => vec![field("ovpn_file", true), field("username", false), field("password", false)],
+        // the configuration is a file attached to the item, not a field of it
+        Stack::OpenVpn => vec![field("username", false), field("password", false)],
         Stack::Forti => vec![
             field("host", true),
             field("port", false),
@@ -376,28 +386,44 @@ fn domains(field: &'static str, value: Option<String>) -> Result<Vec<String>, Co
 mod tests {
     use super::*;
 
-    fn set(ovpn: &str) -> ProfileSet {
-        serde_json::from_str(&format!(
-            r#"{{"version": 1, "settings": {{"always_local_hosts": ["192.0.2.53"]}}, "profiles": [
-                {{"id": "acme", "name": "Acme", "stack": "openvpn", "ovpn_file": {ovpn},
-                  "credential": {{"source": "1password", "vault": "Work", "item": "VPN Acme"}}}}]}}"#
+    const CONFIG: &str = "client\ndev tun\nremote vpn.example.com\n";
+
+    fn set() -> ProfileSet {
+        serde_json::from_str(
+            r#"{"version": 1, "settings": {"always_local_hosts": ["192.0.2.53"]}, "profiles": [
+                {"id": "acme", "name": "Acme", "stack": "openvpn",
+                  "credential": {"source": "1password", "vault": "Work", "item": "VPN Acme"}}]}"#,
+        )
+        .unwrap()
+    }
+
+    /// An item as 1Password gives it, with `files` attached.
+    fn item_with(fields: &[(&str, &str)], files: &[&str]) -> Item {
+        let fields: Vec<String> =
+            fields.iter().map(|(l, v)| format!(r#"{{"id": "{l}", "label": "{l}", "value": "{v}"}}"#)).collect();
+        let files: Vec<String> = files
+            .iter()
+            .map(|name| format!(r#"{{"id": "fileid01", "name": "{name}", "size": 40}}"#))
+            .collect();
+        Item::parse(&format!(
+            r#"{{"id": "itemid01", "title": "VPN Acme", "vault": {{"id": "vaultid1"}},
+                "fields": [{}], "files": [{}]}}"#,
+            fields.join(","),
+            files.join(",")
         ))
         .unwrap()
     }
 
+    /// The same, with its one configuration read.
     fn item(fields: &[(&str, &str)]) -> Item {
-        let fields: Vec<String> =
-            fields.iter().map(|(l, v)| format!(r#"{{"id": "{l}", "label": "{l}", "value": "{v}"}}"#)).collect();
-        Item::parse(&format!(r#"{{"title": "VPN Acme", "fields": [{}]}}"#, fields.join(","))).unwrap()
+        let mut item = item_with(fields, &["acme.ovpn"]);
+        item.keep_config(Secret::new(CONFIG));
+        item
     }
 
     #[test]
     fn builds_the_request_from_the_item() {
-        let dir = std::env::temp_dir().join(format!("td-connect-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let ovpn = dir.join("acme.ovpn");
-        fs::write(&ovpn, "client\ndev tun\nremote vpn.example.com\n").unwrap();
-        let set = set(&serde_json::to_string(&ovpn).unwrap());
+        let set = set();
         let full = item(&[
             ("username", "ana"),
             ("password", "pw"),
@@ -412,7 +438,7 @@ mod tests {
             panic!()
         };
         assert_eq!(profile, "acme");
-        assert_eq!(config.expose(), "client\ndev tun\nremote vpn.example.com\n");
+        assert_eq!(config.expose(), CONFIG);
         assert_eq!((username.unwrap().expose(), password.unwrap().expose()), ("ana", "pw"));
         let cidr = |s: &str| s.parse::<Ipv4Cidr>().unwrap();
         assert_eq!(routing.routes, [cidr("10.50.0.0/16"), cidr("10.60.1.7/32"), cidr("172.20.0.0/24")]);
@@ -438,7 +464,6 @@ mod tests {
         assert!(!routing.is_discovery());
         assert!(request(&set, &set.profiles[0], &item(&[("routes", "10.0.0.0/33")])).is_err());
         assert!(request(&set, &set.profiles[0], &item(&[("dns_servers", "dns.example")])).is_err());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -651,26 +676,57 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_path_the_item_has() {
-        let set = set("null");
-        let missing = request(&set, &set.profiles[0], &item(&[]));
-        assert!(matches!(missing, Err(ConnectError::Missing("ovpn_file"))));
-        let relative = request(&set, &set.profiles[0], &item(&[("ovpn_file", "acme.ovpn")]));
-        assert!(matches!(relative, Err(ConnectError::File { .. })));
+    fn the_configuration_is_the_items_own_and_nothing_else() {
+        let set = set();
+        let profile = &set.profiles[0];
+        let refused = |item: &Item| match request(&set, profile, item) {
+            Err(ConnectError::Configuration(e)) => e,
+            other => panic!("{other:?}"),
+        };
+        // a path in a field, as it once was, is not read
+        let path = item_with(&[("ovpn_file", "/tmp/acme.ovpn")], &[]);
+        assert_eq!(refused(&path), ConfigurationError::None);
+        assert_eq!(refused(&item_with(&[], &["notes.txt"])), ConfigurationError::None);
+        let two = refused(&item_with(&[], &["a.ovpn", "b.ovpn"]));
+        assert_eq!(two, ConfigurationError::Several("a.ovpn, b.ovpn".into()));
+        // attached, and not read yet
+        assert_eq!(refused(&item_with(&[], &["acme.ovpn"])), ConfigurationError::None);
+        // nor is the file a profile named before its credentials went to 1Password
+        let mut named = profile.clone();
+        named.params = StackParams::OpenVpn { ovpn_file: Some("/nonexistent/acme.ovpn".into()) };
+        assert!(request(&set, &named, &item(&[])).is_ok());
+    }
+
+    #[test]
+    fn a_profile_kept_here_reads_the_file_it_names() {
+        let dir = std::env::temp_dir().join(format!("td-connect-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let ovpn = dir.join("acme.ovpn");
+        fs::write(&ovpn, CONFIG).unwrap();
+        let set = set();
+        let local = |file: Option<&str>| Profile {
+            credential: CredentialRef::Local { fields: Default::default() },
+            params: StackParams::OpenVpn { ovpn_file: file.map(str::to_owned) },
+            ..set.profiles[0].clone()
+        };
+        let none = Item::from_fields("Acme", []);
+        let Request::Connect { stack: StackRequest::OpenVpn { config, .. }, .. } =
+            request(&set, &local(ovpn.to_str()), &none).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(config.expose(), CONFIG);
+        assert!(matches!(request(&set, &local(None), &none), Err(ConnectError::Missing("ovpn_file"))));
+        assert!(matches!(request(&set, &local(Some("acme.ovpn")), &none), Err(ConnectError::File { .. })));
         assert_eq!(expand("~/x.ovpn"), std::env::var_os("HOME").map(|h| PathBuf::from(h).join("x.ovpn")));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The settings window lists what `request` reads: each required field,
     /// and only those, stops a connection when it is missing.
     #[test]
     fn the_fields_listed_are_the_ones_read() {
-        let dir = std::env::temp_dir().join(format!("td-fields-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let ovpn = dir.join("x.ovpn");
-        fs::write(&ovpn, "client\n").unwrap();
-        let ovpn = ovpn.to_str().unwrap().to_owned();
         let value = |name: &str| match name {
-            "ovpn_file" => ovpn.clone(),
             "host" | "host_backup" => "vpn.example.com".into(),
             "port" => "10443".into(),
             "trusted_cert" => "0".repeat(64),
@@ -706,6 +762,5 @@ mod tests {
                 }
             }
         }
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

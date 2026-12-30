@@ -513,6 +513,34 @@ pub unsafe extern "C" fn td_profile_check(profile_json: *const c_char) -> *mut c
     })
 }
 
+/// Attaches the OpenVPN configuration in `path` to the 1Password item of a
+/// profile, saved or not (given as `profiles.json` has it), with the files
+/// beside it inline and in place of the one the item had. Blocks, for
+/// minutes if 1Password asks for approval: call it off the main thread.
+/// Returns `{"ok": true, "name", "size", "embedded": [...]}` or a failure.
+///
+/// # Safety
+///
+/// `profile_json` and `path` must each be null or a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn td_ovpn_store(profile_json: *const c_char, path: *const c_char) -> *mut c_char {
+    // SAFETY: per the contract above.
+    let (json, path) = unsafe { (borrow(profile_json), borrow(path)) };
+    guarded(|| {
+        let profile: Profile = match json.map(serde_json::from_str) {
+            Some(Ok(profile)) => profile,
+            Some(Err(e)) => return failure(e),
+            None => return failure("no profile given"),
+        };
+        let Some(path) = path else { return failure("no file given") };
+        let set = store::load(&paths::profiles()).unwrap_or_default();
+        match ovpn::store(&set, &profile, Path::new(path)) {
+            Ok(stored) => success(&stored),
+            Err(e) => failure(e),
+        }
+    })
+}
+
 /// The programs the connections depend on, where they are and their
 /// version: `{"ok": true, "tools": [...]}`. Runs each of them: call it off
 /// the main thread.
@@ -882,7 +910,7 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/tests/settings.json");
         let set: tunneldeck_core::profile::ProfileSet = serde_json::from_str(
             r#"{"version": 1, "settings": {"always_local_hosts": ["192.0.2.53"]}, "profiles": [
-                {"id": "branch", "name": "Branch & Co", "stack": "openvpn", "ovpn_file": "~/vpn/branch.ovpn",
+                {"id": "branch", "name": "Branch & Co", "stack": "openvpn",
                  "credential": {"source": "1password", "vault": "Work", "item": "VPN Branch"}},
                 {"id": "head-office", "name": "Head Office", "primary": true, "stack": "cisco",
                  "server": "vpn.example.com", "usergroup": "STAFF", "aliases": {"routes": "subnet"},

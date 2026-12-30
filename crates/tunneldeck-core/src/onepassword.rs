@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::openvpn::config::MAX_CONFIG;
 use crate::secret::Secret;
 
 #[derive(Debug, thiserror::Error)]
@@ -19,9 +20,46 @@ pub enum ItemError {
 #[derive(Debug, Deserialize)]
 struct RawItem {
     #[serde(default)]
+    id: String,
+    #[serde(default)]
     title: String,
     #[serde(default)]
+    vault: RawVault,
+    #[serde(default)]
     fields: Vec<RawField>,
+    #[serde(default)]
+    files: Vec<Attachment>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawVault {
+    #[serde(default)]
+    id: String,
+}
+
+/// A file attached to an item: the call that reads the item says it is
+/// there, and another one brings what is in it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct Attachment {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+/// Why an item's OpenVPN configuration cannot be told.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ConfigurationError {
+    #[error("the item has no OpenVPN configuration attached: store one from the connection's settings")]
+    None,
+    #[error("the item has more than one OpenVPN configuration attached ({0}): leave only one")]
+    Several(String),
+    #[error("the configuration attached to the item ({name}) is larger than {} KiB", MAX_CONFIG / 1024)]
+    TooLarge { name: String },
+    #[error("the configuration attached to the item ({0}) cannot be told apart by 1Password")]
+    Unnamed(String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,14 +82,27 @@ struct RawField {
 #[derive(Debug)]
 pub struct Item {
     pub title: String,
+    /// Where it is, as 1Password names it: empty for a profile kept here.
+    pub id: String,
+    pub vault: String,
     fields: Vec<RawField>,
+    files: Vec<Attachment>,
+    /// What is in its configuration, once read.
+    config: Option<Secret>,
 }
 
 impl Item {
     pub fn parse(json: &str) -> Result<Self, ItemError> {
         let raw: RawItem = serde_json::from_str(json)
             .map_err(|e| ItemError::Json { line: e.line(), column: e.column() })?;
-        Ok(Self { title: raw.title, fields: raw.fields })
+        Ok(Self {
+            title: raw.title,
+            id: raw.id,
+            vault: raw.vault.id,
+            fields: raw.fields,
+            files: raw.files,
+            config: None,
+        })
     }
 
     /// The same, for a profile kept on this computer: its fields, by name.
@@ -63,7 +114,42 @@ impl Item {
                 RawField { label, id: name, value: Some(value), kind: None, totp: None }
             })
             .collect();
-        Self { title: title.into(), fields }
+        Self { title: title.into(), id: String::new(), vault: String::new(), fields, files: Vec::new(), config: None }
+    }
+
+    /// The OpenVPN configurations attached to it, by their names.
+    pub fn configurations(&self) -> Vec<&Attachment> {
+        let named = |f: &&Attachment| {
+            let name = f.name.to_ascii_lowercase();
+            name.ends_with(".ovpn") || name.ends_with(".conf")
+        };
+        self.files.iter().filter(named).collect()
+    }
+
+    /// The one configuration a connection reads: never a choice among many.
+    pub fn configuration(&self) -> Result<&Attachment, ConfigurationError> {
+        let shown = |name: &str| name.chars().filter(|c| !c.is_control()).take(60).collect::<String>();
+        match self.configurations()[..] {
+            [] => Err(ConfigurationError::None),
+            [one] if one.size > MAX_CONFIG as u64 => Err(ConfigurationError::TooLarge { name: shown(&one.name) }),
+            // what it is read by: nothing but an id goes in the reference
+            [one] if !is_id(&one.id) || !is_id(&self.id) || !is_id(&self.vault) => {
+                Err(ConfigurationError::Unnamed(shown(&one.name)))
+            }
+            [one] => Ok(one),
+            ref many => Err(ConfigurationError::Several(
+                many.iter().map(|f| shown(&f.name)).collect::<Vec<_>>().join(", "),
+            )),
+        }
+    }
+
+    /// What was read from the configuration.
+    pub fn config(&self) -> Option<&Secret> {
+        self.config.as_ref()
+    }
+
+    pub fn keep_config(&mut self, text: Secret) {
+        self.config = Some(text);
     }
 
     /// The first non-empty field with this label or, failing that, this id.
@@ -99,6 +185,11 @@ impl Item {
             .map(|f| f.label.as_deref().filter(|l| !l.is_empty()).unwrap_or(&f.id))
             .collect()
     }
+}
+
+/// 1Password's ids: letters and digits, which need no escaping anywhere.
+pub fn is_id(text: &str) -> bool {
+    (8..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 #[cfg(test)]
@@ -179,5 +270,42 @@ mod tests {
         assert!(item.filled_labels().contains(&"password"));
         let err = Item::parse(r#"{"fields": [{"value": 12345}]}"#).unwrap_err().to_string();
         assert!(!err.contains("12345"), "{err}");
+    }
+
+    #[test]
+    fn one_configuration_and_never_a_choice() {
+        let with = |files: &str| {
+            let json = format!(
+                r#"{{"id": "itemid01", "title": "VPN", "vault": {{"id": "vaultid1"}},
+                    "fields": [], "files": [{files}]}}"#
+            );
+            Item::parse(&json).unwrap()
+        };
+        let file = |name: &str, size: u64| format!(r#"{{"id": "fileid01", "name": "{name}", "size": {size},
+            "content_path": "/v1/x"}}"#);
+        assert_eq!(with("").configuration(), Err(ConfigurationError::None));
+        // other files are not configurations
+        assert_eq!(with(&file("notes.txt", 10)).configuration(), Err(ConfigurationError::None));
+        let one = with(&format!("{}, {}", file("notes.txt", 10), file("Branch.OVPN", 9000)));
+        assert_eq!(one.configuration().unwrap().name, "Branch.OVPN");
+        assert_eq!((one.id.as_str(), one.vault.as_str()), ("itemid01", "vaultid1"));
+        let two = with(&format!("{}, {}", file("a.ovpn", 10), file("b.conf", 10)));
+        assert_eq!(two.configuration(), Err(ConfigurationError::Several("a.ovpn, b.conf".into())));
+        let large = with(&file("a.ovpn", MAX_CONFIG as u64 + 1));
+        assert_eq!(large.configuration(), Err(ConfigurationError::TooLarge { name: "a.ovpn".into() }));
+        // an id that is not one never reaches a command line
+        let odd = r#"{"id": "--out-file", "name": "a.ovpn", "size": 10}"#;
+        assert_eq!(with(odd).configuration(), Err(ConfigurationError::Unnamed("a.ovpn".into())));
+        // a profile kept here has none
+        assert_eq!(Item::from_fields("x", []).configuration(), Err(ConfigurationError::None));
+    }
+
+    #[test]
+    fn what_was_read_is_kept_and_not_printed() {
+        let mut item = Item::parse(ITEM).unwrap();
+        assert!(item.config().is_none());
+        item.keep_config(Secret::new("remote vpn.example.com 1194"));
+        assert_eq!(item.config().unwrap().expose(), "remote vpn.example.com 1194");
+        assert!(!format!("{item:?}").contains("vpn.example.com"));
     }
 }

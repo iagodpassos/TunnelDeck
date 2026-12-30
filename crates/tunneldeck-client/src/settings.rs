@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::Serialize;
 use tunneldeck_core::cisco;
-use tunneldeck_core::onepassword::Item;
+use tunneldeck_core::onepassword::{Attachment, Item};
 use tunneldeck_core::profile::{CredentialRef, Profile, ProfileSet, SECRET_FIELDS, Settings, Stack, StackParams};
 use tunneldeck_core::secret::Secret;
 use tunneldeck_core::validate::{self, Invalid};
@@ -149,6 +149,11 @@ fn save_profile(path: &Path, mut profile: Profile, replacing: Option<&str>) -> R
     tidy(&mut profile);
     let mut set = store::load(path)?;
     let was_local = replacing.and_then(|id| set.get(id)).is_some_and(|p| matches!(p.credential, CredentialRef::Local { .. }));
+    let file_of = |p: &Profile| match &p.params {
+        StackParams::OpenVpn { ovpn_file } => ovpn_file.clone(),
+        _ => None,
+    };
+    let read_before = replacing.and_then(|id| set.get(id)).and_then(file_of);
     match replacing {
         Some(id) => {
             profile.id = id.to_owned();
@@ -178,6 +183,10 @@ fn save_profile(path: &Path, mut profile: Profile, replacing: Option<&str>) -> R
     // it until the next time
     if replacing.is_none() || (was_local && !matches!(profile.credential, CredentialRef::Local { .. })) {
         let _ = vault::forget(&set.settings, &profile.id);
+    }
+    // nor is the copy of a configuration that no profile reads any more
+    if let Some(file) = read_before.filter(|f| !set.profiles.iter().any(|p| file_of(p).as_ref() == Some(f))) {
+        crate::ovpn::forget(&file);
     }
     Ok(profile.id)
 }
@@ -278,6 +287,16 @@ pub struct Check {
     pub excluded: usize,
     pub dns_servers: usize,
     pub dns_domains: usize,
+    /// The OpenVPN configurations attached to the item: a connection reads
+    /// the only one.
+    pub configurations: Vec<Attachment>,
+    /// Why none of them can be the one, when the profile needs it: apart
+    /// from `problem`, since storing a configuration settles it.
+    pub configuration_problem: Option<String>,
+    /// The path the item's `ovpn_file` field names, which was read before
+    /// the configuration was kept in the item: where to look for the file
+    /// to store. Not a secret, and no longer read.
+    pub former_file: Option<String>,
     /// What would stop the connection, if anything.
     pub problem: Option<String>,
 }
@@ -297,12 +316,12 @@ pub fn check(path: &Path, profile: &Profile) -> Result<Check, CredentialError> {
     tidy(&mut profile);
     // the shared settings: where op is, the hosts kept local
     let set = store::load(path).unwrap_or_default();
-    let item = credential::fetch(&set, &profile)?;
+    // what is attached is named by this call: nothing is read from it
+    let item = credential::fetch_item(&set, &profile)?;
     Ok(check_item(&set, &profile, &item))
 }
 
 pub fn check_item(set: &ProfileSet, profile: &Profile, item: &Item) -> Check {
-    let overridden = matches!(&profile.params, StackParams::OpenVpn { ovpn_file: Some(_) });
     let fields = connect::item_fields(profile.stack())
         .into_iter()
         .map(|f| {
@@ -312,14 +331,21 @@ pub fn check_item(set: &ProfileSet, profile: &Profile, item: &Item) -> Check {
                 .filter(|alias| item.get(alias).is_some())
                 .cloned()
                 .or_else(|| item.get(f.name).map(|_| f.name.to_owned()));
-            let required = f.required && !(f.name == "ovpn_file" && overridden);
-            FieldCheck { name: f.name, required, found }
+            FieldCheck { name: f.name, required: f.required, found }
         })
         .collect();
     let routing = connect::routing(set, profile, item);
+    let in_item = matches!(profile.credential, CredentialRef::OnePassword { .. });
     let problem = match &profile.params {
         StackParams::Cisco { .. } => routing.as_ref().err().map(ToString::to_string),
+        // what is in the configuration is the service's to judge, and
+        // whether it is there is said apart
+        StackParams::OpenVpn { .. } if in_item => routing.as_ref().err().map(ToString::to_string),
         _ => connect::request(set, profile, item).err().map(|e| e.to_string()),
+    };
+    let configuration_problem = match &profile.params {
+        StackParams::OpenVpn { .. } if in_item => item.configuration().err().map(|e| e.to_string()),
+        _ => None,
     };
     let count = |f: fn(&tunneldeck_core::apply::Routing) -> usize| routing.as_ref().map_or(0, f);
     Check {
@@ -330,6 +356,15 @@ pub fn check_item(set: &ProfileSet, profile: &Profile, item: &Item) -> Check {
         excluded: count(|r| r.exclude.len()),
         dns_servers: count(|r| r.dns_servers.len()),
         dns_domains: count(|r| r.dns_domains.len()),
+        configurations: item.configurations().into_iter().cloned().collect(),
+        configuration_problem,
+        former_file: match &profile.params {
+            StackParams::OpenVpn { .. } if in_item => item
+                .resolve("ovpn_file", &profile.aliases)
+                .map(|f| f.expose().trim().to_owned())
+                .filter(|f| f.starts_with('/') || f.starts_with("~/")),
+            _ => None,
+        },
         problem,
     }
 }
@@ -359,6 +394,10 @@ fn tidy(profile: &mut Profile) {
     match &mut profile.params {
         StackParams::OpenVpn { ovpn_file } => {
             *ovpn_file = ovpn_file.take().map(|f| f.trim().to_owned()).filter(|f| !f.is_empty());
+            // with 1Password the configuration is the item's: no file is named
+            if matches!(profile.credential, CredentialRef::OnePassword { .. }) {
+                *ovpn_file = None;
+            }
         }
         StackParams::Forti {} | StackParams::SonicWall {} => {}
         StackParams::Ipsec { ike, esp, .. } => {
@@ -560,7 +599,7 @@ mod tests {
         let openvpn = |name: &str, file: &Path| {
             profile(&format!(
                 r#"{{"id": "", "name": "{name}", "stack": "openvpn", "ovpn_file": {},
-                    "credential": {{"source": "1password", "vault": "Work", "item": "VPN"}}}}"#,
+                    "credential": {{"source": "local", "fields": {{}}}}}}"#,
                 serde_json::to_string(file.to_str().unwrap()).unwrap()
             ))
         };
@@ -655,12 +694,15 @@ mod tests {
                     "credential": {{"source": "1password", "vault": "W", "item": "O"}}}}"#
             ))
         };
-        assert_eq!(field(openvpn("x.ovpn")), Some("ovpn_file"));
+        // a file is named by a profile kept here, and only by one
+        let mut kept_here = openvpn("x.ovpn");
+        kept_here.credential = CredentialRef::Local { fields: BTreeMap::new() };
+        assert_eq!(field(kept_here), Some("ovpn_file"));
         assert!(store::load(&path).unwrap().profiles.is_empty());
 
         // a list of hosts is split, and blank means none
         put_profile(&path, cisco("vpn.example.com", "G", r#""Login.Example.com. sso.example.com", "  ""#), None).unwrap();
-        put_profile(&path, openvpn("  "), None).unwrap();
+        put_profile(&path, openvpn("/vpn/x.ovpn"), None).unwrap();
         let set = store::load(&path).unwrap();
         assert!(matches!(&set.profiles[0].params,
             StackParams::Cisco { idp_hosts, .. } if idp_hosts == &["login.example.com", "sso.example.com"]));
@@ -801,13 +843,37 @@ mod tests {
         let json = serde_json::to_string(&check).unwrap();
         assert!(!json.contains("alice") && !json.contains("10443") && !json.contains("vpn.example.com"), "{json}");
 
-        // an .ovpn named by the profile makes the item's optional
+        // OpenVPN: the configuration is the one attached, and a file the
+        // profile once named is not read
         let openvpn = profile(
             r#"{"id": "o", "name": "O", "stack": "openvpn", "ovpn_file": "/nonexistent/o.ovpn",
                 "credential": {"source": "1password", "vault": "W", "item": "O"}}"#,
         );
         let check = check_item(&set, &openvpn, &item);
-        assert!(!check.fields[0].required);
-        assert!(check.problem.unwrap().starts_with("/nonexistent/o.ovpn: "));
+        assert!(check.fields.iter().all(|f| f.name != "ovpn_file"));
+        assert!(check.configurations.is_empty());
+        assert!(check.configuration_problem.unwrap().contains("no OpenVPN configuration attached"));
+        assert_eq!(check.problem, None);
+        let attached = |files: &str| {
+            Item::parse(&format!(
+                r#"{{"id": "itemid01", "title": "O", "vault": {{"id": "vaultid1"}},
+                    "fields": [{{"id": "routes", "label": "routes", "value": "10.0.0.0/33"}}], "files": [{files}]}}"#
+            ))
+            .unwrap()
+        };
+        let file = |name: &str| format!(r#"{{"id": "fileid01", "name": "{name}", "size": 9000}}"#);
+        // attached, and what else is wrong is still told
+        let check = check_item(&set, &openvpn, &attached(&file("branch.ovpn")));
+        let one = Attachment { id: "fileid01".into(), name: "branch.ovpn".into(), size: 9000 };
+        assert_eq!(check.configurations, [one]);
+        assert_eq!(check.configuration_problem, None);
+        assert_eq!(check.former_file, None);
+        assert!(check.problem.unwrap().contains("routes"));
+        // where the file was, when the item still says
+        let former = Item::from_fields("O", [("ovpn_file".to_owned(), Secret::new(" ~/vpn/o.ovpn "))]);
+        assert_eq!(check_item(&set, &openvpn, &former).former_file.as_deref(), Some("~/vpn/o.ovpn"));
+        let check = check_item(&set, &openvpn, &attached(&format!("{}, {}", file("a.ovpn"), file("b.ovpn"))));
+        assert_eq!(check.configurations.len(), 2);
+        assert!(check.configuration_problem.unwrap().contains("a.ovpn, b.ovpn"));
     }
 }

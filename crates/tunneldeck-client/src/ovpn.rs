@@ -15,6 +15,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tunneldeck_core::openvpn::config::{self, DropReason, MAX_CONFIG};
 
+use tunneldeck_core::profile::{CredentialRef, Profile, ProfileSet, Stack};
+
+use crate::credential::{self, CredentialError};
+use crate::onepassword::{self, FetchError};
 use crate::{paths, store};
 
 /// A certificate or a key is a few KiB.
@@ -170,6 +174,107 @@ pub fn adopt_into(path: &Path, folder: &Path) -> Result<PathBuf, String> {
     Ok(copy)
 }
 
+/// What [`store`] put in the item.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Stored {
+    /// The attachment's name.
+    pub name: String,
+    pub size: u64,
+    /// The files the configuration named that went inline with it.
+    pub embedded: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("{0} does not read its credentials from 1Password, or is not an OpenVPN connection")]
+    NotAnItem(String),
+    #[error("{0}")]
+    File(String),
+    #[error("the configuration names files that are not in its folder ({0}): put them beside it")]
+    Missing(String),
+    #[error(transparent)]
+    Credential(#[from] CredentialError),
+    #[error(transparent)]
+    Fetch(#[from] FetchError),
+    #[error("1Password took the configuration, and the item now shows something else: {0}")]
+    NotThere(String),
+}
+
+/// Attaches the configuration in `path` to the profile's 1Password item,
+/// with the files beside it inline, in place of the one the item had: the
+/// only time TunnelDeck writes to 1Password, and only when asked. Two calls,
+/// each of which may ask for approval: one reads what the item has, the other
+/// changes it.
+///
+/// 1Password attaches files, not text: what goes is written to a folder of
+/// its own, private, for the seconds the call takes, and removed whatever
+/// comes of it.
+pub fn store(set: &ProfileSet, profile: &Profile, path: &Path) -> Result<Stored, StoreError> {
+    store_through(set, profile, path, &folder())
+}
+
+pub fn store_through(set: &ProfileSet, profile: &Profile, path: &Path, folder: &Path) -> Result<Stored, StoreError> {
+    let item = matches!(profile.credential, CredentialRef::OnePassword { .. });
+    if !(item && profile.stack() == Stack::OpenVpn) {
+        return Err(StoreError::NotAnItem(profile.name.clone()));
+    }
+    let inspected = inspect(path).map_err(StoreError::File)?;
+    // said first: the service's words for it would be about a file it never reads
+    if !inspected.missing.is_empty() {
+        return Err(StoreError::Missing(inspected.missing.join(", ")));
+    }
+    if let Some(problem) = inspected.problem {
+        return Err(StoreError::File(problem));
+    }
+    let name = attachment_name(path);
+    // before anything is written: 1Password may be off, or the item gone
+    let before = credential::fetch_item(set, profile)?;
+    let outbox = Outbox::new(folder).map_err(|e| StoreError::File(e.to_string()))?;
+    let file = outbox.0.join(&name);
+    store::write_private(&file, inspected.text.as_bytes()).map_err(|e| StoreError::File(e.to_string()))?;
+    let after = onepassword::attach(&set.settings, &profile.credential, &file, &before.configurations())?;
+    drop(outbox);
+    let size = inspected.text.len() as u64;
+    match after.configuration() {
+        Ok(kept) if kept.size == size => Ok(Stored { name: kept.name.clone(), size, embedded: inspected.embedded }),
+        Ok(kept) => Err(StoreError::NotThere(format!("{} with {} bytes, not {size}", kept.name, kept.size))),
+        Err(e) => Err(StoreError::NotThere(e.to_string())),
+    }
+}
+
+/// The attachment is named as the file was, in letters that mean nothing to
+/// a command line; a connection reads it whatever its name.
+fn attachment_name(path: &Path) -> String {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let kept = |c: char| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' };
+    let plain: String = stem.chars().map(kept).take(60).collect();
+    let plain = plain.trim_matches('-');
+    format!("{}.ovpn", if plain.is_empty() { "tunneldeck" } else { plain })
+}
+
+/// A folder for what is on its way to 1Password, gone with this.
+struct Outbox(PathBuf);
+
+impl Outbox {
+    fn new(folder: &Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).map_err(std::io::Error::other)?;
+        let name: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        fs::create_dir_all(folder)?;
+        let path = folder.join(format!("outbox-{name}"));
+        fs::DirBuilder::new().mode(0o700).create(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Outbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Removes a copy made by [`adopt`], and nothing else: a profile may read
 /// its configuration from anywhere.
 pub fn forget(file: &str) {
@@ -259,6 +364,129 @@ mod tests {
         assert!(!copy.exists());
         fs::write(dir.join("bad.ovpn"), "hello").unwrap();
         assert!(adopt_into(&dir.join("bad.ovpn"), &kept).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A stand-in for `op`, in a folder of its own: it writes down what it
+    /// was called with and what it was handed, and answers as 1Password
+    /// does. Nothing here reaches 1Password.
+    fn fake_op(dir: &Path, attached: &[&str]) -> ProfileSet {
+        let files: Vec<String> = attached
+            .iter()
+            .map(|name| format!(r#"{{"id": "fileid01", "name": "{name}", "size": 40}}"#))
+            .collect();
+        let item = r#""id": "itemid01", "title": "VPN", "vault": {"id": "vaultid1"}"#;
+        fs::write(dir.join("before.json"), format!(r#"{{{item}, "files": [{}]}}"#, files.join(","))).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+dir=$(dirname "$0")
+echo "$*" >> "$dir/calls"
+case "$1 $2" in
+"item get") cat "$dir/before.json" ;;
+"item edit")
+    [ -e "$dir/refuse" ] && {{ echo "[ERROR] no" >&2; exit 1; }}
+    for a in "$@"; do case "$a" in "[file]="*) f=${{a#"[file]="}} ;; esac; done
+    cp "$f" "$dir/sent"
+    ls -ld "$f" "$(dirname "$f")" | cut -c1-10 > "$dir/modes"
+    printf '{{{item}, "files": [{{"id": "fileid01", "name": "%s", "size": %s}}]}}' \
+        "$(basename "$f")" "$(($(wc -c < "$f")))" ;;
+"read --no-newline") printf 'client\ndev tun\nremote vpn.example.com 1194\n' ;;
+esac
+"#
+        );
+        let op = dir.join("op");
+        fs::write(&op, script).unwrap();
+        fs::set_permissions(&op, fs::Permissions::from_mode(0o700)).unwrap();
+        serde_json::from_str(&format!(
+            r#"{{"version": 1, "settings": {{"op_path": {}}}, "profiles": [
+                {{"id": "branch", "name": "Branch", "stack": "openvpn",
+                  "credential": {{"source": "1password", "vault": "Work", "item": "VPN Branch"}}}},
+                {{"id": "head", "name": "Head", "stack": "forti",
+                  "credential": {{"source": "1password", "vault": "Work", "item": "VPN Head"}}}}]}}"#,
+            serde_json::to_string(op.to_str().unwrap()).unwrap()
+        ))
+        .unwrap()
+    }
+
+    fn calls(dir: &Path) -> Vec<String> {
+        fs::read_to_string(dir.join("calls")).unwrap_or_default().lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn stores_the_configuration_in_the_item_and_leaves_nothing_behind() {
+        let dir = scratch("store");
+        let set = fake_op(&dir, &["old.site.ovpn", "notes.txt"]);
+        let theirs = dir.join("theirs");
+        fs::create_dir_all(&theirs).unwrap();
+        fs::write(theirs.join("ca.crt"), CERT).unwrap();
+        let config = theirs.join("Branch (new).ovpn");
+        fs::write(&config, "client\ndev tun\nremote vpn.example.com 1194\nca ca.crt\n").unwrap();
+        let folder = dir.join("ovpn");
+
+        let stored = store_through(&set, &set.profiles[0], &config, &folder).unwrap();
+        let sent = fs::read_to_string(dir.join("sent")).unwrap();
+        assert_eq!(sent, format!("client\ndev tun\nremote vpn.example.com 1194\n<ca>\n{}</ca>\n", CERT));
+        let (name, size) = ("Branch--new.ovpn".to_owned(), sent.len() as u64);
+        assert_eq!(stored, Stored { name, size, embedded: vec!["ca.crt".into()] });
+        // private while it was there, and gone
+        assert_eq!(fs::read_to_string(dir.join("modes")).unwrap(), "drwx------\n-rw-------\n");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        // one call to see what the item has, one to change it: the old
+        // configuration goes, what is not one stays
+        let calls = calls(&dir);
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!(calls[0], "item get VPN Branch --vault Work --format json");
+        let start = r"item edit VPN Branch --vault Work --format json old\.site\.ovpn[delete] ";
+        let edit = calls[1].strip_prefix(start).unwrap();
+        assert!(edit.starts_with("[file]=") && edit.ends_with("/Branch--new.ovpn"), "{edit}");
+        assert!(!calls[1].contains("notes"));
+
+        // refused by 1Password: told, and still nothing left
+        fs::write(dir.join("refuse"), "").unwrap();
+        let refused = store_through(&set, &set.profiles[0], &config, &folder).unwrap_err();
+        assert!(matches!(&refused, StoreError::Fetch(FetchError::Failed(e)) if e.contains("no")), "{refused}");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn stores_nothing_that_would_not_connect() {
+        let dir = scratch("store-refused");
+        let set = fake_op(&dir, &[]);
+        let folder = dir.join("ovpn");
+        let config = dir.join("branch.ovpn");
+        // a file it names is not beside it
+        fs::write(&config, "client\ndev tun\nremote vpn.example.com 1194\nca ca.crt\n").unwrap();
+        let missing = store_through(&set, &set.profiles[0], &config, &folder).unwrap_err();
+        assert!(matches!(&missing, StoreError::Missing(files) if files == "ca.crt"), "{missing}");
+        // the service would refuse it
+        fs::write(&config, "client\ndev tun\nremote vpn.example.com 1194\nup /bin/sh\n").unwrap();
+        assert!(matches!(store_through(&set, &set.profiles[0], &config, &folder), Err(StoreError::File(_))));
+        // not an OpenVPN connection
+        fs::write(&config, "client\ndev tun\nremote vpn.example.com 1194\n").unwrap();
+        assert!(matches!(store_through(&set, &set.profiles[1], &config, &folder), Err(StoreError::NotAnItem(_))));
+        // 1Password heard of none of it
+        assert!(calls(&dir).is_empty());
+        assert!(!folder.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_connection_reads_what_is_attached() {
+        let dir = scratch("read");
+        let set = fake_op(&dir, &["branch.ovpn"]);
+        let item = credential::fetch(&set, &set.profiles[0]).unwrap();
+        assert_eq!(item.config().unwrap().expose(), "client\ndev tun\nremote vpn.example.com 1194\n");
+        let reference = "op://vaultid1/itemid01/fileid01";
+        let read = format!("read --no-newline {reference}");
+        assert_eq!(calls(&dir), ["item get VPN Branch --vault Work --format json".to_owned(), read]);
+        // looking at the item for the settings reads nothing from it
+        assert!(credential::fetch_item(&set, &set.profiles[0]).unwrap().config().is_none());
+        assert_eq!(calls(&dir).len(), 3);
+        // another kind of connection has no configuration to read
+        fs::remove_file(dir.join("calls")).unwrap();
+        assert!(credential::fetch(&set, &set.profiles[1]).unwrap().config().is_none());
+        assert_eq!(calls(&dir).len(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
 }
