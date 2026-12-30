@@ -117,6 +117,9 @@ private:
     QJsonObject profile() const;
     QJsonObject secrets() const;
     void save();
+    // once the configuration is where the profile reads it from
+    void saveProfile(QJsonObject p);
+    void ovpnStored(int token, const QJsonObject &result);
     void toolsRead(const QJsonObject &result);
     void secretsSaved(int token, const QJsonObject &result);
     void chooseFile();
@@ -161,6 +164,9 @@ private:
     Ui::Text *m_checkText = nullptr;
     bool m_op = false;
     int m_checkToken = 0;
+    // a configuration on its way to the item, and the profile that waits for it
+    int m_storeToken = 0;
+    QJsonObject m_storing;
 
     Ui::OptionGroup *m_traffic;
     Ui::Field *m_routes;

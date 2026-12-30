@@ -292,6 +292,7 @@ ProfileForm::ProfileForm(SettingsStore *store, QWidget *parent)
     m_fade.setInterval(4s);
     connect(&m_fade, &QTimer::timeout, this, [this] { setStatus({}); });
     connect(m_store, &SettingsStore::checked, this, &ProfileForm::checked);
+    connect(m_store, &SettingsStore::ovpnStored, this, &ProfileForm::ovpnStored);
     connect(m_store, &SettingsStore::secretsSaved, this, &ProfileForm::secretsSaved);
     edited();
 }
@@ -393,6 +394,10 @@ void ProfileForm::clearForm()
     m_check = nullptr;
     m_checkBar = nullptr;
     m_checkText = nullptr;
+    m_configText = nullptr;
+    m_formerFile.clear();
+    m_storeButton = nullptr;
+    m_storeBar = nullptr;
     m_labels = nullptr;
     if (QWidget *old = m_scroll->takeWidget())
         old->deleteLater();
@@ -425,6 +430,10 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
     m_check = nullptr;
     m_checkBar = nullptr;
     m_checkText = nullptr;
+    m_configText = nullptr;
+    m_formerFile.clear();
+    m_storeButton = nullptr;
+    m_storeBar = nullptr;
     m_labels = nullptr;
     m_forget.clear();
     m_forgetButtons.clear();
@@ -586,12 +595,35 @@ void ProfileForm::build(const QJsonObject &profile, bool drafting)
     }
 
     // ---- what the kind needs besides
-    if (m_stack == u"openvpn") {
+    if (m_stack == u"openvpn" && !m_local) {
+        // the configuration is a file attached to the item: no path is kept
+        QGridLayout *g = addSection(u"OpenVPN"_s, tr("The configuration is a file attached to the item. TunnelDeck "
+                                                    "reads it from there each time it connects and keeps no copy of "
+                                                    "it."));
+        auto *words = new Ui::Text(tr("Configuration"), 1.0, QFont::Normal, Ui::Text::Ink::Secondary);
+        m_configText = new Ui::Text({}, 0.95, QFont::Normal, Ui::Text::Ink::Secondary);
+        m_configText->setWordWrap(true);
+        // the whole width beside its label, as a field has
+        m_configText->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        m_configText->setText(tr("Read the item to see whether it has one, or store one now."));
+        m_storeButton = new Ui::Button(tr("Store in 1Password…"), Ui::Button::Kind::Tinted);
+        m_storeButton->setGlyph(Icons::Name::Folder);
+        m_storeButton->setAccessibleDescription(
+            tr("Chooses an OpenVPN configuration and attaches it to the item, in place of the one it has"));
+        connect(m_storeButton, &QPushButton::clicked, this, &ProfileForm::chooseConfiguration);
+        m_storeBar = new Ui::ActivityBar;
+        m_storeBar->hide();
+        auto *buttons = new QHBoxLayout;
+        buttons->addWidget(m_storeButton);
+        buttons->addWidget(m_storeBar, 1, Qt::AlignVCenter);
+        buttons->addStretch(1);
+        g->addWidget(words, 0, 0, Qt::AlignRight | Qt::AlignTop);
+        g->addWidget(m_configText, 0, 1);
+        g->addLayout(buttons, 1, 1);
+    } else if (m_stack == u"openvpn") {
         QGridLayout *g = addSection(u"OpenVPN"_s);
-        Ui::Field *file = m_local
-            ? addField(g, u"ovpn_file"_s, tr("Configuration"), tr("Needed"), fieldHint(u"ovpn_file"_s, m_stack), true)
-            : addField(g, u"ovpn_file"_s, tr("Configuration"), tr("The one in the item's ovpn_file field"),
-                       tr("A file here wins over the item's."), true);
+        Ui::Field *file =
+            addField(g, u"ovpn_file"_s, tr("Configuration"), tr("Needed"), fieldHint(u"ovpn_file"_s, m_stack), true);
         auto *choose = new Ui::Button(tr("Choose…"));
         choose->setGlyph(Icons::Name::Folder);
         connect(choose, &QPushButton::clicked, this, &ProfileForm::chooseOvpn);
@@ -982,7 +1014,8 @@ QJsonObject ProfileForm::draft() const
     }
 
     if (m_stack == u"openvpn") {
-        if (text(u"ovpn_file"_s).isEmpty())
+        // a file is named only by a connection kept here: the item has its own
+        if (!m_local || text(u"ovpn_file"_s).isEmpty())
             p.remove(u"ovpn_file"_s);
         else
             p[u"ovpn_file"_s] = text(u"ovpn_file"_s);
@@ -1259,8 +1292,13 @@ void ProfileForm::checked(int token, const QJsonObject &result)
     m_labels->setText(tr("Filled in the item: %1").arg(labels.isEmpty() ? tr("nothing") : labels.join(u", "_s)));
     m_labels->show();
 
+    const QString unreadable = result[u"configuration_problem"_s].toString();
+    if (m_configText) {
+        showConfiguration(result[u"configurations"_s].toArray(), unreadable);
+        m_formerFile = result[u"former_file"_s].toString();
+    }
     const QString title = result[u"title"_s].toString();
-    const QString problem = result[u"problem"_s].toString();
+    const QString problem = unreadable.isEmpty() ? result[u"problem"_s].toString() : unreadable;
     if (!problem.isEmpty()) {
         m_checkText->setTone(Tone::Failed);
         m_checkText->setText(tr("%1 was read, but it would not connect: %2")
@@ -1304,6 +1342,137 @@ void ProfileForm::chooseOvpn()
     m_fields[u"ovpn_file"_s]->setText(shown);
     m_fields[u"ovpn_file"_s]->setProblem(false);
     edited();
+}
+
+QString ProfileForm::configurationText() const
+{
+    return m_configText ? m_configText->text() : QString();
+}
+
+// What the item has attached, as a look at it or a store just told.
+void ProfileForm::showConfiguration(const QJsonArray &attached, const QString &problem)
+{
+    if (!m_configText)
+        return;
+    m_storeButton->setText(attached.isEmpty() ? tr("Store in 1Password…") : tr("Replace…"));
+    if (attached.isEmpty()) {
+        m_configText->setTone(Tone::Warning);
+        m_configText->setText(tr("The item has no configuration yet: store one to connect."));
+    } else if (!problem.isEmpty()) {
+        m_configText->setTone(Tone::Failed);
+        m_configText->setText(ServiceText::translate(problem));
+    } else {
+        const QJsonObject file = attached.first().toObject();
+        m_configText->setTone(Tone::Up);
+        // in whole kilobytes: the language of the app may not be the system's region
+        const qint64 kilobytes = qMax<qint64>(1, (qint64(file[u"size"_s].toDouble()) + 512) / 1024);
+        m_configText->setText(tr("In the item: %1 (%2 KB)").arg(file[u"name"_s].toString()).arg(kilobytes));
+    }
+}
+
+void ProfileForm::refuseConfiguration(const QString &why)
+{
+    if (!m_configText)
+        return;
+    m_storeButton->setEnabled(true);
+    m_storeBar->hide();
+    m_configText->setTone(Tone::Failed);
+    m_configText->setText(why);
+}
+
+void ProfileForm::chooseConfiguration()
+{
+    // where it was read from before it went to the item, when that is known
+    QString start = m_original[u"ovpn_file"_s].toString();
+    if (start.isEmpty())
+        start = m_formerFile;
+    if (start.startsWith(u"~/"))
+        start = QDir::homePath() + start.mid(1);
+    const QString file = QFileDialog::getOpenFileName(this, tr("Choose the OpenVPN Configuration"), start,
+                                                      tr("OpenVPN configurations (*.ovpn *.conf);;All files (*)"));
+    if (!file.isEmpty())
+        storeConfiguration(file);
+}
+
+void ProfileForm::storeConfiguration(const QString &path, bool confirmed)
+{
+    if (!m_form || !m_configText || !m_storeButton->isEnabled())
+        return;
+    for (const QString &field : {u"vault"_s, u"item"_s}) {
+        if (text(field).isEmpty()) {
+            m_fields[field]->setProblem(true);
+            refuseConfiguration(tr("The vault's and the item's names are needed first."));
+            return;
+        }
+    }
+    const QJsonObject found = m_store->inspectOvpn(path);
+    if (!found[u"ok"_s].toBool()) {
+        refuseConfiguration(ServiceText::translate(found[u"error"_s].toString()));
+        return;
+    }
+    QStringList missing;
+    for (const QJsonValue &v : found[u"missing"_s].toArray())
+        missing.append(v.toString());
+    if (!missing.isEmpty()) {
+        refuseConfiguration(tr("Not stored: it names files that are not in its folder (%1). Put them beside it and "
+                               "choose it again.")
+                                .arg(missing.join(u", "_s)));
+        return;
+    }
+    if (const QString problem = found[u"problem"_s].toString(); !problem.isEmpty()) {
+        refuseConfiguration(tr("Not stored: it would not connect. %1").arg(ServiceText::translate(problem)));
+        return;
+    }
+    if (!confirmed) {
+        QStringList facts;
+        if (const QString server = found[u"server"_s].toString(); !server.isEmpty())
+            facts.append(tr("It connects to %1.").arg(server));
+        QStringList inline_;
+        for (const QJsonValue &v : found[u"embedded"_s].toArray())
+            inline_.append(v.toString());
+        if (!inline_.isEmpty())
+            facts.append(tr("The files it names go inside it: %1.").arg(inline_.join(u", "_s)));
+        if (found[u"has_credentials"_s].toBool())
+            facts.append(tr("The user name and password written in it are not used: the item's fields are."));
+        facts.append(tr("A configuration the item already has is replaced. Nothing else in the item changes."));
+        facts.append(tr("1Password may ask you to approve, twice."));
+        QMessageBox box(QMessageBox::Question, window()->windowTitle(),
+                        tr("Store this configuration in %1?").arg(text(u"item"_s)), QMessageBox::Cancel, this);
+        box.setTextFormat(Qt::PlainText);
+        box.setInformativeText(facts.join(u'\n'));
+        QPushButton *store = box.addButton(tr("Store"), QMessageBox::AcceptRole);
+        box.setDefaultButton(store);
+        box.setWindowModality(Qt::WindowModal);
+        box.exec();
+        if (box.clickedButton() != store)
+            return;
+    }
+    m_storeButton->setEnabled(false);
+    m_storeBar->show();
+    m_configText->setTone(Tone::Busy);
+    m_configText->setText(tr("Storing it in the item… 1Password may ask you to approve."));
+    m_store->storeOvpn(++m_storeToken, draft(), path);
+}
+
+void ProfileForm::ovpnStored(int token, const QJsonObject &result)
+{
+    if (token != m_storeToken || !m_form || !m_configText)
+        return;
+    if (!result[u"ok"_s].toBool()) {
+        refuseConfiguration(tr("Not stored: %1").arg(ServiceText::translate(result[u"error"_s].toString())));
+        return;
+    }
+    m_storeButton->setEnabled(true);
+    m_storeBar->hide();
+    showConfiguration(QJsonArray{result}, {});
+    // what an earlier look at the item said of it no longer holds
+    if (m_checkText) {
+        m_checkText->setTone(Tone::Idle);
+        m_checkText->setText(tr("Shows which fields are there and how many networks they hold, never their values. "
+                                "1Password may ask you to approve."));
+    }
+    m_configText->setText(tr("%1 The file it came from is not read any more: it can be deleted.")
+                              .arg(m_configText->text()));
 }
 
 void ProfileForm::refuse(const QString &field, const QString &error)

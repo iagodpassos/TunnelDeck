@@ -32,6 +32,11 @@ public:
     // ovpn_file. The copy goes when its profile is removed.
     virtual QJsonObject inspectOvpn(const QString &path);
     virtual QJsonObject adoptOvpn(const QString &path);
+    // Attaches that configuration, with the files beside it inline, to the
+    // 1Password item of `profile` (saved or not), in place of the one the
+    // item had: the only thing ever written to 1Password, which may ask to
+    // approve. Answered by ovpnStored(), with the same token.
+    virtual void storeOvpn(int token, const QJsonObject &profile, const QString &path);
     // answered by checked(), with the same token
     virtual void check(int token, const QJsonObject &profile);
     // answered by toolsRead()
@@ -65,6 +70,7 @@ public:
 
 signals:
     void checked(int token, const QJsonObject &result);
+    void ovpnStored(int token, const QJsonObject &result);
     void toolsRead(const QJsonObject &result);
     // "removed" and "failed", lists for people
     void cleaned(const QJsonObject &result);

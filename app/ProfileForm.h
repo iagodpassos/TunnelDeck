@@ -82,6 +82,13 @@ public:
     Ui::Button *discardButton() const { return m_discard; }
     Ui::Button *removeButton() const { return m_remove; }
     Ui::Button *checkButton() const { return m_check; }
+    // for an OpenVPN connection whose credentials are a 1Password item:
+    // what is known of the configuration attached to it, and what stores one
+    Ui::Button *storeButton() const { return m_storeButton; }
+    QString configurationText() const;
+    // Attaches the configuration in `path` to the item, asking first
+    // unless `confirmed`.
+    void storeConfiguration(const QString &path, bool confirmed = false);
     QString status() const;
     QString checkText() const;
     // what the look at the item found for that field: "found", "missing",
@@ -115,6 +122,10 @@ private:
     void saveSecrets(const QJsonObject &secrets);
     void secretsSaved(int token, const QJsonObject &result);
     void chooseOvpn();
+    void chooseConfiguration();
+    void ovpnStored(int token, const QJsonObject &result);
+    void showConfiguration(const QJsonArray &attached, const QString &problem);
+    void refuseConfiguration(const QString &why);
     void edited();
     void updateHeader();
     void checked(int token, const QJsonObject &result);
@@ -170,6 +181,12 @@ private:
     Ui::ActivityBar *m_checkBar = nullptr;
     Ui::Text *m_checkText = nullptr;
     Ui::Text *m_labels = nullptr;
+    Ui::Text *m_configText = nullptr;
+    Ui::Button *m_storeButton = nullptr;
+    Ui::ActivityBar *m_storeBar = nullptr;
+    int m_storeToken = 0;
+    // where the item says the configuration was, before it held it
+    QString m_formerFile;
 
     Ui::Text *m_status;
     Ui::Button *m_remove;

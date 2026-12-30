@@ -98,6 +98,14 @@ void SettingsStore::check(int token, const QJsonObject &profile)
              [this, token](const QJsonObject &result) { emit checked(token, result); });
 }
 
+void SettingsStore::storeOvpn(int token, const QJsonObject &profile, const QString &path)
+{
+    const QByteArray json = compact(profile);
+    const QByteArray raw = path.toUtf8();
+    runAsync([json, raw] { return td_ovpn_store(json.constData(), raw.constData()); },
+             [this, token](const QJsonObject &result) { emit ovpnStored(token, result); });
+}
+
 void SettingsStore::readTools()
 {
     runAsync([] { return td_tools_json(); }, [this](const QJsonObject &result) { emit toolsRead(result); });

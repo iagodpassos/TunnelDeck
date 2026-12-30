@@ -206,6 +206,19 @@ public:
         return {{u"ok"_s, true}, {u"path"_s, u"/kept/0a1b.ovpn"_s}};
     }
 
+    // configurations asked to be stored in an item: answered by the test
+    struct OvpnStore
+    {
+        int token;
+        QJsonObject profile;
+        QString path;
+    };
+    QList<OvpnStore> ovpnStores;
+    void storeOvpn(int token, const QJsonObject &profile, const QString &path) override
+    {
+        ovpnStores.append({token, profile, path});
+    }
+
     void check(int token, const QJsonObject &profile) override { checks.append({token, profile}); }
     void readTools() override { ++toolReads; }
     void putSecrets(int token, const QString &id, const QJsonObject &secrets) override
@@ -2505,7 +2518,8 @@ private slots:
         const QJsonObject asked = store.checks[0].second;
         QCOMPARE(asked[u"credential"_s].toObject()[u"source"_s].toString(), u"1password"_s);
         QCOMPARE(asked[u"credential"_s].toObject()[u"item"_s].toString(), u"VPN Branch"_s);
-        QCOMPARE(asked[u"ovpn_file"_s].toString(), u"/tmp/branch.ovpn"_s);
+        // the configuration is the item's own to hold: no path goes with the profile
+        QVERIFY(!asked.contains(u"ovpn_file"_s));
         // a whole profile, id and all: what reads it refuses less
         QVERIFY(asked.contains(u"id"_s) && asked.contains(u"name"_s) && asked.contains(u"stack"_s));
         QVERIFY(!a.checkButton()->isEnabled());
@@ -2514,18 +2528,28 @@ private slots:
         };
         emit store.checked(store.checks[0].first,
                            QJsonObject{{u"ok"_s, true}, {u"title"_s, u"VPN Branch"_s},
-                                       {u"fields"_s, QJsonArray{found(u"ovpn_file"_s, {}), found(u"username"_s, {}),
-                                                                found(u"password"_s, u"password"_s)}}});
+                                       {u"fields"_s, QJsonArray{found(u"username"_s, {}),
+                                                                found(u"password"_s, u"password"_s)}},
+                                       {u"configuration_problem"_s, u"the item has no configuration"_s}});
         QVERIFY(a.checkButton()->isEnabled());
         // the configuration is the one dropped here, so the item need not have it
         QCOMPARE(a.checkNote(), u"VPN Branch was read, but it lacks: username."_s);
+        // and one it has already is said to go
         a.checkButton()->click();
-        emit store.checked(store.checks[1].first,
+        emit store.checked(store.checks.last().first,
+                           QJsonObject{{u"ok"_s, true}, {u"title"_s, u"VPN Branch"_s},
+                                       {u"fields"_s, QJsonArray{found(u"username"_s, u"username"_s)}},
+                                       {u"configurations"_s,
+                                        QJsonArray{QJsonObject{{u"name"_s, u"old.ovpn"_s}, {u"size"_s, 9000}}}}});
+        QCOMPARE(a.checkNote(), u"VPN Branch was read: it has what this connection needs. The configuration it "
+                                "already has is replaced by this one."_s);
+        a.checkButton()->click();
+        emit store.checked(store.checks[2].first,
                            QJsonObject{{u"ok"_s, true}, {u"title"_s, u"VPN Branch"_s},
                                        {u"fields"_s, QJsonArray{found(u"username"_s, u"username"_s)}}});
         QCOMPARE(a.checkNote(), u"VPN Branch was read: it has what this connection needs."_s);
         a.checkButton()->click();
-        emit store.checked(store.checks[2].first, QJsonObject{{u"ok"_s, false}, {u"error"_s, u"no such item"_s}});
+        emit store.checked(store.checks[3].first, QJsonObject{{u"ok"_s, false}, {u"error"_s, u"no such item"_s}});
         QCOMPARE(a.checkNote(), u"no such item"_s);
 
         // listed networks are the item's too: nothing to type there
@@ -2537,12 +2561,30 @@ private slots:
         a.traffic()->setCurrent(0);
         emit store.toolsRead(tools);
 
-        // saved with the item, the copy of the configuration, and no secret kept here
+        // the configuration goes into the item first: nothing is saved until it is there
+        QCOMPARE(store.ovpnStores.size(), 1);
+        QCOMPARE(store.ovpnStores[0].path, u"/tmp/branch.ovpn"_s);
+        QCOMPARE(store.ovpnStores[0].profile[u"credential"_s].toObject()[u"item"_s].toString(), u"VPN Branch"_s);
+        QVERIFY(store.puts.isEmpty() && store.adopted.isEmpty());
+        // refused by 1Password: back to where the item is named, with the reason
+        emit store.ovpnStored(store.ovpnStores[0].token,
+                              QJsonObject{{u"ok"_s, false}, {u"error"_s, u"op: no such item"_s}});
+        QCOMPARE(a.step(), Step::Details);
+        QCOMPARE(a.problem(), u"The configuration was not stored in the item: op: no such item"_s);
+        QVERIFY(store.puts.isEmpty());
+        a.next();
+        a.next();
+        emit store.toolsRead(tools);
+        QCOMPARE(store.ovpnStores.size(), 2);
+        emit store.ovpnStored(store.ovpnStores[1].token,
+                              QJsonObject{{u"ok"_s, true}, {u"name"_s, u"branch.ovpn"_s}, {u"size"_s, 9000}});
+
+        // saved with the item, no copy of the configuration, and no secret kept here
         QCOMPARE(store.puts.size(), 1);
         const QJsonObject saved = store.puts[0].first;
         QCOMPARE(saved[u"name"_s].toString(), u"Branch office"_s);
         QCOMPARE(saved[u"routing"_s].toString(), u"automatic"_s);
-        QCOMPARE(saved[u"ovpn_file"_s].toString(), u"/kept/0a1b.ovpn"_s);
+        QVERIFY(!saved.contains(u"ovpn_file"_s) && store.adopted.isEmpty());
         const QJsonObject credential = saved[u"credential"_s].toObject();
         QCOMPARE(credential[u"source"_s].toString(), u"1password"_s);
         QCOMPARE(credential[u"vault"_s].toString(), u"Work"_s);
@@ -3344,6 +3386,114 @@ private slots:
         QCOMPARE(store.removed, QStringList{u"new-lab"_s});
         QCOMPARE(removed.size(), 1);
         QVERIFY(form.current().isEmpty());
+    }
+
+    // scrolls a form to its OpenVPN section, for a picture of it
+    static void showStoreButton(ProfileForm *form)
+    {
+        if (!form->storeButton())
+            return;
+        QScrollArea *scroll = nullptr;
+        for (QScrollArea *area : form->findChildren<QScrollArea *>()) {
+            if (area->widget() && area->widget()->isAncestorOf(form->storeButton()))
+                scroll = area;
+        }
+        if (!scroll)
+            return;
+        // what was just shown is laid out over a few turns
+        QTest::qWait(50);
+        for (int i = 0; i < 3; ++i) {
+            QCoreApplication::sendPostedEvents();
+            QCoreApplication::processEvents();
+        }
+        const int y = form->storeButton()->mapTo(scroll->widget(), QPoint(0, 0)).y();
+        scroll->verticalScrollBar()->setValue(qMax(0, y - 220));
+        QCoreApplication::processEvents();
+    }
+
+    void profileFormKeepsTheConfigurationInTheItem()
+    {
+        FakeStore store;
+        store.data = FakeStore::fixture(u"editable"_s);
+        ProfileForm form(&store);
+        form.resize(720, 680);
+        form.setData(store.data);
+        form.show();
+        // an OpenVPN connection of a 1Password item names no file: it says what the item has
+        QVERIFY(form.showProfile(u"branch"_s));
+        QVERIFY(!form.field(u"ovpn_file"_s) && form.storeButton());
+        QCOMPARE(form.storeButton()->text(), u"Store in 1Password…"_s);
+        QCOMPARE(form.configurationText(), u"Read the item to see whether it has one, or store one now."_s);
+        QVERIFY(!form.draft().contains(u"ovpn_file"_s));
+
+        const auto look = [&](const QJsonArray &attached, const QString &problem) {
+            form.check();
+            emit store.checked(store.checks.last().first,
+                               QJsonObject{{u"ok"_s, true}, {u"title"_s, u"VPN Branch"_s}, {u"fields"_s, QJsonArray{}},
+                                           {u"configurations"_s, attached},
+                                           {u"configuration_problem"_s, problem.isEmpty() ? QJsonValue() : problem}});
+        };
+        const auto file = [](const QString &name) { return QJsonObject{{u"name"_s, name}, {u"size"_s, 9216}}; };
+        // none yet: the look says so, here and as what stops the connection
+        look({}, u"the item has no OpenVPN configuration attached: store one from the connection's settings"_s);
+        QCOMPARE(form.configurationText(), u"The item has no configuration yet: store one to connect."_s);
+        QVERIFY(form.checkText().startsWith(u"VPN Branch was read, but it would not connect: "_s));
+        QCOMPARE(form.storeButton()->text(), u"Store in 1Password…"_s);
+        showStoreButton(&form);
+        shot(&form, u"form-ovpn-none"_s);
+        // more than one: never a choice
+        look({file(u"a.ovpn"_s), file(u"b.ovpn"_s)},
+             u"the item has more than one OpenVPN configuration attached (a.ovpn, b.ovpn): leave only one"_s);
+        QVERIFY(form.configurationText().contains(u"a.ovpn, b.ovpn"_s));
+        QCOMPARE(form.storeButton()->text(), u"Replace…"_s);
+        // the one it reads
+        look({file(u"branch.ovpn"_s)}, {});
+        QCOMPARE(form.configurationText(), u"In the item: branch.ovpn (9 KB)"_s);
+        QVERIFY(form.checkText().startsWith(u"VPN Branch was read: "_s));
+        showStoreButton(&form);
+        shot(&form, u"form-ovpn-kept"_s);
+
+        // storing one: read first, and refused here when it would not connect
+        store.inspection = {{u"ok"_s, false}, {u"error"_s, u"/tmp/gone.ovpn could not be read"_s}};
+        form.storeConfiguration(u"/tmp/gone.ovpn"_s, true);
+        QCOMPARE(form.configurationText(), u"/tmp/gone.ovpn could not be read"_s);
+        store.inspection = {{u"ok"_s, true}, {u"missing"_s, QJsonArray{u"ca.crt"_s, u"ta.key"_s}}};
+        form.storeConfiguration(u"/tmp/new.ovpn"_s, true);
+        QVERIFY(form.configurationText().contains(u"not in its folder (ca.crt, ta.key)"_s));
+        store.inspection = {{u"ok"_s, true}, {u"missing"_s, QJsonArray{}}, {u"problem"_s, u"no \"dev tun\""_s}};
+        form.storeConfiguration(u"/tmp/new.ovpn"_s, true);
+        QVERIFY(form.configurationText().startsWith(u"Not stored: it would not connect."_s));
+        QVERIFY(store.ovpnStores.isEmpty());
+
+        // one that would: it goes with the item as the form names it, saved or not
+        store.inspection = {{u"ok"_s, true}, {u"server"_s, u"vpn.example.com"_s}, {u"missing"_s, QJsonArray{}}};
+        form.field(u"item"_s)->setText(u"VPN Branch 2"_s);
+        form.storeConfiguration(u"/tmp/new.ovpn"_s, true);
+        QCOMPARE(store.ovpnStores.size(), 1);
+        QCOMPARE(store.ovpnStores[0].path, u"/tmp/new.ovpn"_s);
+        QCOMPARE(store.ovpnStores[0].profile[u"credential"_s].toObject()[u"item"_s].toString(), u"VPN Branch 2"_s);
+        QVERIFY(!form.storeButton()->isEnabled());
+        QVERIFY(form.configurationText().startsWith(u"Storing it in the item"_s));
+        // and not twice at once
+        form.storeConfiguration(u"/tmp/new.ovpn"_s, true);
+        QCOMPARE(store.ovpnStores.size(), 1);
+        emit store.ovpnStored(store.ovpnStores[0].token, QJsonObject{{u"ok"_s, false}, {u"error"_s, u"op: denied"_s}});
+        QCOMPARE(form.configurationText(), u"Not stored: op: denied"_s);
+        QVERIFY(form.storeButton()->isEnabled());
+        form.storeConfiguration(u"/tmp/new.ovpn"_s, true);
+        emit store.ovpnStored(store.ovpnStores[1].token,
+                              QJsonObject{{u"ok"_s, true}, {u"name"_s, u"new.ovpn"_s}, {u"size"_s, 2048}});
+        QCOMPARE(form.configurationText(),
+                 u"In the item: new.ovpn (2 KB) The file it came from is not read any more: it can be deleted."_s);
+        QCOMPARE(form.storeButton()->text(), u"Replace…"_s);
+        showStoreButton(&form);
+        shot(&form, u"form-ovpn-stored"_s);
+
+        // without the item's name there is nowhere to store it
+        form.field(u"item"_s)->setText({});
+        form.storeConfiguration(u"/tmp/new.ovpn"_s, true);
+        QCOMPARE(form.configurationText(), u"The vault's and the item's names are needed first."_s);
+        QCOMPARE(store.ovpnStores.size(), 2);
     }
 
     void profileFormReadsTheItem()
@@ -4295,6 +4445,30 @@ private slots:
         // as it was: no question about changes left unsaved
         form->keepUpEditor()->onSwitch()->click();
         QVERIFY(!form->isDirty());
+        // an OpenVPN connection: the configuration its item holds, and one put there
+        window.showConnection(u"branch"_s, ConnectionPage::Configuration);
+        form = window.configuration();
+        QCOMPARE(form->storeButton()->text(), u"Guardar no 1Password…"_s);
+        form->check();
+        emit store.checked(
+            store.checks.last().first,
+            QJsonObject{{u"ok"_s, true}, {u"title"_s, u"VPN Branch"_s}, {u"fields"_s, QJsonArray{}},
+                        {u"configuration_problem"_s,
+                         u"the item has more than one OpenVPN configuration attached (a.ovpn, b.ovpn): "
+                         "leave only one"_s},
+                        {u"configurations"_s, QJsonArray{QJsonObject{{u"name"_s, u"a.ovpn"_s}, {u"size"_s, 10}},
+                                                         QJsonObject{{u"name"_s, u"b.ovpn"_s}, {u"size"_s, 10}}}}});
+        QCOMPARE(form->configurationText(),
+                 u"o item tem mais de uma configuração do OpenVPN anexada (a.ovpn, b.ovpn): deixe só uma"_s);
+        store.inspection = {{u"ok"_s, true}, {u"missing"_s, QJsonArray{}}};
+        form->storeConfiguration(u"/tmp/filial.ovpn"_s, true);
+        emit store.ovpnStored(store.ovpnStores.last().token,
+                              QJsonObject{{u"ok"_s, true}, {u"name"_s, u"filial.ovpn"_s}, {u"size"_s, 9216}});
+        QCOMPARE(form->configurationText(),
+                 u"No item: filial.ovpn (9 KB) O arquivo de onde ela veio não é mais lido: pode ser apagado."_s);
+        QCOMPARE(form->storeButton()->text(), u"Trocar…"_s);
+        showStoreButton(form);
+        shot(&window, u"pt-window-ovpn-item"_s);
         window.showSettings();
         shot(&window, u"pt-window-settings"_s);
         window.showHealth();

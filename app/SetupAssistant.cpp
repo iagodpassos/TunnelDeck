@@ -217,6 +217,7 @@ SetupAssistant::SetupAssistant(SettingsStore *store, QWidget *parent) : QWidget(
     setAcceptDrops(true);
     connect(m_store, &SettingsStore::toolsRead, this, &SetupAssistant::toolsRead);
     connect(m_store, &SettingsStore::checked, this, &SetupAssistant::checked);
+    connect(m_store, &SettingsStore::ovpnStored, this, &SetupAssistant::ovpnStored);
     connect(m_store, &SettingsStore::secretsSaved, this, &SetupAssistant::secretsSaved);
 
     // ---- what every step starts with
@@ -531,6 +532,8 @@ void SetupAssistant::restart()
     m_savedId.clear();
     m_op = false;
     ++m_checkToken;
+    ++m_storeToken;
+    m_storing = {};
     m_waitingTools = false;
     m_wasMissing = false;
     ++m_token;
@@ -748,7 +751,8 @@ void SetupAssistant::buildDetails(bool keep)
                      tr("The server's, with the part after the slash."));
         addField(u"vault"_s, tr("Vault"), tr("Work"));
         addField(u"item"_s, tr("Item"), tr("VPN Acme"),
-                 m_kind == u"openvpn" ? tr("Its fields: username and password.")
+                 m_kind == u"openvpn" ? tr("Its fields: username and password. The configuration is attached to it "
+                                           "when the connection is added, and read from there.")
                  : m_kind == u"cisco" ? tr("Its fields: username and password.")
                  : m_kind == u"ipsec" ? tr("Its fields: host, username, password and psk.")
                  : m_kind == u"sonicwall"
@@ -832,10 +836,7 @@ void SetupAssistant::checkItem()
     m_check->setEnabled(false);
     m_checkText->setTone(Tone::Busy);
     m_checkText->setText(tr("Reading the item… 1Password may ask you to approve."));
-    QJsonObject draft = profile();
-    if (m_kind == u"openvpn")
-        draft[u"ovpn_file"_s] = m_file;
-    m_store->check(++m_checkToken, draft);
+    m_store->check(++m_checkToken, profile());
 }
 
 void SetupAssistant::checked(int token, const QJsonObject &result)
@@ -851,10 +852,8 @@ void SetupAssistant::checked(int token, const QJsonObject &result)
     const QString title = result[u"title"_s].toString();
     QStringList lacking;
     for (const QJsonValue &v : result[u"fields"_s].toArray()) {
-        // the configuration is the one that was dropped here
-        const QString name = v[u"name"_s].toString();
-        if (v[u"required"_s].toBool() && v[u"found"_s].toString().isEmpty() && name != u"ovpn_file")
-            lacking.append(name);
+        if (v[u"required"_s].toBool() && v[u"found"_s].toString().isEmpty())
+            lacking.append(v[u"name"_s].toString());
     }
     const QString problem = result[u"problem"_s].toString();
     if (!lacking.isEmpty()) {
@@ -864,6 +863,12 @@ void SetupAssistant::checked(int token, const QJsonObject &result)
         m_checkText->setTone(Tone::Failed);
         m_checkText->setText(tr("%1 was read, but it would not connect: %2")
                                  .arg(title, ServiceText::translate(problem)));
+    } else if (m_kind == u"openvpn" && !result[u"configurations"_s].toArray().isEmpty()) {
+        // the configuration is the one that was dropped here: the item's goes
+        m_checkText->setTone(Tone::Warning);
+        m_checkText->setText(tr("%1 was read: it has what this connection needs. The configuration it already has "
+                                "is replaced by this one.")
+                                 .arg(title));
     } else {
         m_checkText->setTone(Tone::Up);
         m_checkText->setText(tr("%1 was read: it has what this connection needs.").arg(title));
@@ -1166,6 +1171,15 @@ QJsonObject SetupAssistant::secrets() const
 void SetupAssistant::save()
 {
     QJsonObject p = profile();
+    if (m_kind == u"openvpn" && m_op) {
+        // into the item, where the connection reads it from: nothing is kept here
+        if (!m_storing.isEmpty())
+            return;
+        m_storing = p;
+        clearProblem();
+        m_store->storeOvpn(++m_storeToken, p, m_file);
+        return;
+    }
     if (m_kind == u"openvpn") {
         // the copy TunnelDeck keeps: the file in Downloads may go any day
         const QJsonObject kept = m_store->adoptOvpn(m_file);
@@ -1177,6 +1191,25 @@ void SetupAssistant::save()
         }
         p[u"ovpn_file"_s] = kept[u"path"_s].toString();
     }
+    saveProfile(p);
+}
+
+void SetupAssistant::ovpnStored(int token, const QJsonObject &result)
+{
+    if (token != m_storeToken || m_storing.isEmpty())
+        return;
+    const QJsonObject p = std::exchange(m_storing, {});
+    if (!result[u"ok"_s].toBool()) {
+        go(Step::Details);
+        fail(tr("The configuration was not stored in the item: %1")
+                 .arg(ServiceText::translate(result[u"error"_s].toString())));
+        return;
+    }
+    saveProfile(p);
+}
+
+void SetupAssistant::saveProfile(QJsonObject p)
+{
     const QJsonObject result = m_store->putProfile(p, {});
     if (!result[u"ok"_s].toBool()) {
         const QString field = result[u"field"_s].toString();

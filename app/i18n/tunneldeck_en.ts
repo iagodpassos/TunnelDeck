@@ -1831,11 +1831,83 @@
             <translation type="unfinished" />
         </message>
         <message>
-            <source>The one in the item's ovpn_file field</source>
+            <source>The configuration is a file attached to the item. TunnelDeck reads it from there each time it connects and keeps no copy of it.</source>
             <translation type="unfinished" />
         </message>
         <message>
-            <source>A file here wins over the item's.</source>
+            <source>Read the item to see whether it has one, or store one now.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Store in 1Password…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Chooses an OpenVPN configuration and attaches it to the item, in place of the one it has</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Replace…</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The item has no configuration yet: store one to connect.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>In the item: %1 (%2 KB)</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The vault's and the item's names are needed first.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Not stored: it names files that are not in its folder (%1). Put them beside it and choose it again.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Not stored: it would not connect. %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>It connects to %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The files it names go inside it: %1.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The user name and password written in it are not used: the item's fields are.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>A configuration the item already has is replaced. Nothing else in the item changes.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>1Password may ask you to approve, twice.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Store this configuration in %1?</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Store</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Storing it in the item… 1Password may ask you to approve.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Not stored: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 The file it came from is not read any more: it can be deleted.</source>
             <translation type="unfinished" />
         </message>
         <message>
@@ -2875,6 +2947,42 @@
             <translation type="unfinished" />
         </message>
         <message>
+            <source>the item has no OpenVPN configuration attached: store one from the connection's settings</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the item has more than one OpenVPN configuration attached (%1): leave only one</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the configuration attached to the item (%1) is larger than %2 KiB</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the configuration attached to the item (%1) cannot be told apart by 1Password</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 does not read its credentials from 1Password, or is not an OpenVPN connection</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the configuration names files that are not in its folder (%1): put them beside it</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>1Password took the configuration, and the item now shows something else: %1</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the file is larger than %1 KiB</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>the file is not text</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
             <source>the item has no %1 field</source>
             <translation type="unfinished" />
         </message>
@@ -3881,6 +3989,18 @@
         </message>
         <message>
             <source>Its fields: username and password.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>Its fields: username and password. The configuration is attached to it when the connection is added, and read from there.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>%1 was read: it has what this connection needs. The configuration it already has is replaced by this one.</source>
+            <translation type="unfinished" />
+        </message>
+        <message>
+            <source>The configuration was not stored in the item: %1</source>
             <translation type="unfinished" />
         </message>
         <message>

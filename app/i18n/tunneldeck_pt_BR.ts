@@ -1831,12 +1831,84 @@
             <translation>Configuração</translation>
         </message>
         <message>
-            <source>The one in the item's ovpn_file field</source>
-            <translation>A do campo ovpn_file do item</translation>
+            <source>The configuration is a file attached to the item. TunnelDeck reads it from there each time it connects and keeps no copy of it.</source>
+            <translation>A configuração é um arquivo anexado ao item. O TunnelDeck a lê de lá a cada conexão e não guarda cópia dela.</translation>
         </message>
         <message>
-            <source>A file here wins over the item's.</source>
-            <translation>Um arquivo aqui tem preferência sobre o do item.</translation>
+            <source>Read the item to see whether it has one, or store one now.</source>
+            <translation>Leia o item para ver se ele já tem uma, ou guarde uma agora.</translation>
+        </message>
+        <message>
+            <source>Store in 1Password…</source>
+            <translation>Guardar no 1Password…</translation>
+        </message>
+        <message>
+            <source>Chooses an OpenVPN configuration and attaches it to the item, in place of the one it has</source>
+            <translation>Escolhe uma configuração do OpenVPN e a anexa ao item, no lugar da que ele tem</translation>
+        </message>
+        <message>
+            <source>Replace…</source>
+            <translation>Trocar…</translation>
+        </message>
+        <message>
+            <source>The item has no configuration yet: store one to connect.</source>
+            <translation>O item ainda não tem a configuração: guarde uma para conectar.</translation>
+        </message>
+        <message>
+            <source>In the item: %1 (%2 KB)</source>
+            <translation>No item: %1 (%2 KB)</translation>
+        </message>
+        <message>
+            <source>The vault's and the item's names are needed first.</source>
+            <translation>Antes, faltam os nomes do cofre e do item.</translation>
+        </message>
+        <message>
+            <source>Not stored: it names files that are not in its folder (%1). Put them beside it and choose it again.</source>
+            <translation>Não foi guardada: ela cita arquivos que não estão na pasta dela (%1). Ponha-os ao lado dela e escolha de novo.</translation>
+        </message>
+        <message>
+            <source>Not stored: it would not connect. %1</source>
+            <translation>Não foi guardada: ela não conectaria. %1</translation>
+        </message>
+        <message>
+            <source>It connects to %1.</source>
+            <translation>Ela conecta em %1.</translation>
+        </message>
+        <message>
+            <source>The files it names go inside it: %1.</source>
+            <translation>Os arquivos que ela cita vão dentro dela: %1.</translation>
+        </message>
+        <message>
+            <source>The user name and password written in it are not used: the item's fields are.</source>
+            <translation>O usuário e a senha escritos nela não são usados: valem os campos do item.</translation>
+        </message>
+        <message>
+            <source>A configuration the item already has is replaced. Nothing else in the item changes.</source>
+            <translation>A configuração que o item já tiver é trocada. Nada mais muda no item.</translation>
+        </message>
+        <message>
+            <source>1Password may ask you to approve, twice.</source>
+            <translation>O 1Password pode pedir a sua aprovação duas vezes.</translation>
+        </message>
+        <message>
+            <source>Store this configuration in %1?</source>
+            <translation>Guardar esta configuração em %1?</translation>
+        </message>
+        <message>
+            <source>Store</source>
+            <translation>Guardar</translation>
+        </message>
+        <message>
+            <source>Storing it in the item… 1Password may ask you to approve.</source>
+            <translation>Guardando no item… O 1Password pode pedir a sua aprovação.</translation>
+        </message>
+        <message>
+            <source>Not stored: %1</source>
+            <translation>Não foi guardada: %1</translation>
+        </message>
+        <message>
+            <source>%1 The file it came from is not read any more: it can be deleted.</source>
+            <translation>%1 O arquivo de onde ela veio não é mais lido: pode ser apagado.</translation>
         </message>
         <message>
             <source>Choose…</source>
@@ -2875,6 +2947,42 @@
             <translation>ao rodar o op: %1</translation>
         </message>
         <message>
+            <source>the item has no OpenVPN configuration attached: store one from the connection's settings</source>
+            <translation>o item não tem uma configuração do OpenVPN anexada: guarde uma pela aba Configuração da conexão</translation>
+        </message>
+        <message>
+            <source>the item has more than one OpenVPN configuration attached (%1): leave only one</source>
+            <translation>o item tem mais de uma configuração do OpenVPN anexada (%1): deixe só uma</translation>
+        </message>
+        <message>
+            <source>the configuration attached to the item (%1) is larger than %2 KiB</source>
+            <translation>a configuração anexada ao item (%1) tem mais de %2 KiB</translation>
+        </message>
+        <message>
+            <source>the configuration attached to the item (%1) cannot be told apart by 1Password</source>
+            <translation>a configuração anexada ao item (%1) não pôde ser identificada pelo 1Password</translation>
+        </message>
+        <message>
+            <source>%1 does not read its credentials from 1Password, or is not an OpenVPN connection</source>
+            <translation>%1 não lê as credenciais do 1Password, ou não é uma conexão OpenVPN</translation>
+        </message>
+        <message>
+            <source>the configuration names files that are not in its folder (%1): put them beside it</source>
+            <translation>a configuração cita arquivos que não estão na pasta dela (%1): ponha-os ao lado dela</translation>
+        </message>
+        <message>
+            <source>1Password took the configuration, and the item now shows something else: %1</source>
+            <translation>o 1Password recebeu a configuração, mas o item mostra outra coisa: %1</translation>
+        </message>
+        <message>
+            <source>the file is larger than %1 KiB</source>
+            <translation>o arquivo tem mais de %1 KiB</translation>
+        </message>
+        <message>
+            <source>the file is not text</source>
+            <translation>o arquivo não é texto</translation>
+        </message>
+        <message>
             <source>the item has no %1 field</source>
             <translation>o item não tem o campo %1</translation>
         </message>
@@ -3885,6 +3993,18 @@
         <message>
             <source>Its fields: username and password.</source>
             <translation>Os campos dele: username e password.</translation>
+        </message>
+        <message>
+            <source>Its fields: username and password. The configuration is attached to it when the connection is added, and read from there.</source>
+            <translation>Os campos dele: username e password. A configuração é anexada a ele quando a conexão é adicionada, e lida de lá.</translation>
+        </message>
+        <message>
+            <source>%1 was read: it has what this connection needs. The configuration it already has is replaced by this one.</source>
+            <translation>%1 foi lido: ele tem o que esta conexão precisa. A configuração que ele já tem é trocada por esta.</translation>
+        </message>
+        <message>
+            <source>The configuration was not stored in the item: %1</source>
+            <translation>A configuração não foi guardada no item: %1</translation>
         </message>
         <message>
             <source>Its fields: host, username, password and psk.</source>
