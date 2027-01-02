@@ -46,9 +46,9 @@ set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Connect and disconnect your VPNs from the
 # after the summary, which CPack puts first
 set(CPACK_DEBIAN_PACKAGE_DESCRIPTION "TunnelDeck connects the VPNs of several clients side by side, each with
 its own routes and its own split DNS: OpenVPN (WatchGuard included),
-FortiGate SSL VPN, IPsec (IKEv1 with a pre-shared key and XAuth) and Cisco
-Secure Access (SAML). A service run by systemd applies the routes and the
-DNS; the app and tunneldeckctl drive it.")
+FortiGate SSL VPN, IPsec with a pre-shared key (IKEv1 with XAuth, or
+IKEv2), Cisco Secure Access (SAML) and SonicWall SSL VPN. A service run by
+systemd applies the routes and the DNS; the app and tunneldeckctl drive it.")
 set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/iagodpassos/TunnelDeck")
 set(CPACK_DEBIAN_PACKAGE_SECTION net)
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)

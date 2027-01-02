@@ -4209,8 +4209,8 @@ private slots:
             text(QRect(72, 214, 520, 90), 72, QFont::Bold, 255, u"TunnelDeck"_s);
             text(QRect(72, 312, 500, 50), 34, QFont::DemiBold, 255, u"Your VPNs, side by side."_s);
             text(QRect(72, 372, 480, 140), 24, QFont::Normal, 225,
-                 u"OpenVPN, FortiGate SSL VPN, IPsec and Cisco Secure Access, each with only its own networks "
-                 "and domains."_s);
+                 u"OpenVPN, FortiGate SSL VPN, IPsec, Cisco Secure Access and SonicWall SSL VPN, each with only "
+                 "its own networks and domains."_s);
             text(QRect(72, 540, 480, 40), 22, QFont::DemiBold, 225, u"macOS  ·  Linux"_s);
             p.end();
             shot(card, u"social-preview"_s);

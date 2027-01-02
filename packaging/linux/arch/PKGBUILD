@@ -6,7 +6,7 @@
 pkgname=tunneldeck
 pkgver=0.4.0
 pkgrel=1
-pkgdesc="Connect and disconnect your VPNs from the tray: OpenVPN, FortiGate SSL VPN, IPsec and Cisco Secure Access"
+pkgdesc="Connect your VPNs from the tray: OpenVPN, FortiGate, IPsec, Cisco Secure Access and SonicWall"
 arch=('x86_64' 'aarch64')
 url="https://github.com/iagodpassos/TunnelDeck"
 license=('LicenseRef-TunnelDeck')

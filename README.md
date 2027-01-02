@@ -7,8 +7,8 @@
 <p align="center">
   <b>Your VPNs, side by side.</b><br>
   A menu bar and tray app for macOS and Linux that connects OpenVPN,
-  FortiGate SSL VPN, IPsec and Cisco Secure Access at the same time,
-  each with only its own networks and domains.
+  FortiGate SSL VPN, IPsec, Cisco Secure Access and SonicWall SSL VPN at
+  the same time, each with only its own networks and domains.
 </p>
 
 <p align="center">
@@ -28,6 +28,14 @@
     src="https://img.shields.io/badge/Download-macOS-1f1f22?style=for-the-badge&logo=apple&logoColor=white"></a>
   <a href="#linux"><img alt="Get it for Linux"
     src="https://img.shields.io/badge/Get%20it-Linux-1f1f22?style=for-the-badge&logo=linux&logoColor=white"></a>
+  <a href="https://buymeacoffee.com/iagodpassos"><img alt="Buy me a coffee"
+    src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black"></a>
+</p>
+
+<p align="center">
+  <sub>TunnelDeck is made by one person. If it saves you time,
+  <a href="https://buymeacoffee.com/iagodpassos">a coffee</a> or a
+  <a href="#license">license</a> keeps it going.</sub>
 </p>
 
 ![TunnelDeck's window, with a Cisco Secure Access connection chosen, and its
@@ -206,9 +214,10 @@ you, and reach the clients without being written to disk.
 ## Privacy
 
 - No account and no telemetry: TunnelDeck never calls home.
-- Its only network traffic is the VPN clients talking to your gateways and,
-  for Cisco Secure Access, the sign-in page of your identity provider. The
-  1Password CLI, if you use it, talks to 1Password.
+- Its only network traffic is the VPN clients (for SonicWall, the service
+  itself) talking to your gateways and, for Cisco Secure Access, the
+  sign-in page of your identity provider. The 1Password CLI, if you use
+  it, talks to 1Password.
 - Looking for a new version is off until you turn it on in the settings.
   Then, once a day, the app asks GitHub for the latest release, with nothing
   about you or your connections in the question, and shows a strip when
