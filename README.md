@@ -20,6 +20,8 @@
     src="https://img.shields.io/badge/platform-macOS%2014.4%2B%20%7C%20Linux-lightgrey">
   <a href="LICENSE"><img alt="License: source available"
     src="https://img.shields.io/badge/license-source%20available-blue"></a>
+  <a href="https://github.com/iagodpassos/TunnelDeck/stargazers"><img alt="GitHub stars"
+    src="https://img.shields.io/github/stars/iagodpassos/TunnelDeck?style=flat"></a>
 </p>
 
 <p align="center">
@@ -34,8 +36,9 @@
 
 <p align="center">
   <sub>TunnelDeck is made by one person. If it saves you time,
-  <a href="https://buymeacoffee.com/iagodpassos">a coffee</a> or a
-  <a href="#license">license</a> keeps it going.</sub>
+  <a href="https://buymeacoffee.com/iagodpassos">a coffee</a>, a
+  <a href="https://github.com/iagodpassos/TunnelDeck/stargazers">star</a>
+  or a <a href="#license">license</a> keeps it going.</sub>
 </p>
 
 ![TunnelDeck's window, with a Cisco Secure Access connection chosen, and its
